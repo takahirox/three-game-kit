@@ -247,6 +247,7 @@ class Renderer implements MobRenderer {
       if (spec.rest !== undefined) pivot.rotation.set(spec.rest[0], spec.rest[1], spec.rest[2]);
       if (spec.size !== null) {
         const mesh = new THREE.Mesh(this.geometry(kind, spec), material);
+        mesh.layers.enable(1);
         mesh.position.set(spec.offset[0], spec.offset[1], spec.offset[2]);
         mesh.frustumCulled = true;
         pivot.add(mesh);

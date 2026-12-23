@@ -12,7 +12,7 @@ import { ATLAS_SIZE, paintAtlas, tileUv } from "./atlas.js";
 import { meshChunk, type ChunkGeometry, hasModel, meshBlockModel } from "./mesher.js";
 import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
-import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
+import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 
 export interface CraftlandsRendererInspection {
@@ -25,6 +25,8 @@ export interface CraftlandsRendererInspection {
   readonly triangles: number;
   readonly textures: number;
   readonly estimatedTextureBytes: number;
+  readonly shadowMapSize: number;
+  readonly shadows: boolean;
   readonly chunks: number;
   readonly chunkRebuilds: number;
   readonly dirtyChunks: number;
@@ -54,19 +56,25 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   resize(width?: number, height?: number): void;
   setRenderDistance(chunks: number): void;
   setBaseFov(degrees: number): void;
+  setShadows(enabled: boolean): void;
   inspect(): CraftlandsRendererInspection;
 }
 
 const BASE_FOV = 70;
 const CLOUD_HEIGHT = HEIGHT + 30;
 const CLOUD_FADE = 720;
+/** The sun's shadow map covers this many blocks either side of the eye. */
+const SHADOW_RANGE = 56;
+const SHADOW_SIZE = 2048;
+/** Meshes on this layer cast shadows: terrain and creatures. */
+export const SHADOW_LAYER = 1;
 
 /** Sky and light palette keyed by time of day; every colour is interpolated on the CPU and fed to the shaders. */
 const PALETTE = Object.freeze({
   zenithDay: new THREE.Color(0x3a8ad8), zenithDusk: new THREE.Color(0x4b4a9c), zenithNight: new THREE.Color(0x060a1a),
   horizonDay: new THREE.Color(0xc4e6f0), horizonDusk: new THREE.Color(0xffa565), horizonNight: new THREE.Color(0x131c38),
-  ambientDay: new THREE.Color(0.6, 0.64, 0.76), ambientNight: new THREE.Color(0.17, 0.2, 0.32),
-  sunHigh: new THREE.Color(0.5, 0.46, 0.36), sunLow: new THREE.Color(0.62, 0.38, 0.2), moon: new THREE.Color(0.12, 0.15, 0.25),
+  ambientDay: new THREE.Color(0.5, 0.55, 0.7), ambientNight: new THREE.Color(0.17, 0.2, 0.32),
+  sunHigh: new THREE.Color(0.66, 0.6, 0.46), sunLow: new THREE.Color(0.7, 0.42, 0.22), moon: new THREE.Color(0.12, 0.15, 0.25),
   glowDay: new THREE.Color(0.3, 0.28, 0.22), glowDusk: new THREE.Color(1.0, 0.46, 0.16), glowNight: new THREE.Color(0.06, 0.08, 0.14),
   cloudDay: new THREE.Color(0xffffff), cloudDusk: new THREE.Color(0xffc49a), cloudNight: new THREE.Color(0x2a3350),
   cloudShadeDay: new THREE.Color(0xb9c9e2), cloudShadeDusk: new THREE.Color(0x8a6a8e), cloudShadeNight: new THREE.Color(0x121a30),
@@ -108,6 +116,12 @@ class Renderer implements CraftlandsRenderer {
   private readonly handBlock: THREE.Mesh;
   private readonly handBlockGeometry: THREE.BoxGeometry;
   private handModel: THREE.BufferGeometry | null = null;
+  private readonly shadowTarget: THREE.WebGLRenderTarget;
+  private readonly shadowCamera: THREE.OrthographicCamera;
+  private readonly shadowMaterial: THREE.ShaderMaterial;
+  private readonly shadowUniforms: { shadowMap: { value: THREE.DepthTexture }; shadowMatrix: { value: THREE.Matrix4 }; shadowStrength: { value: number }; shadowTexel: { value: number } };
+  private shadowsEnabled = true;
+  private shadowFade = 0;
   private readonly handItem: THREE.Mesh;
   private readonly handItemGeometry: THREE.PlaneGeometry;
   private readonly handArm: THREE.Mesh;
@@ -169,12 +183,20 @@ class Renderer implements CraftlandsRenderer {
     this.atlas.generateMipmaps = false;
     this.atlas.colorSpace = THREE.NoColorSpace;
     this.skyUniforms = { zenithColor: { value: PALETTE.zenithDay.clone() }, horizonColor: { value: PALETTE.horizonDay.clone() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, glowColor: { value: PALETTE.glowDay.clone() }, fogTint: { value: PALETTE.underwater.clone() }, fogTintMix: { value: 0 } };
+    this.shadowTarget = new THREE.WebGLRenderTarget(SHADOW_SIZE, SHADOW_SIZE, { depthBuffer: true, format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+    this.shadowTarget.depthTexture = new THREE.DepthTexture(SHADOW_SIZE, SHADOW_SIZE, THREE.UnsignedIntType);
+    this.shadowTarget.depthTexture.minFilter = THREE.NearestFilter;
+    this.shadowTarget.depthTexture.magFilter = THREE.NearestFilter;
+    this.shadowCamera = new THREE.OrthographicCamera(-SHADOW_RANGE, SHADOW_RANGE, SHADOW_RANGE, -SHADOW_RANGE, 1, 520);
+    this.shadowCamera.layers.set(SHADOW_LAYER);
+    this.shadowMaterial = this.mat(new THREE.ShaderMaterial({ vertexShader: SHADOW_VERTEX, fragmentShader: SHADOW_FRAGMENT, uniforms: { atlas: { value: this.atlas } }, side: THREE.DoubleSide, colorWrite: false }));
+    this.shadowUniforms = { shadowMap: { value: this.shadowTarget.depthTexture }, shadowMatrix: { value: new THREE.Matrix4() }, shadowStrength: { value: 0 }, shadowTexel: { value: 1 / SHADOW_SIZE } };
     this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 } };
     // The uniform objects are shared by reference, so one update per frame reaches every material.
     const chunkMaterial = (alphaTest: number, transparent: boolean, doubleSide: boolean): THREE.ShaderMaterial => this.mat(new THREE.ShaderMaterial({
       vertexShader: CHUNK_VERTEX,
       fragmentShader: CHUNK_FRAGMENT,
-      uniforms: { atlas: { value: this.atlas }, alphaTest: { value: alphaTest }, liquid: { value: transparent ? 1 : 0 }, ...this.skyUniforms, ...this.lightUniforms },
+      uniforms: { atlas: { value: this.atlas }, alphaTest: { value: alphaTest }, liquid: { value: transparent ? 1 : 0 }, ...this.skyUniforms, ...this.lightUniforms, ...this.shadowUniforms },
       transparent,
       depthWrite: !transparent,
       side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
@@ -401,6 +423,8 @@ class Renderer implements CraftlandsRenderer {
     const water = new THREE.Mesh(this.toGeometry(meshes.water), this.waterMaterial);
     water.renderOrder = 10;
     cutout.renderOrder = 1;
+    opaque.layers.enable(SHADOW_LAYER);
+    cutout.layers.enable(SHADOW_LAYER);
     this.scene.add(opaque, cutout, water);
     const torches: Vec3[] = [];
     const torchId = blockByKey("torch")!.id;
@@ -576,6 +600,50 @@ class Renderer implements CraftlandsRenderer {
     entry.geometry.dispose();
   }
 
+  setShadows(enabled: boolean): void { this.shadowsEnabled = enabled; }
+
+  private readonly shadowCenter = new THREE.Vector3();
+  private readonly shadowRight = new THREE.Vector3();
+  private readonly shadowUp = new THREE.Vector3();
+  private readonly shadowBias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+
+  /**
+   * Draws terrain and creatures into the sun's (or moon's) depth map from an orthographic camera that follows
+   * the eye. The camera moves in whole shadow texels so edges do not crawl as the player walks.
+   */
+  private renderShadows(): void {
+    const uniforms = this.shadowUniforms;
+    const direction = this.skyUniforms.sunDir.value;
+    const strength = this.shadowsEnabled && this.snapshot !== null && !this.snapshot.player.eyeInWater ? this.shadowFade : 0;
+    uniforms.shadowStrength.value = strength;
+    if (strength <= 0.001) return;
+    const camera = this.shadowCamera;
+    const center = this.shadowCenter.set(this.eye.x, Math.min(HEIGHT, Math.max(0, this.eye.y)), this.eye.z);
+    camera.up.set(0, 1, 0);
+    camera.position.copy(center).addScaledVector(direction, 260);
+    camera.lookAt(center);
+    camera.updateMatrixWorld();
+    const texel = (SHADOW_RANGE * 2) / SHADOW_SIZE;
+    this.shadowRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    this.shadowUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    const alongRight = center.dot(this.shadowRight);
+    const alongUp = center.dot(this.shadowUp);
+    center.addScaledVector(this.shadowRight, Math.round(alongRight / texel) * texel - alongRight).addScaledVector(this.shadowUp, Math.round(alongUp / texel) * texel - alongUp);
+    camera.position.copy(center).addScaledVector(direction, 260);
+    camera.lookAt(center);
+    camera.updateMatrixWorld();
+    uniforms.shadowMatrix.value.copy(this.shadowBias).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
+    const background = this.scene.background;
+    this.scene.background = null;
+    this.scene.overrideMaterial = this.shadowMaterial;
+    this.renderer.setRenderTarget(this.shadowTarget);
+    this.renderer.clear();
+    this.renderer.render(this.scene, camera);
+    this.renderer.setRenderTarget(null);
+    this.scene.overrideMaterial = null;
+    this.scene.background = background;
+  }
+
   /** Scalar light for props and creatures, following the same curves as the terrain shader. */
   private brightnessAt(x: number, y: number, z: number): number {
     if (this.world === null) return 1;
@@ -620,6 +688,8 @@ class Renderer implements CraftlandsRenderer {
         sky.sunDir.value.copy(this.sunPosition).negate();
         light.sunColor.value.copy(PALETTE.moon).multiplyScalar(smoothstep(0, 0.2, -sunHeight));
       }
+      // Shadows fade out while the sun or moon grazes the horizon, where they would stretch without end.
+      this.shadowFade = smoothstep(0.04, 0.2, Math.abs(sunHeight)) * (sunHeight >= 0 ? 1 : 0.6);
       light.ambientColor.value.copy(PALETTE.ambientNight).lerp(PALETTE.ambientDay, day);
       light.ambientColor.value.r += dusk * day * 0.06;
       light.fogNear.value = underwater ? 1 : this.renderDistance * CHUNK * 0.62;
@@ -701,6 +771,7 @@ class Renderer implements CraftlandsRenderer {
       this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks } : null);
       this.highlight.visible = this.highlight.visible && snapshot.phase === "playing";
     }
+    this.renderShadows();
     this.renderer.render(this.scene, this.camera);
     if (this.handVisible) {
       this.renderer.autoClear = false;
@@ -747,6 +818,8 @@ class Renderer implements CraftlandsRenderer {
       triangles,
       textures: this.renderer.info.memory.textures,
       estimatedTextureBytes: ATLAS_SIZE * ATLAS_SIZE * 4,
+      shadowMapSize: SHADOW_SIZE,
+      shadows: this.shadowsEnabled,
       chunks: this.chunks.size,
       chunkRebuilds: this.chunkRebuilds,
       dirtyChunks: this.dirty.size,
@@ -779,6 +852,8 @@ class Renderer implements CraftlandsRenderer {
     for (const mesh of this.orbs.values()) this.scene.remove(mesh);
     this.orbs.clear();
     this.mobs.dispose();
+    this.shadowTarget.depthTexture?.dispose();
+    this.shadowTarget.dispose();
     for (const geometry of new Set(this.geometries)) geometry.dispose();
     for (const material of new Set(this.materials)) material.dispose();
     this.atlas.dispose();

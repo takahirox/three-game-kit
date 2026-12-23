@@ -112,7 +112,7 @@ body:has(.screen.title:not([hidden])) #status { opacity: 0; }
 .dead p b { color: var(--amber); }
 
 .title { overflow: hidden; }
-.title-veil { position: absolute; inset: 0; background: linear-gradient(#0b151833, #0b1518aa 70%, #0b1518dd); }
+.title-veil { position: absolute; inset: 0; background: linear-gradient(#0b151800, #0b151855 60%, #0b1518b0); }
 .wordmark { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; margin-bottom: 34px; text-align: center; }
 .wordmark h1 { margin: 0; font-size: clamp(52px, 8vw, 96px); font-weight: 800; letter-spacing: .06em; line-height: 1; color: var(--cream); text-shadow: 0 3px 0 #b8701e, 0 8px 24px #0008; }
 .wordmark p { margin: 12px 0 0; font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: #f6efe0cc; }

@@ -567,9 +567,9 @@ function updateListener(snapshot: CraftlandsSnapshot): void {
 
 // --- Options (persisted per browser) -------------------------------------------------------
 
-interface Options { distance: number; fov: number; sensitivity: number; volume: number; }
+interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; }
 const OPTIONS_KEY = "craftlands:options";
-const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100 };
+const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1 };
 
 function loadOptions(): void {
   if (mode === "test") return;
@@ -577,7 +577,7 @@ function loadOptions(): void {
     const raw = localStorage.getItem(OPTIONS_KEY);
     if (raw === null) return;
     const parsed = JSON.parse(raw) as Partial<Record<keyof Options, unknown>>;
-    for (const key of ["distance", "fov", "sensitivity", "volume"] as const) { const value = Number(parsed[key]); if (Number.isFinite(value)) options[key] = value; }
+    for (const key of ["distance", "fov", "sensitivity", "volume", "shadows"] as const) { const value = Number(parsed[key]); if (Number.isFinite(value)) options[key] = value; }
   } catch { /* ignored */ }
 }
 
@@ -593,12 +593,13 @@ function saveOptions(): void {
 function applyOptions(): void {
   soundVolume = options.volume / 100;
   renderer?.setBaseFov(options.fov);
+  renderer?.setShadows(options.shadows >= 1);
   if (game !== null && game.inspectWorld().simulationDistance !== options.distance) game.setSimulationDistance(options.distance);
   for (const input of document.querySelectorAll<HTMLInputElement>("input[data-option]")) {
     const key = input.dataset["option"] as keyof Options;
     input.value = String(options[key]);
     const label = document.querySelector<HTMLElement>(`[data-option-value="${key}"]`);
-    if (label !== null) label.textContent = String(options[key]);
+    if (label !== null) label.textContent = key === "shadows" ? (options.shadows >= 1 ? "on" : "off") : String(options[key]);
     const fill = (options[key] - Number(input.min)) / (Number(input.max) - Number(input.min));
     input.parentElement?.style.setProperty("--fill", `${Math.round(fill * 100)}%`);
   }
@@ -667,7 +668,7 @@ function boot(): void {
     });
     requireElement<HTMLElement>("#touch").hidden = false;
     // Phones: shorter render distance by default unless the user already chose one.
-    if (!Number.isSafeInteger(distanceParam) && !localStorageHasOptions()) options.distance = 4;
+    if (!Number.isSafeInteger(distanceParam) && !localStorageHasOptions()) { options.distance = 4; options.shadows = 0; }
   }
   if (Number.isSafeInteger(distanceParam) && distanceParam > 0) options.distance = distanceParam;
   else if (mode === "test") options.distance = game.inspectWorld().simulationDistance;

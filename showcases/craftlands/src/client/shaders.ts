@@ -50,6 +50,10 @@ uniform float fogDarken;
 uniform float alphaTest;
 uniform float liquid;
 uniform float time;
+uniform sampler2D shadowMap;
+uniform mat4 shadowMatrix;
+uniform float shadowStrength;
+uniform float shadowTexel;
 ${SKY_COMMON}
 varying vec2 vUv;
 varying vec3 vColor;
@@ -58,6 +62,28 @@ varying vec3 vNormal;
 varying vec3 vWorld;
 
 float curve(float level) { return level * level * (0.55 + 0.45 * level); }
+
+/**
+ * Sun visibility from the shadow map. The lookup position snaps to the 1/16-block texel grid of the
+ * block art, so shadow edges fall on the same pixel grid as the textures instead of cutting across them.
+ */
+float sunVisibility(vec3 world, vec3 n) {
+  if (shadowStrength <= 0.001) return 1.0;
+  vec3 snapped = (floor((world + n * 0.03) * 16.0) + 0.5) / 16.0 + n * 0.05;
+  vec3 p = (shadowMatrix * vec4(snapped, 1.0)).xyz;
+  vec2 edge = abs(p.xy - 0.5);
+  float outside = max(max(edge.x, edge.y) * 2.0, p.z);
+  if (outside >= 1.0) return 1.0;
+  float depth = p.z - 0.0016;
+  float lit = step(depth, texture2D(shadowMap, p.xy + vec2(-0.6, -0.6) * shadowTexel).r)
+            + step(depth, texture2D(shadowMap, p.xy + vec2(0.6, -0.6) * shadowTexel).r)
+            + step(depth, texture2D(shadowMap, p.xy + vec2(-0.6, 0.6) * shadowTexel).r)
+            + step(depth, texture2D(shadowMap, p.xy + vec2(0.6, 0.6) * shadowTexel).r);
+  lit *= 0.25;
+  // Shadows dissolve toward the rim of the map rather than ending on a hard line.
+  lit = mix(lit, 1.0, smoothstep(0.8, 1.0, outside));
+  return mix(1.0, lit, shadowStrength);
+}
 
 void main() {
   vec4 tex = texture2D(atlas, vUv);
@@ -75,7 +101,8 @@ void main() {
   // Hemisphere fill from the sky plus a directional term from the sun (or the moon at night).
   float hemi = 0.72 + 0.28 * n.y;
   float facing = max(dot(n, sunDir), 0.0);
-  vec3 skyLit = (ambientColor * hemi + sunColor * facing) * sky;
+  float visible = facing > 0.0 ? sunVisibility(vWorld, n) : 1.0;
+  vec3 skyLit = (ambientColor * hemi + sunColor * facing * visible) * sky;
   // Lamp light fills in where daylight is missing rather than stacking on top of it, and bright
   // surfaces roll off softly instead of clipping.
   vec3 lighting = skyLit + torchColor * block * (1.0 - 0.8 * clamp(dot(skyLit, vec3(0.3333)), 0.0, 1.0));
@@ -96,7 +123,7 @@ void main() {
     albedo *= 0.92 + 0.08 * (w1 + w2);
     vec3 body = albedo * lighting;
     float glint = pow(max(dot(reflect(-view, sn), sunDir), 0.0), 140.0) * flat_;
-    vec3 surface = mix(body, reflected * (0.35 + 0.65 * sky), fresnel * 0.75 * flat_) + sunColor * glint * 1.6 * sky;
+    vec3 surface = mix(body, reflected * (0.35 + 0.65 * sky), fresnel * 0.75 * flat_) + sunColor * glint * 1.6 * sky * visible;
     gl_FragColor = vec4(surface, mix(alpha, 0.94, fresnel * flat_));
   } else {
     gl_FragColor = vec4(albedo * vLight.z * lighting, alpha);
@@ -231,4 +258,20 @@ void main() {
   float shade = max(max(vColor.r, vColor.g), vColor.b);
   vec3 tint = tex.a > 0.99 ? vColor : vec3(shade);
   gl_FragColor = vec4(tex.rgb * tint * brightness, 1.0);
+}`;
+
+/** Depth-only pass for the sun's shadow map; leaves and other cut-out texels let light through. */
+export const SHADOW_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+export const SHADOW_FRAGMENT = /* glsl */ `
+uniform sampler2D atlas;
+varying vec2 vUv;
+void main() {
+  if (texture2D(atlas, vUv).a < 0.5) discard;
+  gl_FragColor = vec4(1.0);
 }`;
