@@ -69,7 +69,30 @@ export class World {
   get editCount(): number { let total = 0; for (const edits of this.journal.values()) total += edits.size; return total; }
 
   chunkAt(cx: number, cz: number): Chunk | undefined {
-    return this.chunks.get(chunkKey(cx, cz));
+    return this.chunkFor(cx, cz);
+  }
+
+  // Block and light lookups come in runs over one chunk or the seam between two, so the last chunk
+  // found in each of four slots (by the parity of its coordinates) is remembered: neighbours never
+  // share a slot, and a hit skips building a string key for the map.
+  private readonly slotCx = new Int32Array(4);
+  private readonly slotCz = new Int32Array(4);
+  private readonly slotChunk: (Chunk | undefined | null)[] = [null, null, null, null];
+
+  private chunkFor(cx: number, cz: number): Chunk | undefined {
+    const slot = (cx & 1) | ((cz & 1) << 1);
+    const held = this.slotChunk[slot];
+    if (held !== null && this.slotCx[slot] === cx && this.slotCz[slot] === cz) return held;
+    const chunk = this.chunks.get(chunkKey(cx, cz));
+    this.slotCx[slot] = cx;
+    this.slotCz[slot] = cz;
+    this.slotChunk[slot] = chunk;
+    return chunk;
+  }
+
+  /** Forgets remembered lookups; called whenever a chunk is added or removed. */
+  private forgetSlots(): void {
+    this.slotChunk.fill(null);
   }
 
   hasChunk(cx: number, cz: number): boolean {
@@ -90,6 +113,7 @@ export class World {
     const edits = this.journal.get(key);
     if (edits !== undefined) for (const [index, id] of edits) chunk.blocks[index] = id;
     this.chunks.set(key, chunk);
+    this.forgetSlots();
     this.recomputeHeights(chunk);
     this.seedLight(chunk);
     this.propagateLight();
@@ -101,6 +125,7 @@ export class World {
   unloadChunk(cx: number, cz: number): boolean {
     const key = chunkKey(cx, cz);
     if (!this.chunks.delete(key)) return false;
+    this.forgetSlots();
     this.dirtyChunks.delete(key);
     for (const listener of this.chunkListeners) listener(cx, cz, "unloaded");
     return true;
@@ -152,7 +177,7 @@ export class World {
   get(x: number, y: number, z: number): number {
     if (y < 0) return BEDROCK;
     if (y >= HEIGHT) return AIR;
-    const chunk = this.chunks.get(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)));
+    const chunk = this.chunkFor(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
     if (chunk === undefined) return AIR;
     return chunk.blocks[chunkIndex(x & 15, y, z & 15)] ?? AIR;
   }
@@ -204,11 +229,11 @@ export class World {
   }
 
   isLoaded(x: number, z: number): boolean {
-    return this.chunks.has(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)));
+    return this.chunkFor(Math.floor(x / CHUNK), Math.floor(z / CHUNK)) !== undefined;
   }
 
   biomeAt(x: number, z: number): BiomeId {
-    const chunk = this.chunks.get(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)));
+    const chunk = this.chunkFor(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
     if (chunk !== undefined) return (chunk.biomes[(z & 15) * CHUNK + (x & 15)] ?? 2) as BiomeId;
     return this.generator.column(x, z).biome;
   }
@@ -217,19 +242,19 @@ export class World {
   skyLight(x: number, y: number, z: number): number {
     if (y >= HEIGHT) return 15;
     if (y < 0) return 0;
-    const chunk = this.chunks.get(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)));
+    const chunk = this.chunkFor(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
     return chunk === undefined ? 15 : (chunk.light[chunkIndex(x & 15, y, z & 15)] ?? 0) >> 4;
   }
 
   blockLight(x: number, y: number, z: number): number {
     if (y >= HEIGHT || y < 0) return 0;
-    const chunk = this.chunks.get(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)));
+    const chunk = this.chunkFor(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
     return chunk === undefined ? 0 : (chunk.light[chunkIndex(x & 15, y, z & 15)] ?? 0) & 15;
   }
 
   /** Highest non-air block in a column of a loaded chunk, or the generated height when unloaded. */
   heightAt(x: number, z: number): number {
-    const chunk = this.chunks.get(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)));
+    const chunk = this.chunkFor(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
     if (chunk === undefined) return this.generator.column(x, z).height;
     return chunk.heights[(z & 15) * CHUNK + (x & 15)] ?? -1;
   }
@@ -308,6 +333,9 @@ export class World {
     this.blockEntities.clear();
     this.dirtyChunks.clear();
     this.lightQueue = [];
+    this.litChunks.clear();
+    this.lastLitKey = -1;
+    this.forgetSlots();
   }
 
   subscribe(listener: BlockListener): () => void {
@@ -461,17 +489,38 @@ export class World {
   private lightAt(x: number, y: number, z: number): number {
     if (y >= HEIGHT) return 0xf0;
     if (y < 0) return 0;
-    const chunk = this.chunks.get(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)));
+    const chunk = this.chunkFor(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
     return chunk === undefined ? -1 : chunk.light[chunkIndex(x & 15, y, z & 15)] ?? 0;
   }
 
   private setLight(x: number, y: number, z: number, packed: number): void {
     const cx = Math.floor(x / CHUNK);
     const cz = Math.floor(z / CHUNK);
-    const chunk = this.chunks.get(chunkKey(cx, cz));
+    const chunk = this.chunkFor(cx, cz);
     if (chunk === undefined) return;
     chunk.light[chunkIndex(x & 15, y, z & 15)] = packed;
-    this.markDirtyAround(x, y, z);
+    // A spread touches thousands of cells in a handful of chunks: note each chunk (and, on a seam, the
+    // ones across it) once, and tell listeners when the spread is done.
+    const lx = x & 15;
+    const lz = z & 15;
+    const west = lx === 0 ? -1 : 0; const east = lx === CHUNK - 1 ? 1 : 0;
+    const north = lz === 0 ? -1 : 0; const south = lz === CHUNK - 1 ? 1 : 0;
+    for (let dx = west; dx <= east; dx += 1) for (let dz = north; dz <= south; dz += 1) {
+      const key = (cx + dx + 0x200000) * 0x400000 + (cz + dz + 0x200000);
+      if (key === this.lastLitKey) continue;
+      this.lastLitKey = key;
+      this.litChunks.add(key);
+    }
+  }
+
+  private readonly litChunks = new Set<number>();
+  private lastLitKey = -1;
+
+  /** Marks every chunk whose light changed since the last call as dirty. */
+  private flushLitChunks(): void {
+    for (const key of this.litChunks) this.markDirty(Math.floor(key / 0x400000) - 0x200000, (key % 0x400000) - 0x200000);
+    this.litChunks.clear();
+    this.lastLitKey = -1;
   }
 
   private push(x: number, y: number, z: number): void {
@@ -540,6 +589,7 @@ export class World {
       if (head > 30_000 && head === queue.length) break;
     }
     this.lightQueue = [];
+    this.flushLitChunks();
   }
 
   /** Removes a light channel from a region by flood fill, re-queuing brighter borders for re-propagation. */
