@@ -87,7 +87,7 @@ export const TILE = Object.freeze({
   clay: 48, sapling: 49, crack0: 50, crack1: 51, crack2: 52, crack3: 53, crack4: 54, crack5: 55, crack6: 56, crack7: 57, crack8: 58, crack9: 59, sun: 60, moon: 61, cloud: 62, arm: 63,
 });
 
-export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "bow" | "armor" | "none";
+export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "bow" | "rod" | "armor" | "none";
 export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern";
 /** 0 north (−z), 1 east (+x), 2 south (+z), 3 west (−x). */
 export type Facing = 0 | 1 | 2 | 3;

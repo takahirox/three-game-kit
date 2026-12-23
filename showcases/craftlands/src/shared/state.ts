@@ -101,6 +101,8 @@ export interface CraftlandsSnapshot {
   readonly heldItem: SlotValue;
   readonly items: readonly ItemEntitySnapshot[];
   readonly orbs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly value: number }>[];
+  /** The angling rod's float while it is out: in the air, riding the water (dipping while a catch is on), or caught on something. */
+  readonly bobber: Readonly<{ readonly position: Vec3; readonly state: "flying" | "floating" | "snagged"; readonly biting: boolean }> | null;
   /** Skiffs afloat or beached; `position` is the middle of the hull's underside. */
   readonly skiffs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly yaw: number }>[];
   /** Id of the skiff the wayfarer is sitting in, if any. */

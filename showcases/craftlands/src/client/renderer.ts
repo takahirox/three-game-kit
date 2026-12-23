@@ -155,6 +155,8 @@ class Renderer implements CraftlandsRenderer {
   private readonly skiffs = new Map<number, { group: THREE.Group; material: THREE.ShaderMaterial; oars: THREE.Group[]; x: number; z: number; stroke: number }>();
   private oarPart: THREE.BoxGeometry[] | null = null;
   private skiffParts: THREE.BoxGeometry[] | null = null;
+  /** The angling float (a red cap over a pale keel) and the line that runs to it from the rod. */
+  private float: { group: THREE.Group; cap: THREE.MeshBasicMaterial; keel: THREE.MeshBasicMaterial; line: THREE.Line; points: THREE.BufferAttribute; thread: THREE.LineBasicMaterial } | null = null;
   private readonly orbs = new Map<number, THREE.Mesh>();
   private readonly orbGeometry: THREE.PlaneGeometry;
   private readonly orbMaterial: THREE.MeshBasicMaterial;
@@ -672,6 +674,7 @@ class Renderer implements CraftlandsRenderer {
     if (snapshot.held.attack && target !== null && playing) this.swing = Math.max(this.swing, 0.4);
     this.syncItems(snapshot);
     this.syncSkiffs(snapshot);
+    this.syncBobber(snapshot);
     this.syncQuills(snapshot);
     this.syncOrbs(snapshot);
   }
@@ -700,6 +703,53 @@ class Renderer implements CraftlandsRenderer {
       if (!quill.stuck) { const v = quill.velocity; const length = Math.hypot(v.x, v.y, v.z); if (length > 0.01) mesh.lookAt(quill.position.x + v.x / length, quill.position.y + v.y / length, quill.position.z + v.z / length); }
     }
     for (const [id, mesh] of this.quills) if (!seen.has(id)) { this.scene.remove(mesh); this.quills.delete(id); }
+  }
+
+  private syncBobber(snapshot: CraftlandsSnapshot): void {
+    const bobber = snapshot.bobber;
+    if (bobber === null) { if (this.float !== null) { this.float.group.visible = false; this.float.line.visible = false; } return; }
+    if (this.float === null) {
+      const cap = this.mat(new THREE.MeshBasicMaterial({ color: 0xd9483b }));
+      const keel = this.mat(new THREE.MeshBasicMaterial({ color: 0xf4f1e6 }));
+      const thread = this.mat(new THREE.LineBasicMaterial({ color: 0xe8e4d8 }));
+      const group = new THREE.Group();
+      const top = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.14, 0.1, 0.14)), cap); top.position.y = 0.1;
+      const bottom = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.14, 0.1, 0.14)), keel);
+      const stem = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.04, 0.1, 0.04)), cap); stem.position.y = 0.2;
+      group.add(top, bottom, stem);
+      const points = new THREE.BufferAttribute(new Float32Array(12 * 3), 3);
+      const line = new THREE.Line(this.geo(new THREE.BufferGeometry().setAttribute("position", points)), thread);
+      line.frustumCulled = false;
+      this.scene.add(group, line);
+      this.float = { group, cap, keel, line, points, thread };
+    }
+    const float = this.float;
+    float.group.visible = true; float.line.visible = true;
+    float.group.position.set(bobber.position.x, bobber.position.y, bobber.position.z);
+    const light = this.brightnessAt(bobber.position.x, bobber.position.y + 0.5, bobber.position.z);
+    float.cap.color.setHex(0xd9483b).multiplyScalar(light);
+    float.keel.color.setHex(0xf4f1e6).multiplyScalar(light);
+    float.thread.color.setHex(0xe8e4d8).multiplyScalar(light);
+  }
+
+  /** Runs the line from the rod's tip to the float; called once the camera and the hand are posed for the frame. */
+  private poseLine(snapshot: CraftlandsSnapshot): void {
+    const bobber = snapshot.bobber;
+    const float = this.float;
+    if (bobber === null || float === null) return;
+    const tip = new THREE.Vector3();
+    if (snapshot.thirdPerson) tip.set(snapshot.player.position.x - Math.sin(snapshot.player.yaw) * 0.7, snapshot.player.position.y + 1.5, snapshot.player.position.z - Math.cos(snapshot.player.yaw) * 0.7);
+    else {
+      // The tip of the rod as the hand holds it, carried from the hand's view into the world.
+      this.handItem.updateMatrixWorld();
+      tip.set(0.23, 0.25, 0).applyMatrix4(this.handItem.matrixWorld).applyQuaternion(this.camera.quaternion).add(this.camera.position);
+    }
+    const slack = bobber.state === "flying" ? 0.1 : 0.45;
+    for (let index = 0; index < 12; index += 1) {
+      const t = index / 11;
+      float.points.setXYZ(index, tip.x + (bobber.position.x - tip.x) * t, tip.y + (bobber.position.y + 0.25 - tip.y) * t - Math.sin(t * Math.PI) * slack, tip.z + (bobber.position.z - tip.z) * t);
+    }
+    float.points.needsUpdate = true;
   }
 
   /** A skiff's planks: a thick deck that hides the water under it, low walls, a blunt prow and a thwart. The bow points −z. */
@@ -1018,6 +1068,7 @@ class Renderer implements CraftlandsRenderer {
       this.handItem.rotation.set(-0.25 - swingAngle * 1.2 + draw * 0.2, -0.45 - swingAngle * 0.5 + draw * 0.3, 0.35 - draw * 0.5);
       this.handArm.position.set(0.72 + bobX, -0.78 + bobY - swingAngle * 0.35, -0.8 - swingAngle * 0.2);
       this.handArm.rotation.set(-0.75 - swingAngle * 1.1, -0.2 - swingAngle * 0.4, 0.35);
+      this.poseLine(snapshot);
       this.handVisible = snapshot.phase === "playing" && !snapshot.thirdPerson && !snapshot.hudHidden;
       const brightness = this.brightnessAt(eye.x, eye.y, eye.z);
       (this.handMaterial.uniforms["brightness"]!.value as THREE.Color).setScalar(brightness);

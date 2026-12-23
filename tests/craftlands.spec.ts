@@ -679,7 +679,7 @@ test("Craftlands husbandry: creatures follow a treat, pair off and raise young",
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands skiff: launch, board, row, step out and take it up again", async ({ page }) => {
+test("Craftlands skiff and angling: launch, row, land a catch, step out and take the skiff up again", async ({ page }) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
@@ -724,6 +724,35 @@ test("Craftlands skiff: launch, board, row, step out and take it up again", asyn
   expect(rowed.level).toBeLessThan(0.1);
   expect(rowed.seated).toBeLessThan(0.01);
   expect(rowed.turned).toBeLessThan(-0.8);
+
+  // --- Angling from the thwart: a pull before the bite brings in nothing, a pull on the bite lands a catch ---
+  const angled = await page.evaluate(() => {
+    const pull = () => { game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); };
+    game().give("angling_rod", 1); game().advance(1 / 60);
+    const slot = game().snapshot().inventory.findIndex((stack) => stack?.key === "angling_rod");
+    game().press(`select-${slot + 1}` as never);
+    // Back over the open water the skiff came across.
+    game().setLook(Math.PI, 0.1); game().advance(1 / 60);
+    pull(); game().advance(0.2);
+    const flying = game().snapshot().bobber?.state;
+    game().advance(1.8);
+    const afloat = game().snapshot().bobber;
+    const under = afloat === null ? "" : game().blockAt(Math.floor(afloat.position.x), Math.floor(afloat.position.y), Math.floor(afloat.position.z));
+    pull(); game().advance(0.2);
+    const early = { out: game().snapshot().bobber !== null, caught: game().events().some((event) => event.kind === "rod-catch") };
+    pull(); game().advance(2);
+    const resting = game().snapshot().bobber?.position.y ?? 0;
+    let waited = 0;
+    while (game().snapshot().bobber?.biting !== true && waited < 15) { game().advance(0.1); waited += 0.1; }
+    game().advance(0.25);
+    const biting = game().snapshot().bobber;
+    pull(); game().advance(3);
+    const catches = game().events().filter((event) => event.kind === "rod-catch");
+    const key = catches[0]?.subject ?? "";
+    return { flying, afloat: afloat?.state, under, early, dipped: biting !== null && biting.biting && biting.position.y < resting - 0.15, catches: catches.length, landed: (game().inspectInventory()[key] ?? 0) + game().snapshot().items.filter((item) => item.key === key).length, wear: game().snapshot().inventory[slot]?.damage, out: game().snapshot().bobber !== null };
+  });
+  expect(angled).toMatchObject({ flying: "flying", afloat: "floating", under: "water", early: { out: false, caught: false }, dipped: true, catches: 1, wear: 1, out: false });
+  expect(angled.landed).toBeGreaterThan(0);
 
   // Sneak steps out over the side.
   const left = await page.evaluate(() => {

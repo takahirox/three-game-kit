@@ -148,6 +148,13 @@ function clampUnit(value: number): number {
 }
 
 interface ItemEntity { id: number; key: string; count: number; damage: number; position: Vec3; velocity: Vec3; age: number; pickupDelay: number; }
+/** The angling rod's float. `wait` counts down to the next bite; `bite` is how long the catch stays on. */
+interface Bobber { position: Vec3; velocity: Vec3; state: "flying" | "floating" | "snagged"; wait: number; bite: number; }
+/** What the water gives up, by the upper bound of the roll that lands on it. */
+const CATCHES: readonly (readonly [number, string, number, number])[] = [
+  [0.7, "raw_finlet", 1, 1], [0.78, "string", 1, 2], [0.84, "stick", 1, 2], [0.88, "bowl", 1, 1], [0.92, "hide", 1, 1], [0.97, "amber_shard", 1, 2], [1, "iron_ingot", 1, 1],
+];
+
 /** A small boat: `position` is the middle of the hull's underside. */
 interface Skiff { id: number; position: Vec3; velocity: Vec3; yaw: number; }
 const SKIFF_HALF_WIDTH = 0.55;
@@ -266,6 +273,7 @@ class Game implements CraftlandsGame {
   private items: ItemEntity[] = [];
   private quills: Quill[] = [];
   private skiffs: Skiff[] = [];
+  private bobber: Bobber | null = null;
   /** Id of the skiff the wayfarer is sitting in, if any. */
   private riding: number | null = null;
   private orbs: XpOrb[] = [];
@@ -477,6 +485,7 @@ class Game implements CraftlandsGame {
     this.mobs = deserializeMobs(data.mobs);
     this.nextEntityId = this.mobs.reduce((max, mob) => Math.max(max, mob.id + 1), 1);
     this.riding = null;
+    this.bobber = null;
     this.skiffs = [];
     if (Array.isArray(data.skiffs)) for (const entry of data.skiffs) {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isFinite(value))) continue;
@@ -531,6 +540,7 @@ class Game implements CraftlandsGame {
     this.quills = [];
     this.skiffs = [];
     this.riding = null;
+    this.bobber = null;
     this.orbs = [];
     this.mobs = [];
     this.nextEntityId = 1;
@@ -757,6 +767,7 @@ class Game implements CraftlandsGame {
     this.stepItems(tick);
     this.stepMobs(tick);
     this.stepQuills(tick);
+    this.stepBobber(tick);
     this.stepOrbs();
     this.stepFurnaces();
     this.stepBlocks(tick);
@@ -1261,6 +1272,8 @@ class Game implements CraftlandsGame {
       }
     } else this.drawTicks = 0;
     if (!pressedUse) return;
+    // The angling rod casts its float, and a second pull reels it in — with a catch, if one is on.
+    if (item?.key === "angling_rod" && !this.targetAnswersUse()) { if (this.bobber === null) this.cast(); else this.reel(tick); return; }
     if (armorOf(item?.key) !== null && !this.targetAnswersUse() && this.don()) return;
     if (item?.key === "bucket" && this.scoop()) return;
     const target = this.target;
@@ -1649,6 +1662,83 @@ class Game implements CraftlandsGame {
     this.addExhaustion(0.05);
     this.dirtySinceSave = true;
     this.emit("bow-shot", "quill", Math.round(charge * 100));
+  }
+
+  // --- Angling -----------------------------------------------------------------------
+
+  private cast(): void {
+    const eye = this.eyePosition();
+    const direction = this.viewDirection();
+    this.bobber = { position: vec3(eye.x + direction.x * 0.5, eye.y - 0.1 + direction.y * 0.5, eye.z + direction.z * 0.5), velocity: vec3(direction.x * 12, direction.y * 12 + 3, direction.z * 12), state: "flying", wait: 0, bite: 0 };
+    this.swing = 1;
+    this.emit("rod-cast", PLAYER_ID);
+  }
+
+  private reel(tick: number): void {
+    const bobber = this.bobber;
+    if (bobber === null) return;
+    this.bobber = null;
+    this.swing = 1;
+    if (bobber.state !== "floating" || bobber.bite === 0) { this.emit("rod-reeled", bobber.state); return; }
+    const roll = hash3(tick, this.stats.crafted + this.stats.mined, 21, this.world.seed);
+    const [, key, min, max] = CATCHES.find(([bound]) => roll < bound) ?? CATCHES[0]!;
+    const count = min + Math.floor(hash3(tick, 22, 0, this.world.seed) * (max - min + 1));
+    // The catch arcs from the float to the wayfarer's hands.
+    const player = this.player.position;
+    const dx = player.x - bobber.position.x; const dz = player.z - bobber.position.z;
+    const flight = 0.8 + Math.hypot(dx, dz) * 0.05;
+    this.items.push({ id: this.nextEntityId++, key, count, damage: 0, position: vec3(bobber.position.x, bobber.position.y + 0.3, bobber.position.z), velocity: vec3(dx / flight, (player.y + 1 - bobber.position.y) / flight + TUNING.gravity * flight * 0.5, dz / flight), age: 0, pickupDelay: 10 });
+    this.spawnOrbs(1 + Math.floor(roll * 3), vec3(player.x, player.y + 0.6, player.z), tick);
+    if (this.mode === "survival") this.inventory.set(this.selectedSlot, wearTool(this.heldStack()));
+    this.renderer?.emitDebris(bobber.position, 0xbfe6f2, 10, tick);
+    this.dirtySinceSave = true;
+    this.emit("rod-catch", key, count);
+  }
+
+  private stepBobber(tick: number): void {
+    const bobber = this.bobber;
+    if (bobber === null) return;
+    const player = this.player.position;
+    const { x, y, z } = bobber.position;
+    // Putting the rod away, or wandering off, brings the line in.
+    if (this.heldStack()?.key !== "angling_rod" || this.phase !== "playing" || Math.hypot(x - player.x, y - player.y, z - player.z) > 30) { this.bobber = null; this.emit("rod-reeled", "away"); return; }
+    const world = this.world;
+    if (bobber.state === "snagged") return;
+    if (bobber.state === "flying") {
+      const velocity = vec3(bobber.velocity.x * 0.992, bobber.velocity.y - TUNING.gravity * DT * 0.8, bobber.velocity.z * 0.992);
+      const next = vec3(x + velocity.x * DT, y + velocity.y * DT, z + velocity.z * DT);
+      if (world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) { bobber.state = "snagged"; bobber.velocity = vec3(0, 0, 0); this.emit("rod-snagged", PLAYER_ID); return; }
+      bobber.position = next;
+      bobber.velocity = velocity;
+      if (blockById(world.get(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))).fluid === "water" && world.submerged(next.x, next.y, next.z)) {
+        bobber.state = "floating";
+        bobber.velocity = vec3(0, 0, 0);
+        bobber.wait = 150 + Math.floor(hash3(tick, Math.floor(next.x), Math.floor(next.z), this.world.seed + 23) * 420);
+        this.renderer?.emitDebris(next, 0xbfe6f2, 8, tick);
+        this.emit("rod-splash", PLAYER_ID);
+      }
+      return;
+    }
+    // Afloat: ride the surface of this column, dipping under while a catch is on.
+    const bx = Math.floor(x); const bz = Math.floor(z);
+    let by = Math.floor(y);
+    if (blockById(world.get(bx, by, bz)).fluid !== "water") by -= 1;
+    if (blockById(world.get(bx, by, bz)).fluid !== "water") { bobber.state = "flying"; bobber.bite = 0; return; }
+    while (blockById(world.get(bx, by + 1, bz)).fluid === "water") by += 1;
+    const surface = by + fluidHeight(blockById(world.get(bx, by, bz)));
+    bobber.position = vec3(x, y + (surface - 0.06 - (bobber.bite > 0 ? 0.24 : 0) - y) * 0.3, z);
+    if (bobber.bite > 0) {
+      bobber.bite -= 1;
+      if (bobber.bite === 0) { bobber.wait = 120 + Math.floor(hash3(tick, bx, bz, this.world.seed + 24) * 360); this.emit("rod-missed", PLAYER_ID); }
+      return;
+    }
+    // Finlets schooling close by bring a bite on sooner.
+    bobber.wait -= this.mobs.some((mob) => mob.kind === "finlet" && mob.health > 0 && Math.abs(mob.position.x - x) < 6 && Math.abs(mob.position.z - z) < 6) ? 2 : 1;
+    if (bobber.wait <= 0) {
+      bobber.bite = 50;
+      this.renderer?.emitDebris(vec3(x, surface, z), 0xbfe6f2, 6, tick);
+      this.emit("rod-bite", PLAYER_ID);
+    }
   }
 
   private stepQuills(tick: number): void {
@@ -2398,6 +2488,7 @@ class Game implements CraftlandsGame {
       orbs: Object.freeze(this.orbs.map((orb) => Object.freeze({ id: orb.id, position: orb.position, value: orb.value }))),
       skiffs: Object.freeze(this.skiffs.map((skiff) => Object.freeze({ id: skiff.id, position: skiff.position, yaw: skiff.yaw }))),
       riding: this.riding,
+      bobber: this.bobber === null ? null : Object.freeze({ position: this.bobber.position, state: this.bobber.state, biting: this.bobber.bite > 0 }),
       quills: Object.freeze(this.quills.map((quill) => Object.freeze({ id: quill.id, position: quill.position, velocity: quill.velocity, stuck: quill.stuck }))),
       mobs: Object.freeze(mobs),
       eating: this.eating,
