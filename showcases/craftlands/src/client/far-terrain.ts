@@ -5,7 +5,7 @@
  */
 import * as THREE from "three";
 import { hash2 } from "../shared/noise.js";
-import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, SEA_LEVEL } from "../shared/terrain.js";
+import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, SEA_LEVEL, realmAt } from "../shared/terrain.js";
 
 /** Blocks along the side of one far tile. */
 export const FAR_TILE = 128;
@@ -14,6 +14,11 @@ const NEAR_STEP = 4;
 const FAR_STEP = 8;
 /** Where still water lies, as the mesher draws it. */
 const WATER_TOP = SEA_LEVEL + 0.875;
+
+/** The fourth byte of a vertex's tint says what it is: land, water, or something that gives its own light. */
+const SELF_LIT = 100;
+/** How many rings of tiles round the eye's own are drawn in the Gloam. */
+const GLOAM_RINGS = 4;
 
 type Rgb = readonly [number, number, number];
 
@@ -34,6 +39,12 @@ export interface FarPalette {
   readonly thatch: Rgb;
   readonly planks: Rgb;
   readonly sandstone: Rgb;
+  /** The Gloam's own stuff: turf, the rock under it, glowbough crowns, its masonry and a lodestar's light. */
+  readonly gloamTurf: Rgb;
+  readonly duskstone: Rgb;
+  readonly glowbough: Rgb;
+  readonly duskBricks: Rgb;
+  readonly lodestar: Rgb;
 }
 
 /** What a block looks like from afar: the kind of thing it is, and its colour where the kind does not settle that. */
@@ -47,7 +58,7 @@ export interface FarMemory {
 }
 
 /** A landmark that stands tall enough to be made out from afar: where it stands, and what kind it is. */
-export interface FarMark { readonly kind: "tower" | "hamlet" | "shrine" | "hut"; readonly x: number; readonly y: number; readonly z: number; readonly salt: number; }
+export interface FarMark { readonly kind: "tower" | "hamlet" | "shrine" | "hut" | "spire"; readonly x: number; readonly y: number; readonly z: number; readonly salt: number; }
 
 export interface FarTerrain {
   /** Moves the long view to stand round the eye, building tiles for at most `budgetMs` of this frame. */
@@ -76,7 +87,7 @@ const FOLIAGE_TINTS = BIOME_FOLIAGE.map(unpack);
 /** How thickly each biome is wooded, as the generator sows it. */
 const WOODED: readonly number[] = [0, 0, 0.004, 0.055, 0.05, 0, 0.022, 0.012, 0, 0, 0.014];
 
-export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, survey: (x: number, z: number) => number, seed: number, palette: FarPalette, radius: number, marksIn: (x0: number, z0: number, x1: number, z1: number) => readonly FarMark[] = () => [], memory: FarMemory | null = null): FarTerrain {
+export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, survey: (x: number, z: number) => number, seed: number, palette: FarPalette, radius: number, marksIn: (x0: number, z0: number, x1: number, z1: number) => readonly FarMark[] = () => [], memory: FarMemory | null = null, isles: ((x: number, z: number, deck: 0 | 1) => number) | null = null): FarTerrain {
   const tiles = new Map<string, Tile>();
   let queue: { tx: number; tz: number; step: number }[] = [];
   /** Tiles on show that are known to be out of date. */
@@ -101,12 +112,121 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     tiles.delete(key);
   };
 
+  const toMesh = (positions: number[], normals: number[], tints: number[], indices: number[], x0: number, z0: number): THREE.Mesh => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
+    geometry.setAttribute("normal", new THREE.BufferAttribute(new Int8Array(normals), 3));
+    geometry.setAttribute("tint", new THREE.BufferAttribute(new Uint8Array(tints), 4, true));
+    geometry.setIndex(new THREE.BufferAttribute(positions.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices), 1));
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x0, 0, z0);
+    mesh.updateMatrixWorld();
+    mesh.matrixAutoUpdate = false;
+    mesh.visible = visible;
+    scene.add(mesh);
+    return mesh;
+  };
+
+  /**
+   * A tile of the Gloam: each of its two decks of isles as slabs hanging in the air — turf on top, rock down the
+   * sides and underneath — with glowbough crowns standing on them, lit by their own light.
+   */
+  const buildGloam = (tx: number, tz: number, step: number, survey: (x: number, z: number, deck: 0 | 1) => number): Tile => {
+    const n = FAR_TILE / step;
+    const side = n + 2;
+    const x0 = tx * FAR_TILE;
+    const z0 = tz * FAR_TILE;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const tints: number[] = [];
+    const indices: number[] = [];
+    const quad = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, nx: number, ny: number, nz: number, colour: Rgb, kind: number): void => {
+      const base = positions.length / 3;
+      positions.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
+      for (let corner = 0; corner < 4; corner += 1) { normals.push(nx, ny, nz); tints.push(Math.round(Math.min(1, colour[0]) * 255), Math.round(Math.min(1, colour[1]) * 255), Math.round(Math.min(1, colour[2]) * 255), kind); }
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    const box = (ax: number, az: number, bx: number, bz: number, low: number, high: number, top: Rgb, flank: Rgb, kind: number): void => {
+      quad(ax, high, az, ax, high, bz, bx, high, bz, bx, high, az, 0, 1, 0, top, kind);
+      quad(ax, low, bz, ax, low, az, bx, low, az, bx, low, bz, 0, -1, 0, flank, kind);
+      quad(ax, high, az, ax, low, az, ax, low, bz, ax, high, bz, -1, 0, 0, flank, kind);
+      quad(bx, high, bz, bx, low, bz, bx, low, az, bx, high, az, 1, 0, 0, flank, kind);
+      quad(bx, high, az, bx, low, az, ax, low, az, ax, high, az, 0, 0, -1, flank, kind);
+      quad(ax, high, bz, ax, low, bz, bx, low, bz, bx, high, bz, 0, 0, 1, flank, kind);
+    };
+    const rock = palette.duskstone;
+    const under: Rgb = [rock[0] * 0.8, rock[1] * 0.8, rock[2] * 0.8];
+    const glow = palette.glowbough;
+    const glowSide: Rgb = [glow[0] * 0.85, glow[1] * 0.85, glow[2] * 0.85];
+    const crownChance = 1 - Math.pow(1 - 0.005, step * step);
+    const tops = new Float32Array(side * side);
+    const bottoms = new Float32Array(side * side);
+    for (const deck of [0, 1] as const) {
+      for (let j = 0; j < side; j += 1) for (let i = 0; i < side; i += 1) {
+        const packed = survey(x0 + (i - 1) * step + (step >> 1), z0 + (j - 1) * step + (step >> 1), deck);
+        const index = j * side + i;
+        if (packed < 0) { tops[index] = -1; bottoms[index] = -1; continue; }
+        tops[index] = (packed >> 9) + 1;
+        // Keels are cut to a coarse measure: from afar the underside is a few broad steps, not a stair to every cell.
+        bottoms[index] = Math.min((packed >> 9) - 1, Math.round(((packed >> 1) & 255) / 4) * 4);
+        // The low bit says whether the column stands far enough in for a glowbough; it rides along in the fraction.
+        if ((packed & 1) === 1) tops[index] += 0.001;
+      }
+      for (let j = 1; j <= n; j += 1) for (let i = 1; i <= n; i += 1) {
+        const index = j * side + i;
+        const top = Math.floor(tops[index]!);
+        if (top < 0) continue;
+        const bottom = bottoms[index]!;
+        const lx = (i - 1) * step; const lz = (j - 1) * step;
+        // Turf and underside are each drawn a run at a time: one quad for as many cells along the row as share a level.
+        if (i === 1 || Math.floor(tops[index - 1]!) !== top) {
+          let run = 1;
+          while (i + run <= n && Math.floor(tops[index + run]!) === top) run += 1;
+          quad(lx, top, lz, lx, top, lz + step, lx + run * step, top, lz + step, lx + run * step, top, lz, 0, 1, 0, palette.gloamTurf, 0);
+        }
+        if (i === 1 || tops[index - 1]! < 0 || bottoms[index - 1] !== bottom) {
+          let run = 1;
+          while (i + run <= n && tops[index + run]! >= 0 && bottoms[index + run] === bottom) run += 1;
+          quad(lx, bottom, lz + step, lx, bottom, lz, lx + run * step, bottom, lz, lx + run * step, bottom, lz + step, 0, -1, 0, under, 0);
+        }
+        // A flank wherever the neighbour is open air, stands lower, or hangs less deep.
+        const flank = (other: number, wall: (high: number, low: number) => void): void => {
+          const otherTop = Math.floor(tops[other]!);
+          if (otherTop < 0) { wall(top, bottom); return; }
+          if (otherTop < top) wall(top, Math.max(otherTop, bottom));
+          const otherBottom = bottoms[other]!;
+          if (otherBottom > bottom) wall(Math.min(otherBottom, top), bottom);
+        };
+        flank(index - 1, (high, low) => quad(lx, high, lz, lx, low, lz, lx, low, lz + step, lx, high, lz + step, -1, 0, 0, rock, 0));
+        flank(index + 1, (high, low) => quad(lx + step, high, lz + step, lx + step, low, lz + step, lx + step, low, lz, lx + step, high, lz, 1, 0, 0, rock, 0));
+        flank(index - side, (high, low) => quad(lx + step, high, lz, lx + step, low, lz, lx, low, lz, lx, high, lz, 0, 0, -1, rock, 0));
+        flank(index + side, (high, low) => quad(lx, high, lz + step, lx, low, lz + step, lx + step, low, lz + step, lx + step, high, lz + step, 0, 0, 1, rock, 0));
+        if (tops[index]! - top > 0.0005 && hash2(Math.floor((x0 + lx) / step) + deck * 977, Math.floor((z0 + lz) / step), seed + 821) < crownChance) {
+          const inset = step * 0.14;
+          const low = top + 3.5; const tall = 3 + Math.floor(hash2(Math.floor((x0 + lx) / step), Math.floor((z0 + lz) / step) + deck * 977, seed + 822) * 2);
+          box(lx + inset, lz + inset, lx + step - inset, lz + step - inset, low, low + tall, glow, glowSide, SELF_LIT);
+        }
+      }
+    }
+    const standing = marksIn(x0, z0, x0 + FAR_TILE, z0 + FAR_TILE);
+    for (const mark of standing) {
+      if (mark.kind !== "spire") continue;
+      const cx = mark.x - x0; const cz = mark.z - z0; const top = mark.y + 14 + (mark.salt % 5);
+      box(cx - 1, cz - 1, cx + 2, cz + 2, mark.y, top, palette.duskBricks, palette.duskBricks, 0);
+      box(cx - 0.5, cz - 0.5, cx + 1.5, cz + 1.5, top, top + 2, palette.lodestar, palette.lodestar, SELF_LIT);
+    }
+    if (indices.length === 0) return { mesh: null, step, triangles: 0, marks: standing.length, remembered: 0, builds: 0 };
+    return { mesh: toMesh(positions, normals, tints, indices, x0, z0), step, triangles: indices.length / 3, marks: standing.length, remembered: 0, builds: 0 };
+  };
+
   /** One tile's cells as geometry: a top to each cell (runs of open water drawn as one), and a wall wherever a neighbour stands lower. */
   const build = (tx: number, tz: number, step: number): Tile => {
     const n = FAR_TILE / step;
     const side = n + 2;
     const x0 = tx * FAR_TILE;
     const z0 = tz * FAR_TILE;
+    if (isles !== null && realmAt(z0) === "gloam") return buildGloam(tx, tz, step, isles);
     // Tops and kinds for the tile's cells and one cell beyond each edge.
     const tops = new Float32Array(side * side);
     const kinds = new Uint8Array(side * side);
@@ -262,32 +382,23 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       if (mark.kind === "tower") block(mark.x, mark.z, 2, 2, foot, mark.y + 7 + (mark.salt & 1), palette.masonry, palette.masonry);
       else if (mark.kind === "shrine") block(mark.x, mark.z, 2, 2, foot, mark.y + 5, palette.sandstone, palette.sandstone);
       else if (mark.kind === "hut") block(mark.x, mark.z, 2, 2, foot, mark.y + 5, palette.planks, palette.thatch);
-      else for (const [dx, dz] of [[-6, -5], [6, -4], [-5, 6]] as const) block(mark.x + dx, mark.z + dz, 2, 2, foot, mark.y + 5, palette.planks, palette.thatch);
+      else if (mark.kind === "hamlet") for (const [dx, dz] of [[-6, -5], [6, -4], [-5, 6]] as const) block(mark.x + dx, mark.z + dz, 2, 2, foot, mark.y + 5, palette.planks, palette.thatch);
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
-    geometry.setAttribute("normal", new THREE.BufferAttribute(new Int8Array(normals), 3));
-    geometry.setAttribute("tint", new THREE.BufferAttribute(new Uint8Array(tints), 4, true));
-    geometry.setIndex(new THREE.BufferAttribute(positions.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices), 1));
-    geometry.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(x0, 0, z0);
-    mesh.updateMatrixWorld();
-    mesh.matrixAutoUpdate = false;
-    mesh.visible = visible;
-    scene.add(mesh);
+    const mesh = toMesh(positions, normals, tints, indices, x0, z0);
     return { mesh, step, triangles: indices.length / 3, marks: standing.length, remembered: tileRemembered, builds: tileBuilds };
   };
 
   const plan = (tx: number, tz: number): void => {
     centreX = tx;
     centreZ = tz;
+    // The Gloam's dusk closes in sooner than the waking day's haze: fewer rings of tiles are worth drawing there.
+    const rings = isles !== null && realmAt(tz * FAR_TILE) === "gloam" ? Math.min(radius, GLOAM_RINGS) : radius;
     for (const key of [...tiles.keys()]) {
       const [x, z] = key.split(",").map(Number) as [number, number];
-      if (Math.max(Math.abs(x - tx), Math.abs(z - tz)) > radius + 1) { drop(key); dirty.delete(key); }
+      if (Math.max(Math.abs(x - tx), Math.abs(z - tz)) > rings + 1) { drop(key); dirty.delete(key); }
     }
     queue = [];
-    for (let dz = -radius; dz <= radius; dz += 1) for (let dx = -radius; dx <= radius; dx += 1) {
+    for (let dz = -rings; dz <= rings; dz += 1) for (let dx = -rings; dx <= rings; dx += 1) {
       const step = Math.max(Math.abs(dx), Math.abs(dz)) <= 1 ? NEAR_STEP : FAR_STEP;
       const existing = tiles.get(`${tx + dx},${tz + dz}`);
       if (existing === undefined || existing.step !== step || dirty.has(`${tx + dx},${tz + dz}`)) queue.push({ tx: tx + dx, tz: tz + dz, step });

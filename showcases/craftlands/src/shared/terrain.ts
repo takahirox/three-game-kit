@@ -344,6 +344,15 @@ export class TerrainGenerator {
     }
   }
 
+  /**
+   * The long view's survey of one deck of the Gloam at a column: turf height, underside, and whether the column stands
+   * far enough in from the rim for glowboughs, packed as `top << 9 | bottom << 1 | inland`; -1 over open air.
+   */
+  surveyIsle(x: number, z: number, deck: 0 | 1): number {
+    const isle = gloamIsle(this.seed, x, z, deck);
+    return isle === null ? -1 : (isle.top << 9) | (isle.bottom << 1) | (isle.inland >= 0.35 ? 1 : 0);
+  }
+
   /** The trunk height of the glowbough rooted on a Gloam column, or 0 where none stands. */
   private glowboughAt(x: number, z: number): number {
     const sown = (tx: number, tz: number): boolean => hash2(tx, tz, this.seed + 731) < 0.014 && this.column(tx, tz).height >= 0;

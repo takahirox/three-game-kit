@@ -415,6 +415,9 @@ void main() {
     vec3 surface = mix(body, reflected, fresnel * 0.75) + sunColor * glint * 1.6;
     // Measured against the near sea at the same angle and hour, which is drawn glass-like over a dark bed.
     color = mix(body * 0.3, surface, mix(0.69, 0.94, fresnel));
+  } else if (vWater > 0.3) {
+    // Things that give their own light — a glowbough's crown, a lodestar — are not left to the dusk.
+    color = max(color, vColor * 0.9);
   }
   float fog = smoothstep(fogNear, fogFar, dist);
   vec3 fogColor = mix(skyGradient(-view) * fogDarken, fogTint, fogTintMix);

@@ -161,6 +161,8 @@ export const ZOOM_FACTOR = 0.3;
 /** How many far tiles are kept each way from the eye's own, and how far that lets the eye see. */
 const FAR_RADIUS = 5;
 const FAR_REACH = FAR_RADIUS * FAR_TILE;
+/** The Gloam's long view reaches less far into its dusk. */
+const GLOAM_FAR_REACH = 420;
 
 interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
 
@@ -694,11 +696,11 @@ class Renderer implements CraftlandsRenderer {
       for (let cellZ = Math.floor(z0 / STRUCTURE_CELL); cellZ <= Math.floor((z1 - 1) / STRUCTURE_CELL); cellZ += 1) for (let cellX = Math.floor(x0 / STRUCTURE_CELL); cellX <= Math.floor((x1 - 1) / STRUCTURE_CELL); cellX += 1) {
         const structure = world.generator.structureInCell(cellX, cellZ);
         if (structure === null || structure.x < x0 || structure.x >= x1 || structure.z < z0 || structure.z >= z1) continue;
-        if (structure.kind === "tower" || structure.kind === "hamlet" || structure.kind === "shrine" || structure.kind === "hut") found.push({ kind: structure.kind, x: structure.x, y: structure.y, z: structure.z, salt: structure.x * 31 + structure.z });
+        if (structure.kind === "tower" || structure.kind === "hamlet" || structure.kind === "shrine" || structure.kind === "hut" || structure.kind === "spire") found.push({ kind: structure.kind, x: structure.x, y: structure.y, z: structure.z, salt: structure.x * 31 + structure.z });
       }
       return found;
     };
-    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS, marks, { skyline: (cx, cz) => world.skyline(cx, cz), describe: (id) => this.describeFar(id) });
+    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS, marks, { skyline: (cx, cz) => world.skyline(cx, cz), describe: (id) => this.describeFar(id) }, (x, z, deck) => world.generator.surveyIsle(x, z, deck));
     this.farStale.clear();
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
@@ -782,6 +784,7 @@ class Renderer implements CraftlandsRenderer {
       grass: parts(TILE.grassTop), leaves: parts(TILE.leaves), birch: mean(TILE.birchLeaves, [0.92, 0.59, 0.22]), pine: mean(TILE.pineLeaves, [0.24, 0.51, 0.43]),
       sand: mean(TILE.sand), stone: mean(TILE.stone), snow: mean(TILE.snow), dirt: mean(TILE.dirt), water: mean(TILE.water),
       masonry: mean(TILE.cobblestone), thatch: mean(TILE.thatch), planks: mean(TILE.planks), sandstone: mean(TILE.sandstoneSide),
+      gloamTurf: mean(TILE.gloamTurfTop), duskstone: mean(TILE.duskstone), glowbough: mean(TILE.glowboughLeaves), duskBricks: mean(TILE.duskBricks), lodestar: [1, 0.93, 0.72],
     };
   }
 
@@ -1634,7 +1637,7 @@ class Renderer implements CraftlandsRenderer {
         light.ambientColor.value.addScalar(this.flash * 0.5);
       }
       // The long view: beyond the loaded chunks the land is drawn from its survey, and the haze stands back to show it. Rain closes it in again.
-      this.longViewLive = this.longView && !gloam && !underwater && this.far !== null;
+      this.longViewLive = this.longView && !underwater && this.far !== null;
       this.far?.setVisible(this.longViewLive);
       if (this.longViewLive) {
         // Changed chunks that came out of a save owe the long view their skylines: a few are taken each frame, and the tiles
@@ -1654,8 +1657,10 @@ class Renderer implements CraftlandsRenderer {
         this.updateCover(eye);
       }
       const reach = this.renderDistance * CHUNK;
-      light.fogNear.value = underwater ? 1 : this.longViewLive ? Math.max(reach * (0.62 - 0.4 * overcast), FAR_REACH * (0.3 - 0.2 * overcast)) : reach * (gloam ? 0.4 : 0.62 - 0.4 * overcast);
-      light.fogFar.value = underwater ? 18 : this.longViewLive ? Math.max(reach * (1.0 - 0.2 * overcast), FAR_REACH * (1.0 - 0.55 * overcast)) : reach * (1.0 - 0.2 * overcast);
+      // The Gloam's dusk is thicker than the waking day: its long view reaches two thirds as far.
+      const farReach = gloam ? GLOAM_FAR_REACH : FAR_REACH;
+      light.fogNear.value = underwater ? 1 : this.longViewLive ? Math.max(reach * (gloam ? 0.4 : 0.62 - 0.4 * overcast), farReach * ((gloam ? 0.16 : 0.3) - 0.2 * overcast)) : reach * (gloam ? 0.4 : 0.62 - 0.4 * overcast);
+      light.fogFar.value = underwater ? 18 : this.longViewLive ? Math.max(reach * (1.0 - 0.2 * overcast), farReach * (1.0 - 0.55 * overcast)) : reach * (1.0 - 0.2 * overcast);
       light.fogDarken.value = caveDark;
       light.time.value = snapshot.time % 1000;
       // Scalar daylight for props and creatures: the luminance a sky-lit upward face receives.

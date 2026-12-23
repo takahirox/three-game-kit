@@ -5268,7 +5268,7 @@ test("Craftlands long view: the land beyond the loaded chunks is drawn from its 
   await page.evaluate(() => { game().command("/weather clear"); for (let second = 0; second < 12; second += 1) game().advance(1); });
   await expect.poll(async () => (await view()).fogFar).toBe(640);
 
-  // An eye under water sees no further than water lets it, and the Gloam keeps its own near haze.
+  // An eye under water sees no further than water lets it.
   await page.evaluate(() => { game().loadScenario("water"); game().command("/gamemode creative"); game().advance(0.3); });
   const dive = await page.evaluate(() => {
     const at = game().snapshot().player.position;
@@ -5281,9 +5281,22 @@ test("Craftlands long view: the land beyond the loaded chunks is drawn from its 
   expect(dive).toBe(true);
   await expect.poll(async () => (await view()).on).toBe(false);
   expect((await view()).fogFar).toBe(18);
+
+  // The Gloam has a long view of its own: its isles, both decks of them, hanging in the dusk for four rings of tiles round
+  // the eye, its spires among them, and its haze stood back two thirds as far as the waking day's.
   await page.evaluate(() => { game().loadScenario("gloam"); game().advance(0.3); });
-  await expect.poll(async () => (await view()).on).toBe(false);
+  await expect.poll(async () => { const now = await view(); return now.on && now.pending === 0 ? now.tiles : -1; }, { timeout: 30_000 }).toBeGreaterThan(0);
+  const dusk = await view();
+  expect(dusk.tiles).toBeLessThanOrEqual(81 + 36);
+  expect(dusk.triangles).toBeGreaterThan(20_000);
+  expect(dusk.marks).toBeGreaterThan(3);
+  expect(dusk.fogFar).toBe(420);
+  // With it off, the Gloam keeps its near haze.
+  await page.evaluate(() => game().setOption("far", 0));
+  await expect.poll(async () => (await view()).tiles).toBe(0);
   expect((await view()).fogFar).toBe(48);
+  await page.evaluate(() => game().setOption("far", 1));
+  await expect.poll(async () => (await view()).on).toBe(true);
 
   // Switched off, the tiles are let go.
   await page.evaluate(() => game().setOption("far", 0));
