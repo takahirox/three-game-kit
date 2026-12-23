@@ -70,6 +70,9 @@ function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind"
   return Object.freeze({ kind, name, aquatic: false, steadfast: false, boss: false, floats: false, flies: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
 }
 
+/** How near a gloomkin comes before it stops walking and only strikes (its reach is 1.6). */
+const GLOOMKIN_STANDOFF = 1;
+
 export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.freeze({
   mossback: define("mossback", "Mossback", { halfWidth: 0.48, height: 0.85, eyeHeight: 0.45, maxHealth: 12, speed: 1.1, hostile: false, drops: [{ key: "raw_haunch", min: 1, max: 3 }, { key: "hide", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "sungrain" }),
   snuffler: define("snuffler", "Snuffler", { halfWidth: 0.35, height: 0.8, eyeHeight: 0.6, maxHealth: 8, speed: 1.9, hostile: false, drops: [{ key: "raw_shank", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "dewberries" }),
@@ -549,6 +552,8 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         events.push(Object.freeze({ kind: "attack-player" as const, mobId: mob.id, damage: definition.attackDamage, knockbackX: dx / length, knockbackZ: dz / length }));
         mob.attackCooldown = 60;
       }
+      // A gloomkin closes to arm's length and stands there to strike; it does not walk on through its quarry.
+      if (mob.kind === "gloomkin" && horizontal < GLOOMKIN_STANDOFF && Math.abs(dy) < 2) mob.moving = false;
       if (mob.moving) { wishX = -Math.sin(mob.yaw) * definition.speed; wishZ = -Math.cos(mob.yaw) * definition.speed; }
     } else {
       if (mob.kind === "sporecap") mob.swell = Math.max(0, mob.swell - 1);

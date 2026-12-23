@@ -71,6 +71,8 @@ export interface CraftlandsRendererInspection {
   readonly smoking: number;
   /** Glowing sparks let go since the renderer was made (skyflare trails and bursts). */
   readonly sparks: number;
+  /** Breaths the wayfarer has let go under water since the renderer was made (each a few bubbles, outside test mode). */
+  readonly breaths: number;
   /** How strongly the last skyflare burst still lights the land, 1 as it opens to 0. */
   readonly burstGlow: number;
   /** The birds wheeling far overhead: skeins in the cells round the eye, birds in them, and how plainly they show (0 by night, in rain, in the Gloam). */
@@ -106,6 +108,7 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   readonly smoke: ParticleEmitter;
   readonly leafFall: ParticleEmitter;
   readonly sparks: ParticleEmitter;
+  readonly bubbles: ParticleEmitter;
   readonly disposed: boolean;
   readonly screenshotReady: boolean;
   readonly atlasCanvas: HTMLCanvasElement;
@@ -201,6 +204,19 @@ const SMOKE_EVERY = 0.16;
 const SHED_EVERY = 0.3;
 const SHED_TRIES = 3;
 const SHED_REACH = 14;
+/** How often a wayfarer under water lets a breath go (seconds), and how fast a bubble rises once it is up to speed (blocks a second). */
+const BREATH_EVERY = 1.6;
+const BUBBLE_RISE = 1.2;
+/** A bubble as the block art would draw it: a four-pixel ring with a glint in one corner. */
+function ringTexture(): THREE.DataTexture {
+  const rows = [".oo.", "O..o", "o..o", ".oo."];
+  const data = new Uint8Array(4 * 4 * 4);
+  rows.forEach((row, y) => [...row].forEach((cell, x) => data.set([255, 255, 255, cell === "O" ? 255 : cell === "o" ? 190 : 0], (y * 4 + x) * 4)));
+  const texture = new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
+  texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 /** One opaque pixel, so a particle is drawn as a plain square the size of a block-art texel or two. */
 function speckTexture(): THREE.DataTexture {
   const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
@@ -252,6 +268,7 @@ class Renderer implements CraftlandsRenderer {
   readonly smoke: ParticleEmitter;
   readonly leafFall: ParticleEmitter;
   readonly sparks: ParticleEmitter;
+  readonly bubbles: ParticleEmitter;
   readonly atlasCanvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -299,6 +316,9 @@ class Renderer implements CraftlandsRenderer {
   private smokeAt = 0;
   private readonly puff = puffTexture();
   private readonly speck = speckTexture();
+  private readonly ring = ringTexture();
+  private breathAt = 0;
+  private breaths = 0;
   private shedAt = 0;
   private shedSeed = 1;
   private shed = 0;
@@ -669,6 +689,21 @@ class Renderer implements CraftlandsRenderer {
       blending: "additive",
       renderOrder: 13,
       texture: this.speck,
+    });
+    // Breath under water: small rings that wobble up from the mouth and are gone at the surface.
+    this.bubbles = createParticleEmitter(this.scene, {
+      capacity: 96,
+      seed: 53,
+      shape: { kind: "box", halfExtents: { x: 0.16, y: 0.08, z: 0.16 } },
+      speed: [0.05, 0.35],
+      lifetimeMs: [900, 1500],
+      size: [0.035, 0.07],
+      opacityOverLife: [{ time: 0, value: 0 }, { time: 0.12, value: 0.8 }, { time: 0.85, value: 0.8 }, { time: 1, value: 0 }],
+      acceleration: { x: 0, y: 2.4, z: 0 },
+      drag: 2,
+      blending: "normal",
+      renderOrder: 12,
+      texture: this.ring,
     });
     // Leaves that have let go: single specks that sink slowly, turning, and drift the way the smoke leans.
     this.leafFall = createParticleEmitter(this.scene, {
@@ -1995,6 +2030,17 @@ class Renderer implements CraftlandsRenderer {
         }
         this.smoking = smoking;
       }
+      if (this.world !== null && underwater && snapshot.phase === "playing" && (snapshot.time - this.breathAt >= BREATH_EVERY || snapshot.time < this.breathAt)) {
+        this.breathAt = snapshot.time;
+        this.breaths += 1;
+        // A breath goes up from the mouth, and each bubble lives only as long as there is water over it.
+        const ahead = 0.8; const mouthX = eye.x - Math.sin(snapshot.player.yaw) * ahead; const mouthZ = eye.z - Math.cos(snapshot.player.yaw) * ahead;
+        let over = 0;
+        while (over < 12 && this.world.definition(Math.floor(mouthX), Math.floor(eye.y) + over + 1, Math.floor(mouthZ)).fluid === "water") over += 1;
+        const reach = Math.max(250, ((over + 1 - (eye.y - Math.floor(eye.y))) / BUBBLE_RISE) * 1000);
+        const light = Math.round(255 * Math.min(1, 0.35 + this.brightnessAt(eye.x, eye.y, eye.z)));
+        if (!this.testMode) this.bubbles.emit(3 + (this.breaths % 3), { position: { x: mouthX, y: eye.y - 0.32, z: mouthZ }, color: (Math.round(light * 0.84) << 16) | (Math.round(light * 0.96) << 8) | light, seed: (this.breaths * 2654435761) >>> 0, lifetimeMs: [Math.min(900, reach * 0.7), Math.min(1500, reach)] as const });
+      }
       if (this.world !== null && (snapshot.time - this.shedAt >= SHED_EVERY || snapshot.time < this.shedAt)) {
         this.shedAt = snapshot.time;
         // Now and then a leaf with air under it lets go. A couple of columns round the eye are looked down each time, so a wood sheds steadily and a lone tree seldom.
@@ -2089,6 +2135,7 @@ class Renderer implements CraftlandsRenderer {
       cloudShadow: this.lightUniforms.cloudShadow.value.x,
       smoking: this.smoking,
       sparks: this.sparksEmitted,
+      breaths: this.breaths,
       burstGlow: this.burstGlow,
       skeins: Object.freeze({ flocks: this.skeins?.flocks ?? 0, birds: this.skeins?.birds ?? 0, strength: this.skeins?.strength ?? 0 }),
       wetFaces: [...this.chunks.values()].reduce((sum, entry) => sum + entry.wet, 0),
@@ -2132,6 +2179,7 @@ class Renderer implements CraftlandsRenderer {
     this.coverTexture.dispose();
     this.puff.dispose();
     this.speck.dispose();
+    this.ring.dispose();
     this.pool?.dispose();
     this.pool = null;
     this.meshing.clear();
