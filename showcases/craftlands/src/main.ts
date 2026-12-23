@@ -19,7 +19,7 @@ import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { ARMOR_SLOT_NAMES, CREATIVE_ITEMS, armorOf, itemByKey } from "./shared/items.js";
 import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
-import { TUNING, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
+import { DAY_TICKS, SAVE_SLOT, TUNING, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
 
 type HostMode = "normal" | "test";
 interface HostError { readonly source: string; readonly message: string; }
@@ -87,6 +87,32 @@ document.body.classList.toggle("is-touch", touchMode);
 let touchControls: TouchControls | null = null;
 let padControls: GamepadControls | null = null;
 const seedParam = Number(params.get("seed"));
+/**
+ * Three worlds are kept side by side, each under its own storage prefix; the first is where a world saved
+ * before there were three lives. Which one is open is a matter for the address (`?world=2`), remembered between visits.
+ */
+const WORLD_COUNT = 3;
+const WORLD_KEY = "craftlands:world";
+const worldPrefix = (index: number): string => (index === 1 ? "craftlands:" : `craftlands:w${index}:`);
+/** Saves go to browser storage in normal play, and in a test that asks for it; otherwise a test keeps them in memory. */
+const storedSaves = mode === "normal" || params.get("store") === "local";
+const currentWorld = ((): number => {
+  const asked = Number(params.get("world"));
+  if (Number.isInteger(asked) && asked >= 1 && asked <= WORLD_COUNT) { try { if (storedSaves) localStorage.setItem(WORLD_KEY, String(asked)); } catch { /* private mode */ } return asked; }
+  try { const kept = Number(storedSaves ? localStorage.getItem(WORLD_KEY) : null); if (Number.isInteger(kept) && kept >= 1 && kept <= WORLD_COUNT) return kept; } catch { /* private mode */ }
+  return 1;
+})();
+/** What a world's save says of itself without opening it: the day it has reached and its seed; null for an empty place. */
+function peekWorld(index: number): Readonly<{ day: number; seed: number }> | null {
+  if (!storedSaves) return null;
+  try {
+    const raw = localStorage.getItem(`${worldPrefix(index)}${SAVE_SLOT}`);
+    if (raw === null) return null;
+    const data = (JSON.parse(raw) as { data?: { seed?: unknown; playTicks?: unknown } }).data;
+    if (data === undefined || typeof data.seed !== "number") return null;
+    return Object.freeze({ day: Math.floor((typeof data.playTicks === "number" ? data.playTicks : 0) / DAY_TICKS) + 1, seed: data.seed });
+  } catch { return null; }
+}
 const distanceParam = Number(params.get("distance"));
 const hostErrors: HostError[] = [];
 const held = new Set<string>();
@@ -502,6 +528,10 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const lockHint = requireElement<HTMLElement>("#lock-hint");
       lockHint.hidden = !(mode === "normal" && snapshot.phase === "playing" && snapshot.screen === "none" && !pointerLocked());
       continueButton.hidden = !snapshot.hasSave;
+      // The row of worlds is redrawn when this one's day or its having a save changes.
+      const worldsKey = snapshot.phase === "title" ? `${snapshot.hasSave}:${snapshot.day}:${snapshot.lastSaveTick}` : "";
+      if (snapshot.phase === "title" && worldsKey !== lastWorldsKey) { lastWorldsKey = worldsKey; drawWorlds(snapshot); }
+      if (snapshot.phase !== "title") { lastWorldsKey = ""; if (replaceArmed) disarmReplace(); }
       const seedText = String(snapshot.seed); if (seedText !== lastSeed) { lastSeed = seedText; seedLabel.textContent = seedText; }
       const panelOpen = snapshot.phase === "playing" && (snapshot.screen === "inventory" || snapshot.screen === "crafting" || snapshot.screen === "furnace" || snapshot.screen === "chest" || snapshot.screen === "barter");
       panel.hidden = !panelOpen;
@@ -527,10 +557,60 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
 }
 
 let frameSeconds = 1 / 60;
+let lastWorldsKey = "";
+let replaceArmed = false;
+let replaceTimer = 0;
+const START_LABEL = "New World";
+
+function armReplace(): void {
+  const button = document.querySelector<HTMLButtonElement>('.title [data-hud-action="start"]');
+  if (button === null) return;
+  replaceArmed = true;
+  button.textContent = "Replace this world?";
+  button.dataset["armed"] = "true";
+  window.clearTimeout(replaceTimer);
+  replaceTimer = window.setTimeout(disarmReplace, 5000);
+}
+
+function disarmReplace(): void {
+  replaceArmed = false;
+  window.clearTimeout(replaceTimer);
+  const button = document.querySelector<HTMLButtonElement>('.title [data-hud-action="start"]');
+  if (button !== null) { button.textContent = START_LABEL; delete button.dataset["armed"]; }
+}
+
+/**
+ * The row of worlds under the title menu: the open one marked, the others a click (and a reload) away. The buttons
+ * are made once and relabelled in place, so a redraw between a press and its release never swallows the click.
+ */
+function drawWorlds(snapshot: CraftlandsSnapshot): void {
+  const row = document.querySelector<HTMLElement>("#worlds");
+  if (row === null) return;
+  if (row.childElementCount === 0) {
+    for (let index = 1; index <= WORLD_COUNT; index += 1) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn small";
+      button.dataset["world"] = String(index);
+      button.setAttribute("aria-pressed", String(index === currentWorld));
+      button.append(`World ${index}`, document.createElement("small"));
+      if (index !== currentWorld) button.addEventListener("click", () => { const url = new URL(location.href); url.searchParams.set("world", String(index)); url.searchParams.delete("seed"); location.href = url.toString(); });
+      row.append(button);
+    }
+  }
+  for (let index = 1; index <= WORLD_COUNT; index += 1) {
+    const button = row.children[index - 1] as HTMLButtonElement;
+    const kept = index === currentWorld ? (snapshot.hasSave ? { day: snapshot.day, seed: snapshot.seed } : null) : peekWorld(index);
+    const note = kept === null ? "empty" : `day ${kept.day}`;
+    const small = button.querySelector("small")!;
+    if (small.textContent !== note) small.textContent = note;
+    button.title = kept === null ? "Nothing saved here yet" : `Seed ${kept.seed}`;
+  }
+}
 
 function createSaveAdapter(): SaveAdapter {
-  if (mode === "test") return createInMemorySaveAdapter();
-  try { if (typeof localStorage !== "undefined") return createBrowserStorageSaveAdapter(localStorage, "craftlands:"); } catch { /* private mode */ }
+  if (!storedSaves) return createInMemorySaveAdapter();
+  try { if (typeof localStorage !== "undefined") return createBrowserStorageSaveAdapter(localStorage, worldPrefix(currentWorld)); } catch { /* private mode */ }
   return createInMemorySaveAdapter();
 }
 
@@ -622,7 +702,7 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "F1") game?.press("toggle-hud");
   else if (event.code === "F3") game?.press("toggle-debug");
   else if (event.code === "F5") game?.press("toggle-perspective");
-  else if (event.code === "Enter") { const phase = snapshot?.phase; if (phase === "title") game?.press("start"); else if (phase === "dead") game?.press("respawn"); else if (phase === "paused") game?.press("continue"); }
+  else if (event.code === "Enter") { const phase = snapshot?.phase; if (phase === "title") game?.press(snapshot?.hasSave === true ? "continue" : "start"); else if (phase === "dead") game?.press("respawn"); else if (phase === "paused") game?.press("continue"); }
   stepTestFrame();
 }) as EventListener);
 listen(window, "keyup", ((event: KeyboardEvent) => {
@@ -1145,6 +1225,9 @@ function boot(): void {
     unlockAudio();
     playSound("click", 0.6, 1);
     const fromTitle = game?.snapshot().phase === "title";
+    // A new world takes the place of the one saved here, so the button asks once before it does.
+    if (fromTitle && action === "start" && game?.snapshot().hasSave === true && !replaceArmed) { armReplace(); return; }
+    if (replaceArmed) disarmReplace();
     if (fromTitle && (action === "start" || action === "continue") && mode === "normal") {
       // Paint the loading screen before the synchronous terrain build freezes the main thread for a moment.
       loading.hidden = false;
@@ -1163,7 +1246,7 @@ function boot(): void {
     stepTestFrame();
     if (mode === "normal" && (action === "start" || action === "continue" || action === "respawn")) lockPointer();
   });
-  game = createCraftlandsGame({ renderer, hudAdapter: adapter, saveAdapter: createSaveAdapter(), testMode: mode === "test", audio, ...(Number.isSafeInteger(seedParam) && seedParam > 0 ? { seed: seedParam } : {}), ...(Number.isSafeInteger(distanceParam) && distanceParam > 0 ? { simulationDistance: distanceParam } : {}) });
+  game = createCraftlandsGame({ renderer, hudAdapter: adapter, saveAdapter: createSaveAdapter(), testMode: mode === "test", audio, ...(Number.isSafeInteger(seedParam) && seedParam > 0 ? { seed: seedParam } : currentWorld > 1 ? { seed: 8675309 + (currentWorld - 1) * 104729 } : {}), ...(Number.isSafeInteger(distanceParam) && distanceParam > 0 ? { simulationDistance: distanceParam } : {}) });
   wireSounds(game);
   {
     const bound = game;

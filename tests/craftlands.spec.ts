@@ -4592,3 +4592,67 @@ test("Craftlands storms: some showers bring lightning, which takes the tallest t
   expect(woken.said).toBe("No bolt falls there");
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands worlds: three worlds are kept side by side, and a new one asks before it takes a saved one's place", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const open = async (world?: number) => {
+    await page.goto(`/showcases/craftlands/index.html?test=1&distance=2&store=local${world === undefined ? "" : `&world=${world}`}`);
+    await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready)).toBe(true);
+    await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); game().advance(0.05); });
+  };
+  const worlds = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#worlds button")].map((button) => `${button.getAttribute("aria-pressed") === "true" ? "*" : ""}${button.textContent}`));
+  const leave = async () => {
+    await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+    await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+    await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  };
+
+  // A first visit: world one is open and all three are empty.
+  await open();
+  expect(await worlds()).toEqual(["*World 1empty", "World 2empty", "World 3empty"]);
+  expect(await page.locator('.title [data-hud-action="continue"]').isHidden()).toBe(true);
+  await page.click('[data-hud-action="start"]');
+  const first = await page.evaluate(() => { game().give("amber_shard", 7); game().advance(0.2); return game().snapshot().seed; });
+  await leave();
+  expect(await worlds()).toEqual(["*World 1day 1", "World 2empty", "World 3empty"]);
+
+  // World two is a different place with nothing saved in it; what is done there stays there.
+  await page.click('#worlds [data-world="2"]');
+  await expect.poll(() => page.evaluate(() => new URL(location.href).searchParams.get("world"))).toBe("2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); game().advance(0.05); });
+  expect(await worlds()).toEqual(["World 1day 1", "*World 2empty", "World 3empty"]);
+  expect(await page.locator('.title [data-hud-action="continue"]').isHidden()).toBe(true);
+  await page.click('[data-hud-action="start"]');
+  const second = await page.evaluate(() => { game().give("feather", 3); game().advance(0.2); return { seed: game().snapshot().seed, pack: game().inspectInventory() }; });
+  expect(second.seed).not.toBe(first);
+  expect(second.pack["amber_shard"] ?? 0).toBe(0);
+  await leave();
+  expect(await worlds()).toEqual(["World 1day 1", "*World 2day 1", "World 3empty"]);
+
+  // The address remembers which world was open; world one is as it was left.
+  await open();
+  expect(await worlds()).toEqual(["World 1day 1", "*World 2day 1", "World 3empty"]);
+  await open(1);
+  expect(await worlds()).toEqual(["*World 1day 1", "World 2day 1", "World 3empty"]);
+  await page.click('.title [data-hud-action="continue"]');
+  const back = await page.evaluate(() => { game().advance(0.2); return { seed: game().snapshot().seed, pack: game().inspectInventory() }; });
+  expect(back.seed).toBe(first);
+  expect(back.pack["amber_shard"]).toBe(7);
+  expect(back.pack["feather"] ?? 0).toBe(0);
+  await leave();
+
+  // New World over a saved one asks first, and forgets the question if it is not answered by a second press.
+  await page.click('.title [data-hud-action="start"]');
+  const asked = await page.evaluate(() => { game().advance(0.1); return { phase: game().snapshot().phase, label: document.querySelector('.title [data-hud-action="start"]')!.textContent }; });
+  expect(asked).toEqual({ phase: "title", label: "Replace this world?" });
+  await page.click('.title [data-hud-action="start"]');
+  const fresh = await page.evaluate(() => { game().advance(0.2); return { phase: game().snapshot().phase, pack: game().inspectInventory(), label: document.querySelector('.title [data-hud-action="start"]')!.textContent }; });
+  expect(fresh.phase).toBe("playing");
+  expect(fresh.pack["amber_shard"] ?? 0).toBe(0);
+  expect(fresh.label).toBe("New World");
+  expect(pageErrors).toEqual([]);
+});
