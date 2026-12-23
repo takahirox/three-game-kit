@@ -235,9 +235,16 @@ class GeometryBuilder {
     this.quadCount += 1;
   }
 
-  build(): ChunkGeometry {
+  /**
+   * `originX` and `originZ` are taken off every vertex, so a chunk's geometry is written from its own corner
+   * and its mesh is set down where the chunk lies. Far from the world's middle that keeps the numbers the
+   * graphics card multiplies small, and the picture steady.
+   */
+  build(originX = 0, originZ = 0): ChunkGeometry {
+    const positions = new Float32Array(this.positions);
+    if (originX !== 0 || originZ !== 0) for (let index = 0; index < positions.length; index += 3) { positions[index] = this.positions[index]! - originX; positions[index + 2] = this.positions[index + 2]! - originZ; }
     return Object.freeze({
-      positions: new Float32Array(this.positions),
+      positions,
       uvs: new Float32Array(this.uvs),
       normals: new Float32Array(this.normals),
       colors: new Float32Array(this.colors),
@@ -512,7 +519,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       builder.quad(x, y, z, face, tileUv(tile), ao, light, tint, 0, definition.key === "cactus" && face.normal[1] === 0 ? 1 / 16 : 0);
     }
   }
-  return Object.freeze({ opaque: opaque.build(), cutout: cutout.build(), water: water.build() });
+  return Object.freeze({ opaque: opaque.build(x0, z0), cutout: cutout.build(x0, z0), water: water.build(x0, z0) });
 }
 
 /** Blocks shown as a small 3D model in the hand, as drops and in the pack; everything else is a flat sprite. */

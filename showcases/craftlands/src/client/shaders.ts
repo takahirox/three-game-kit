@@ -39,14 +39,16 @@ void main() {
   vec3 p = position;
   // Flames arrive flagged with a colour over 1: their tips (light.z of 1) lick about, and they are lit by themselves.
   if (color.r > 1.5) {
-    float beat = time * 9.0 + floor(position.x) * 1.7 + floor(position.z) * 2.3;
+    vec3 cell = floor((modelMatrix * vec4(position, 1.0)).xyz);
+    float beat = time * 9.0 + cell.x * 1.7 + cell.z * 2.3;
     p.y += light.z * (sin(beat) * 0.07 + sin(beat * 2.3) * 0.05);
     p.x += light.z * sin(beat * 0.7) * 0.04;
     p.z += light.z * cos(beat * 0.9) * 0.04;
     vColor = vec3(1.0);
     vLight = vec3(light.x, 1.0, 1.0);
   }
-  vWorld = p;
+  // A chunk's vertices are written from its own corner; the mesh's place in the world carries them the rest of the way.
+  vWorld = (modelMatrix * vec4(p, 1.0)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
@@ -200,9 +202,8 @@ void main() {
 export const CLOUD_VERTEX = /* glsl */ `
 varying vec3 vWorld;
 void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vWorld = world.xyz;
-  gl_Position = projectionMatrix * viewMatrix * world;
+  vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 
 export const CLOUD_FRAGMENT = /* glsl */ `

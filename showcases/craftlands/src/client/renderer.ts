@@ -574,6 +574,7 @@ class Renderer implements CraftlandsRenderer {
     const water = new THREE.Mesh(this.toGeometry(meshes.water), this.waterMaterial);
     water.renderOrder = 10;
     cutout.renderOrder = 1;
+    for (const mesh of [opaque, cutout, water]) { mesh.position.set(cx * CHUNK, 0, cz * CHUNK); mesh.updateMatrixWorld(); }
     opaque.layers.enable(SHADOW_LAYER);
     cutout.layers.enable(SHADOW_LAYER);
     this.scene.add(opaque, cutout, water);
