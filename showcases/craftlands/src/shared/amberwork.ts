@@ -3,9 +3,10 @@
  * Authority-neutral and pure — given a way to read blocks and the place something changed, it returns the
  * block swaps and device actions that bring the network there to rest. Thread carries a signal fifteen
  * blocks from its source, runs across level ground and up or down single steps, and gives it to whatever
- * device touches it.
+ * device touches it. A relay or a contrary lies in the thread's way and gives a signal only to the cell
+ * at its front, taking its own only from the cell at its back.
  */
-import { AMBER_THREAD, AMBER_THREAD_LIT, CHIME, GLOWLAMP, GLOWLAMP_LIT, SPOREKEG, blockById } from "./blocks.js";
+import { AMBER_THREAD, AMBER_THREAD_LIT, CHIME, FACING_OFFSET, GLOWLAMP, GLOWLAMP_LIT, SPOREKEG, blockById } from "./blocks.js";
 
 /** How many threads a signal crosses before it gives out. */
 export const SIGNAL_REACH = 15;
@@ -23,6 +24,8 @@ export interface AmberPlan {
   readonly chimes: readonly (readonly [x: number, y: number, z: number])[];
   /** Shunts standing the wrong way for the signal at them: thrust out with one, drawn in without. */
   readonly shunts: readonly (readonly [x: number, y: number, z: number, out: boolean])[];
+  /** Every relay and contrary the change could have touched, with whether a signal stands at its back. */
+  readonly relays: readonly (readonly [x: number, y: number, z: number, input: boolean])[];
   /** Threads in the network, and how many of them end up lit. */
   readonly threads: number;
   readonly lit: number;
@@ -39,7 +42,15 @@ const keyOf = (x: number, y: number, z: number): string => `${x},${y},${z}`;
  */
 export function planAmberwork(get: (x: number, y: number, z: number) => number, x: number, y: number, z: number, was: ReadonlyMap<string, boolean> = new Map()): AmberPlan {
   const isThread = (id: number): boolean => id === AMBER_THREAD || id === AMBER_THREAD_LIT;
-  const isSource = (id: number): boolean => { const definition = blockById(id); return (definition.amber === "lever" || definition.amber === "plate") && definition.lit; };
+  /** Whether the block at (nx, ny, nz) gives a signal to the cell (cx, cy, cz) beside it: now, or as things stood before this change. */
+  const gives = (nx: number, ny: number, nz: number, cx: number, cy: number, cz: number, before: boolean): boolean => {
+    const definition = blockById(get(nx, ny, nz));
+    if (definition.amber !== "lever" && definition.amber !== "plate" && definition.amber !== "relay") return false;
+    if (!(before ? was.get(keyOf(nx, ny, nz)) ?? definition.lit : definition.lit)) return false;
+    if (definition.amber !== "relay") return true;
+    const [fx, fz] = FACING_OFFSET[definition.facing]!;
+    return ny === cy && nx + fx === cx && nz + fz === cz;
+  };
 
   // The threads of the network: everything joined to a thread within a block of the change.
   const threads = new Map<string, readonly [number, number, number]>();
@@ -55,7 +66,7 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
   // A signal starts at every thread touching a thrown lever or a trodden plate and spreads thread by thread.
   const depth = new Map<string, number>();
   let wave: (readonly [number, number, number])[] = [];
-  for (const [key, at] of threads) if (SIX.some(([dx, dy, dz]) => isSource(get(at[0] + dx, at[1] + dy, at[2] + dz)))) { depth.set(key, 0); wave.push(at); }
+  for (const [key, at] of threads) if (SIX.some(([dx, dy, dz]) => gives(at[0] + dx, at[1] + dy, at[2] + dz, at[0], at[1], at[2], false))) { depth.set(key, 0); wave.push(at); }
   for (let step = 1; step < SIGNAL_REACH && wave.length > 0; step += 1) {
     const next: (readonly [number, number, number])[] = [];
     for (const [tx, ty, tz] of wave) for (const [dx, dz] of AROUND) for (let dy = -1; dy <= 1; dy += 1) {
@@ -79,15 +90,14 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
     const key = keyOf(nx, ny, nz);
     const id = get(nx, ny, nz);
     if (isThread(id)) return before || !threads.has(key) ? id === AMBER_THREAD_LIT : depth.has(key);
-    const definition = blockById(id);
-    if (definition.amber !== "lever" && definition.amber !== "plate") return false;
-    return before ? was.get(key) ?? definition.lit : definition.lit;
+    return gives(nx, ny, nz, cx, cy, cz, before);
   });
 
   const doors: [number, number, number, boolean][] = [];
   const kegs: [number, number, number][] = [];
   const chimes: [number, number, number][] = [];
   const shunts: [number, number, number, boolean][] = [];
+  const relays: [number, number, number, boolean][] = [];
   const seenDoors = new Set<string>();
   for (const [cx, cy, cz] of devices.values()) {
     const id = get(cx, cy, cz);
@@ -99,6 +109,15 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
     if (id === SPOREKEG) { if (signalAt(cx, cy, cz, false) && !signalAt(cx, cy, cz, true)) kegs.push([cx, cy, cz]); continue; }
     if (id === CHIME) { if (signalAt(cx, cy, cz, false) && !signalAt(cx, cy, cz, true)) chimes.push([cx, cy, cz]); continue; }
     const definition = blockById(id);
+    if (definition.amber === "relay") {
+      // Only what stands at its back counts: a lit thread, or a lever, a plate or another relay giving to it.
+      const [fx, fz] = FACING_OFFSET[definition.facing]!;
+      const bx = cx - fx; const bz = cz - fz;
+      const behind = get(bx, cy, bz);
+      const key = keyOf(bx, cy, bz);
+      relays.push([cx, cy, cz, isThread(behind) ? (threads.has(key) ? depth.has(key) : behind === AMBER_THREAD_LIT) : gives(bx, cy, bz, cx, cy, cz, false)]);
+      continue;
+    }
     if (definition.amber === "shunt") { const now = signalAt(cx, cy, cz, false); if (now !== definition.open) shunts.push([cx, cy, cz, now]); continue; }
     // A gate or a hatch is one leaf in one cell.
     if (definition.shape === "gate" || definition.shape === "hatch") {
@@ -116,5 +135,5 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
     const before = signalAt(cx, baseY, cz, true) || signalAt(cx, baseY + 1, cz, true);
     if (now !== before) doors.push([cx, baseY, cz, now]);
   }
-  return Object.freeze({ sets: Object.freeze(sets), doors: Object.freeze(doors), kegs: Object.freeze(kegs), chimes: Object.freeze(chimes), shunts: Object.freeze(shunts), threads: threads.size, lit: depth.size });
+  return Object.freeze({ sets: Object.freeze(sets), doors: Object.freeze(doors), kegs: Object.freeze(kegs), chimes: Object.freeze(chimes), shunts: Object.freeze(shunts), relays: Object.freeze(relays), threads: threads.size, lit: depth.size });
 }

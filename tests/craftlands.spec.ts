@@ -21,6 +21,8 @@ declare global {
   // The hearth test's helpers: put a kind of thing in hand, and pick up what the fire threw out.
   // The shunt test's helper: stand at a spot, look at a point, use once; returns what was aimed at.
   function useAt(from: readonly [number, number, number], at: readonly [number, number, number]): string | null;
+  // The relay test's helper: step tick by tick and note when a block's key changes.
+  function watch(at: readonly [number, number, number], ticks: number): [number, string][];
   function hold(key: string): void;
   function gather(): void;
   function drink(key: string): void;
@@ -2644,5 +2646,143 @@ test("Craftlands shunts: a signal thrusts a shunt's arm out to shove a row of bl
   expect(tossed.roofed).toEqual(["shunt", "air"]);
   expect(tossed.jams).toBe(1);
   expect(tossed.y).toBe(67);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands relays: a relay passes a signal one way after its wait, a contrary turns it round, and a contrary feeding itself keeps time across a save", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        const target = game.snapshot().target?.blockKey ?? null;
+        game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false });
+        return target;
+      },
+      // Steps a tick at a time and notes each tick (counted from now) at which a block's key changes.
+      watch: (at: readonly [number, number, number], ticks: number) => {
+        const game = window.__CRAFTLANDS__!;
+        const seen: [number, string][] = [];
+        let last = game.blockAt(at[0], at[1], at[2]);
+        for (let tick = 1; tick <= ticks; tick += 1) { game.advance(1 / 60); const now = game.blockAt(at[0], at[1], at[2]); if (now !== last) { seen.push([tick, now]); last = now; } }
+        return seen;
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return [matchRecipe(["amber_thread", "amber_shard", "amber_thread", "stone", "stone", "stone", null, null, null], 3)?.result ?? null, matchRecipe(["amber_thread", "embercap", "amber_thread", "stone", "stone", "stone", null, null, null], 3)?.result ?? null];
+  });
+  expect(made).toEqual([{ key: "relay", count: 2 }, { key: "contrary", count: 2 }]);
+
+  // Lever, thread, a relay pointing west, thread, lamp: the lamp answers the lever a fifth of a second late, both ways.
+  const passed = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    for (const line of ["44 66 -170 lever", "43 66 -170 amber_thread", "42 66 -170 relay_west", "41 66 -170 amber_thread", "40 66 -170 glowlamp"]) game().command(`/setblock ${line}`);
+    game().advance(0.5);
+    const rest = [40, 41, 42, 43].map((x) => game().blockAt(x, 66, -170));
+    const target = useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
+    const on = watch([40, 66, -170], 40);
+    const lit = [40, 41, 42, 43].map((x) => game().blockAt(x, 66, -170));
+    useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
+    const off = watch([40, 66, -170], 40);
+    return { rest, target, on, lit, off, milestone: game().snapshot().milestones.includes("relay") };
+  });
+  expect(passed.rest).toEqual(["glowlamp", "amber_thread", "relay_west", "amber_thread"]);
+  expect(passed.target).toBe("lever");
+  expect(passed.on).toEqual([[12, "glowlamp_lit"]]);
+  expect(passed.lit).toEqual(["glowlamp_lit", "amber_thread_lit", "relay_west_lit", "amber_thread_lit"]);
+  expect(passed.off).toEqual([[12, "glowlamp"]]);
+  expect(passed.milestone).toBe(true);
+
+  // Each use steps its wait up — 0.4 s, 0.8 s, 1.6 s — and round to 0.2 s again; the lamp keeps to it.
+  const waited = await page.evaluate(() => {
+    game().press("select-9"); game().advance(0.05);
+    game().command("/tp 42.5 66 -168.5"); game().advance(0.2);
+    const eye = game().snapshot().player.position;
+    game().setLook(0, Math.atan2(66.1 - (eye.y + 1.62), 1)); game().advance(0.1);
+    const prompts = [game().snapshot().prompt?.text];
+    for (let turn = 0; turn < 2; turn += 1) { game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.3); prompts.push(game().snapshot().prompt?.text); }
+    useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
+    const on = watch([40, 66, -170], 70);
+    // A pulse shorter than the wait never comes out the far side.
+    useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
+    const off = watch([40, 66, -170], 70);
+    useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
+    game().advance(0.3);
+    useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
+    const blip = watch([40, 66, -170], 80);
+    return { prompts, on, off, blip, sets: game().events().filter((event) => event.kind === "relay-set").map((event) => event.value) };
+  });
+  expect(waited.prompts).toEqual(["Set the relay's wait (now 0.2 s)", "Set the relay's wait (now 0.4 s)", "Set the relay's wait (now 0.8 s)"]);
+  expect(waited.sets).toEqual([1, 2]);
+  expect(waited.on).toEqual([[48, "glowlamp_lit"]]);
+  expect(waited.off).toEqual([[48, "glowlamp"]]);
+  expect(waited.blip).toEqual([]);
+
+  // It gives only at its front: a lever at the front of a relay does nothing to the lamp behind it.
+  // A contrary is lit while nothing reaches its back, and goes dark when something does.
+  const turned = await page.evaluate(() => {
+    for (const line of ["44 66 -172 lever", "43 66 -172 amber_thread", "42 66 -172 relay_east", "41 66 -172 amber_thread", "40 66 -172 glowlamp",
+      "44 66 -174 lever", "43 66 -174 contrary_west", "42 66 -174 glowlamp"]) game().command(`/setblock ${line}`);
+    game().advance(0.5);
+    const contraryRest = [42, 43].map((x) => game().blockAt(x, 66, -174));
+    useAt([44.5, 66, -170.5], [44.5, 66.3, -171.5]);
+    const backward = watch([40, 66, -172], 40);
+    const stopped = [40, 41, 42, 43].map((x) => game().blockAt(x, 66, -172));
+    const aimed = useAt([45.5, 66, -172.5], [44.5, 66.3, -173.5]);
+    const dark = watch([42, 66, -174], 40);
+    useAt([45.5, 66, -172.5], [44.5, 66.3, -173.5]);
+    const bright = watch([42, 66, -174], 40);
+    return { contraryRest, backward, stopped, aimed, dark, bright };
+  });
+  expect(turned.contraryRest).toEqual(["glowlamp_lit", "contrary_west_lit"]);
+  expect(turned.backward).toEqual([]);
+  expect(turned.stopped).toEqual(["glowlamp", "amber_thread", "relay_east", "amber_thread_lit"]);
+  expect(turned.aimed).toBe("lever");
+  expect(turned.dark).toEqual([[12, "glowlamp"]]);
+  expect(turned.bright).toEqual([[12, "glowlamp_lit"]]);
+
+  // A contrary whose front is threaded round to its own back keeps time, and drives a shunt out and in with it.
+  const clock = await page.evaluate(() => {
+    for (const line of ["36 66 -166 contrary_west", "35 66 -166 amber_thread", "35 66 -165 amber_thread", "36 66 -165 amber_thread", "37 66 -165 amber_thread", "37 66 -166 amber_thread", "34 66 -165 shunt_west"]) game().command(`/setblock ${line}`);
+    game().advance(0.5);
+    const outs = (): number => game().events().filter((event) => event.kind === "shunt-out" && event.subject === "34,66,-165").length;
+    const before = outs();
+    const beat = watch([36, 66, -166], 96);
+    return { beat: beat.map(([tick], index) => (index === 0 ? 0 : tick - beat[index - 1]![0])).slice(1), states: beat.map(([, key]) => key).slice(0, 2).sort(), thrusts: outs() - before };
+  });
+  expect(clock.beat).toEqual([12, 12, 12, 12, 12, 12, 12]);
+  expect(clock.states).toEqual(["contrary_west", "contrary_west_lit"]);
+  expect(clock.thrusts).toBe(4);
+
+  // Saved mid-beat and taken up again, the clock is still running and the slow relay still slow.
+  await page.evaluate(() => { game().advance(5 / 60); game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const resumed = await page.evaluate(() => {
+    game().advance(0.2);
+    const beat = watch([36, 66, -166], 60);
+    game().press("select-9"); game().advance(0.05);
+    game().command("/tp 42.5 66 -168.5"); game().advance(0.2);
+    const eye = game().snapshot().player.position;
+    game().setLook(0, Math.atan2(66.1 - (eye.y + 1.62), 1)); game().advance(0.1);
+    return { beats: beat.length, gaps: beat.map(([tick], index) => (index === 0 ? 0 : tick - beat[index - 1]![0])).slice(1), prompt: game().snapshot().prompt?.text };
+  });
+  expect(resumed.beats).toBeGreaterThanOrEqual(4);
+  expect(new Set(resumed.gaps)).toEqual(new Set([12]));
+  expect(resumed.prompt).toBe("Set the relay's wait (now 0.8 s)");
   expect(pageErrors).toEqual([]);
 });

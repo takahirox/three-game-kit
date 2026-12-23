@@ -962,6 +962,14 @@ function wireSounds(target: CraftlandsGame): void {
       case "hearth-return": playSound("levelup", 0.6, 0.7); break;
       case "hearth-cold": playSound("click", 0.3, 0.6); break;
       case "lever": playSound("click", 0.7, event.subject === "on" ? 0.85 : 0.65); break;
+      case "relay": case "relay-set": {
+        // Subject is the relay's "x,y,z"; value is what it now gives, or the wait it was set to.
+        const [x, y, z] = (event.subject ?? "").split(",").map(Number);
+        const position = [x, y, z].every((value) => Number.isFinite(value)) ? { x: x! + 0.5, y: y! + 0.1, z: z! + 0.5 } : undefined;
+        if (event.kind === "relay") playSound("click", 0.22, event.value === 1 ? 1.7 : 1.4, position);
+        else playSound("click", 0.6, 0.9 + (event.value ?? 0) * 0.12, position);
+        break;
+      }
       case "shunt-out": case "shunt-in": case "shunt-jammed": {
         // Subject is the shunt's "x,y,z".
         const [x, y, z] = (event.subject ?? "").split(",").map(Number);

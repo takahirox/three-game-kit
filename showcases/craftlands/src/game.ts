@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { CHIME, COOKFIRE, GLOWLAMP_LIT, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, shuntDirection } from "./shared/blocks.js";
+import { CHIME, CONTRARY, COOKFIRE, GLOWLAMP_LIT, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, shuntDirection } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork } from "./shared/amberwork.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
@@ -86,6 +86,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
   { id: "sign", title: "Wayside Words", description: "Plant a signpost and write on it", item: "*sign", icon: "signpost" },
   { id: "hamlet", title: "Among Friends", description: "Find a hamlet", item: "*hamlet", icon: "thatch" },
+  { id: "relay", title: "Second Thoughts", description: "Send a signal through a relay or a contrary", item: "*relayed", icon: "relay" },
   { id: "shunt", title: "Heave-Ho", description: "Shove a block with a shunt", item: "*shunted", icon: "shunt" },
   { id: "chime", title: "First Notes", description: "Set a chime ringing", item: "*chime", icon: "chime" },
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
@@ -195,6 +196,8 @@ const SHUNT_REACH = 8;
 /** Blocks a shunt cannot budge: obsidian, and whatever keeps things inside it or answers to where it stands. */
 const SHUNT_FAST: ReadonlySet<number> = new Set([OBSIDIAN, CHEST, FURNACE, FURNACE_LIT, WAKE_IDOL]);
 const SHUNT_TOSS = 10;
+/** How long a relay or a contrary holds a change before passing it on, in ticks; each use steps it to the next. */
+export const RELAY_WAITS: readonly number[] = Object.freeze([12, 24, 48, 96]);
 /** Doors, gates and hatches all swing open and shut, by hand or on an amber signal. */
 const swings = (definition: BlockDefinition): boolean => definition.shape === "door" || definition.shape === "gate" || definition.shape === "hatch";
 /** Trunks hold leaves up: foliage further than this many steps through other foliage from any log withers. */
@@ -286,6 +289,8 @@ type SaveShape = Readonly<{
   readonly signs?: SaveValue;
   readonly cookfires?: SaveValue;
   readonly chimes?: SaveValue;
+  readonly relays?: SaveValue;
+  readonly relayDue?: SaveValue;
   readonly leaves?: SaveValue;
   readonly fluids?: SaveValue;
   readonly hearth?: number;
@@ -548,6 +553,9 @@ class Game implements CraftlandsGame {
       hearth: this.hearthTicks,
       leaves: [...this.leafWatch.values()].slice(0, 4096).map((leaf) => [leaf.x, leaf.y, leaf.z, Math.max(0, leaf.due - this.tick)]),
       chimes: [...this.chimes].filter(([, note]) => note > 0).slice(0, 4096).map(([key, note]) => [...key.split(",").map(Number), note]),
+      // Relays set to a longer wait, and those part-way through one: [x, y, z, step] and [x, y, z, want, ticks left].
+      relays: [...this.relayWaits].slice(0, 4096).map(([key, step]) => [...key.split(",").map(Number), step]),
+      relayDue: [...this.relayDue.values()].slice(0, 4096).map((flip) => [flip.x, flip.y, flip.z, flip.want ? 1 : 0, Math.max(0, flip.due - this.tick)]),
       cookfires: [...this.cookfires.values()].filter((fire) => fire.slots.some((slot) => slot !== null)).map((fire) => [fire.x, fire.y, fire.z, fire.slots.map((slot) => (slot === null ? null : [slot.key, slot.ticks]))]) as unknown as SaveValue,
       signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => [sign.x, sign.y, sign.z, sign.lines.join("\n")]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
@@ -616,6 +624,18 @@ class Game implements CraftlandsGame {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.leafWatch.size >= 4096) continue;
       const [lx, ly, lz, wait] = entry as number[];
       this.leafWatch.set(`${lx},${ly},${lz}`, { x: lx!, y: ly!, z: lz!, due: this.tick + Math.max(0, Math.min(400, wait!)) });
+    }
+    this.relayWaits.clear();
+    this.relayDue.clear();
+    if (Array.isArray(data.relays)) for (const entry of data.relays) {
+      if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.relayWaits.size >= 4096) continue;
+      const [rx, ry, rz, step] = entry as number[];
+      if (step! > 0 && step! < RELAY_WAITS.length) this.relayWaits.set(`${rx},${ry},${rz}`, step!);
+    }
+    if (Array.isArray(data.relayDue)) for (const entry of data.relayDue) {
+      if (!Array.isArray(entry) || entry.length !== 5 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.relayDue.size >= 4096) continue;
+      const [rx, ry, rz, want, wait] = entry as number[];
+      this.relayDue.set(`${rx},${ry},${rz}`, { x: rx!, y: ry!, z: rz!, want: want === 1, due: this.tick + Math.max(0, Math.min(RELAY_WAITS[RELAY_WAITS.length - 1]!, wait!)) });
     }
     this.chimes.clear();
     if (Array.isArray(data.chimes)) for (const entry of data.chimes) {
@@ -714,6 +734,8 @@ class Game implements CraftlandsGame {
     this.effects.clear();
     this.cookfires.clear();
     this.chimes.clear();
+    this.relayWaits.clear();
+    this.relayDue.clear();
     this.signs.clear();
     this.leafWatch.clear();
     this.fluidTicks.clear();
@@ -965,6 +987,7 @@ class Game implements CraftlandsGame {
     this.stepOrbs();
     this.stepFurnaces();
     this.stepPlates(tick);
+    this.stepRelays(tick);
     this.stepBlocks(tick);
     this.settleAmberwork();
     this.stepMilestones(tick);
@@ -1844,6 +1867,15 @@ class Game implements CraftlandsGame {
           this.swing = 1; this.dirtySinceSave = true; return;
         }
         if (blockId === COOKFIRE && this.tendCookfire(target.x, target.y, target.z, tick)) return;
+        if (targeted?.amber === "relay") {
+          // Each use steps the wait to the next longer one, and round to the shortest again.
+          const key = `${target.x},${target.y},${target.z}`;
+          const step = ((this.relayWaits.get(key) ?? 0) + 1) % RELAY_WAITS.length;
+          if (step === 0) this.relayWaits.delete(key); else this.relayWaits.set(key, step);
+          this.swing = 1; this.dirtySinceSave = true;
+          this.emit("relay-set", key, step);
+          return;
+        }
         if (blockId === CHIME) {
           // Each use steps the chime up a note, round to the lowest again, and lets it be heard.
           const key = `${target.x},${target.y},${target.z}`;
@@ -2024,6 +2056,28 @@ class Game implements CraftlandsGame {
     }
   }
 
+  /** Relays and contraries about to change what they give, by position. */
+  private readonly relayDue = new Map<string, { x: number; y: number; z: number; want: boolean; due: number }>();
+  /** Relays and contraries set to wait longer than the shortest wait, by position: an index into `RELAY_WAITS`. */
+  private readonly relayWaits = new Map<string, number>();
+
+  /** Lets every relay whose wait is up change over; the amberwork around it settles later in the same tick. */
+  private stepRelays(tick: number): void {
+    if (tick % 40 === 30 && this.relayWaits.size > 0) for (const key of [...this.relayWaits.keys()]) { const [rx, ry, rz] = key.split(",").map(Number) as [number, number, number]; if (this.world.isLoaded(rx, rz) && this.world.definition(rx, ry, rz).amber !== "relay") this.relayWaits.delete(key); }
+    if (this.relayDue.size === 0) return;
+    for (const [key, flip] of [...this.relayDue]) {
+      if (flip.due > tick) continue;
+      this.relayDue.delete(key);
+      const definition = this.world.definition(flip.x, flip.y, flip.z);
+      if (definition.amber !== "relay" || definition.lit === flip.want) continue;
+      this.amberWas.set(key, definition.lit);
+      this.world.set(flip.x, flip.y, flip.z, definition.id + (flip.want ? 1 : -1));
+      this.dirtySinceSave = true;
+      this.pendingObtained.add("*relayed");
+      this.emit("relay", key, flip.want ? 1 : 0);
+    }
+  }
+
   /** Brings every amberwork network that changed to rest: threads and lamps light or go dark, doors swing, kegs catch. */
   private settleAmberwork(): void {
     if (this.amberDirty.size === 0) { this.amberWas.clear(); return; }
@@ -2037,6 +2091,15 @@ class Game implements CraftlandsGame {
       for (const [kx, ky, kz] of plan.kegs) this.prime(kx, ky, kz, KEG_FUSE_TICKS);
       for (const [cx, cy, cz] of plan.chimes) this.ringChime(cx, cy, cz, this.tick);
       for (const [sx, sy, sz, out] of plan.shunts) this.driveShunt(sx, sy, sz, out);
+      for (const [rx, ry, rz, input] of plan.relays) {
+        // A relay wants what stands at its back, a contrary the opposite; either takes its wait to come round to it.
+        const relay = this.world.definition(rx, ry, rz);
+        if (relay.amber !== "relay") continue;
+        const key = `${rx},${ry},${rz}`;
+        const want = input !== (relay.id >= CONTRARY);
+        if (want === relay.lit) { this.relayDue.delete(key); continue; }
+        if (this.relayDue.get(key)?.want !== want) this.relayDue.set(key, { x: rx, y: ry, z: rz, want, due: this.tick + RELAY_WAITS[this.relayWaits.get(key) ?? 0]! });
+      }
       if (plan.sets.length > 0) this.dirtySinceSave = true;
       if (plan.sets.some(([, , , id]) => id === GLOWLAMP_LIT)) this.pendingObtained.add("*lamp");
     }
@@ -2145,6 +2208,8 @@ class Game implements CraftlandsGame {
     if (!merging) switch (base.shape) {
       case "slab": {
         if ((base.amber !== null || base.rug) && !isFullCube(below)) { blocked(); return; }
+        // A relay is laid pointing the way its setter faces: the signal runs on away from them.
+        if (base.amber === "relay") definition = blockById(base.id + facingFromYaw(this.player.yaw) * 2);
         if (!stackable) break;
         const eye = this.eyePosition();
         const hitY = eye.y + this.viewDirection().y * target.distance - target.y;
@@ -2419,6 +2484,7 @@ class Game implements CraftlandsGame {
       if (swings(block)) return say(`${block.open ? "Close" : "Open"} the ${block.shape}`);
       if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
       if (block.shape === "sign") return say("Write on the signpost");
+      if (block.amber === "relay") return say(`Set the ${block.id >= CONTRARY ? "contrary" : "relay"}'s wait (now ${RELAY_WAITS[this.relayWaits.get(`${target!.x},${target!.y},${target!.z}`) ?? 0]! / 60} s)`);
       if (block.id === CHIME) return say(`Tune the chime (note ${(this.chimes.get(`${target!.x},${target!.y},${target!.z}`) ?? 0) + 1} of ${CHIME_NOTES.length})`);
       if (block.id === COOKFIRE) {
         const fire = this.cookfires.get(`${target!.x},${target!.y},${target!.z}`);
@@ -3039,7 +3105,7 @@ class Game implements CraftlandsGame {
       default: break;
     }
     // Thread and tread plates lie on a floor and come up when it goes.
-    if ((definition.amber === "thread" || definition.amber === "plate" || definition.rug) && !isFullCube(this.world.definition(x, y - 1, z))) { this.pop(x, y, z, definition); return; }
+    if ((definition.amber === "thread" || definition.amber === "plate" || definition.amber === "relay" || definition.rug) && !isFullCube(this.world.definition(x, y - 1, z))) { this.pop(x, y, z, definition); return; }
     if ((id === TILLED_SOIL || id === TILLED_SOIL_WET) && isFullCube(this.world.definition(x, y + 1, z))) { this.world.set(x, y, z, DIRT); return; }
     if (definition.key === "sand" || definition.key === "gravel") {
       const below = blockById(this.world.get(x, y - 1, z));

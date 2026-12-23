@@ -139,6 +139,32 @@ function cobble(px: number, py: number, noise: number, seed = 13, mortar = 0x3f4
 }
 
 /** Honey boards: four planks per tile with a lit top row, a dark seam, staggered joints and pegs. */
+/** Turns a painter drawn pointing up the tile (north) to point north, east, south or west. */
+function turned(facing: number, painter: Painter): Painter {
+  return (px, py, noise) => facing === 0 ? painter(px, py, noise) : facing === 1 ? painter(py, 15 - px, noise) : facing === 2 ? painter(15 - px, 15 - py, noise) : painter(15 - py, px, noise);
+}
+
+/**
+ * The top of a relay (an amber arrow) or a contrary (an ember-red bar and ring), drawn pointing up the tile.
+ * Lit, the mark glows; dark, it is a dull inlay in the stone.
+ */
+function tablet(bx: number, by: number, noise: number, contrary: boolean, lit: boolean): Pixel {
+  const bright = contrary ? 0xff8a5a : 0xffd27a;
+  const dull = contrary ? 0x8a3524 : 0x8a5a1c;
+  const mark = solid(lit ? bright : dull, (lit ? 1 : 0.95) + noise * 0.08);
+  if (bx === 0 || by === 0 || bx === 15 || by === 15) return solid(0x5f656d, 0.9 + noise * 0.12);
+  const centre = Math.abs(bx - 7.5);
+  // A stem up the middle from the back edge.
+  if (centre < 1 && by >= 7 && by <= 13) return mark;
+  if (contrary) {
+    // A ring at the front, and a bar across the stem behind it.
+    const reach = Math.hypot(bx - 7.5, by - 4.5);
+    if (reach >= 1.4 && reach < 2.9) return mark;
+    if (by >= 9 && by <= 10 && centre < 4) return mark;
+  } else if (by >= 2 && by <= 7 && centre < by - 1.5) return mark;
+  return solid(0x9aa0a8, 0.94 + noise * 0.1 + ((bx + by) % 7 === 0 ? -0.05 : 0));
+}
+
 /** The plate on a shunt's face and on the end of its arm: boards in an iron band, an iron stud in each corner, an amber boss. */
 function shuntPlate(px: number, py: number, noise: number): Pixel {
   if (px === 0 || py === 0 || px === 15 || py === 15) return solid(0x4a4f57, 0.9 + noise * 0.15);
@@ -1297,6 +1323,11 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     if (reach < 3.6) return solid(0x86582f, 0.95 + noise * 0.1);
     return planks(px, py, noise);
   },
+  // Relays and contraries, seen from above: a stone tablet with its mark pointing the way the signal runs on.
+  ...Object.fromEntries([0, 1, 2, 3].flatMap((facing) => [false, true].flatMap((lit) => [
+    [TILE.relay + facing * 2 + (lit ? 1 : 0), turned(facing, (bx, by, noise) => tablet(bx, by, noise, false, lit))],
+    [TILE.contrary + facing * 2 + (lit ? 1 : 0), turned(facing, (bx, by, noise) => tablet(bx, by, noise, true, lit))],
+  ]))) as Record<number, Painter>,
   // A shunt: its working face is a plank plate bound in iron with an amber boss; the same plate rides the end of its arm.
   [TILE.shuntFace]: shuntPlate,
   [TILE.shuntHead]: shuntPlate,
