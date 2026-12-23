@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import * as THREE from "three";
 import { createParticleEmitter, type ParticleEmitter } from "@three-game-kit/client/particles";
+import { createSkeins, type Skeins } from "./skeins.js";
 import type { RenderingFeatureAdapter } from "@three-game-kit/client/rendering";
 import { AIR, GRASS, SNOW_LAYER, TILE, blockById, blockByKey, type BlockDefinition } from "../shared/blocks.js";
 import { armorOf, itemByKey } from "../shared/items.js";
@@ -68,6 +69,8 @@ export interface CraftlandsRendererInspection {
   readonly cloudShadow: number;
   /** Cookfires near enough that their smoke is drawn. */
   readonly smoking: number;
+  /** The birds wheeling far overhead: skeins in the cells round the eye, birds in them, and how plainly they show (0 by night, in rain, in the Gloam). */
+  readonly skeins: Readonly<{ readonly flocks: number; readonly birds: number; readonly strength: number }>;
   /** Block faces in the loaded chunks that look into water, and so are lit with caustics. */
   readonly wetFaces: number;
   /** Leaves that have let go of the crowns round the eye since the renderer was made. */
@@ -275,6 +278,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly farGlowMaterial: THREE.ShaderMaterial;
   private carriedLight = 0;
   private cloudShadows = false;
+  private skeins: Skeins | null = null;
   private smoking = 0;
   private smokeAt = 0;
   private readonly puff = puffTexture();
@@ -446,7 +450,7 @@ class Renderer implements CraftlandsRenderer {
     this.cloudMaterial = this.mat(new THREE.ShaderMaterial({
       vertexShader: CLOUD_VERTEX,
       fragmentShader: CLOUD_FRAGMENT,
-      uniforms: { time: this.lightUniforms.time, coverage: { value: 0.5 }, opacity: { value: 0.92 }, cloudLight: { value: PALETTE.cloudDay.clone() }, cloudShade: { value: PALETTE.cloudShadeDay.clone() }, fade: { value: CLOUD_FADE }, ...this.skyUniforms },
+      uniforms: { time: this.lightUniforms.time, coverage: { value: 0.5 }, opacity: { value: 0.92 }, cloudLight: { value: PALETTE.cloudDay.clone() }, cloudShade: { value: PALETTE.cloudShadeDay.clone() }, fade: { value: CLOUD_FADE }, rainbow: { value: 0 }, sunPos: { value: this.sunPosition }, ...this.skyUniforms },
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -799,6 +803,8 @@ class Renderer implements CraftlandsRenderer {
     };
     this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS, marks, { skyline: (cx, cz) => world.skyline(cx, cz), describe: (id) => this.describeFar(id) }, (x, z, deck) => world.generator.surveyIsle(x, z, deck), this.farGlowMaterial);
     this.farStale.clear();
+    this.skeins?.dispose();
+    this.skeins = createSkeins(this.scene, this.lightUniforms.time, world.seed);
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
       // A changed chunk going out of reach leaves its skyline to the long view.
@@ -1830,12 +1836,15 @@ class Renderer implements CraftlandsRenderer {
       const wetAir = this.wetAirAt < 0 || snapshot.time < this.wetAirAt ? 0 : Math.max(0, 1 - (snapshot.time - this.wetAirAt) / 90);
       this.rainbow = gloam || underwater ? 0 : wetAir * (1 - snapshot.weather.rain) ** 2 * smoothstep(0.03, 0.16, sunHeight) * (1 - smoothstep(0.52, 0.66, sunHeight));
       this.skyMaterial.uniforms["rainbow"]!.value = this.rainbow;
+      this.cloudMaterial.uniforms["rainbow"]!.value = this.rainbow;
       // Fireflies come out over the Reedmire once the light goes, and keep in when it rains.
       const mire = gloam || this.world === null ? 0 : FEN_SAMPLES.reduce((sum, [dx, dz]) => sum + (this.world!.biomeAt(Math.floor(eye.x) + dx, Math.floor(eye.z) + dz) === BIOME.fen ? 1 : 0), 0) / FEN_SAMPLES.length;
       this.fireflies += (mire * (1 - day) * (1 - snapshot.weather.rain) * (eye.y < 96 ? 1 : 0) - this.fireflies) * (this.testMode ? 1 : 0.04);
       // The Gloam has no day to drown a glow; under water it is the murk that dims it.
       this.haloMaterial.uniforms["day"]!.value = gloam ? 0.25 : day * (1 - this.overcast * 0.35);
       this.haloMaterial.uniforms["strength"]!.value = underwater ? 0.6 : 1;
+      // Birds wheel overhead by day while the weather holds; they are down before dark and stay down in the rain.
+      this.skeins?.update(eye.x, eye.z, gloam || underwater ? 0 : smoothstep(0.35, 0.8, day) * (1 - smoothstep(0.1, 0.5, snapshot.weather.rain)), this.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360)), 0.5 + 0.5 * day);
       this.motes.visible = (gloam || this.fireflies > 0.02) && !underwater;
       if (this.motes.visible) {
         this.moteMaterial.uniforms["rise"]!.value = gloam ? 1 : 0.12;
@@ -2026,6 +2035,7 @@ class Renderer implements CraftlandsRenderer {
       farGlows: this.far?.glows ?? 0,
       cloudShadow: this.lightUniforms.cloudShadow.value.x,
       smoking: this.smoking,
+      skeins: Object.freeze({ flocks: this.skeins?.flocks ?? 0, birds: this.skeins?.birds ?? 0, strength: this.skeins?.strength ?? 0 }),
       wetFaces: [...this.chunks.values()].reduce((sum, entry) => sum + entry.wet, 0),
       leavesShed: this.shed,
       fogFar: this.lightUniforms.fogFar.value,
@@ -2062,6 +2072,8 @@ class Renderer implements CraftlandsRenderer {
     this.dirty.clear();
     this.far?.dispose();
     this.far = null;
+    this.skeins?.dispose();
+    this.skeins = null;
     this.coverTexture.dispose();
     this.puff.dispose();
     this.speck.dispose();

@@ -5,6 +5,17 @@
  */
 
 /** Shared by terrain and clouds so fog always matches the sky behind it. */
+/** The colours of a rainbow along a line of sight: a ring forty-two degrees round the point opposite the sun, red outermost. */
+const RAINBOW = /* glsl */ `
+vec3 rainbowAt(vec3 dir, vec3 sun) {
+  float away = degrees(acos(clamp(dot(dir, -sun), -1.0, 1.0)));
+  float band = (away - 39.2) / 3.6;
+  if (band <= 0.0 || band >= 1.0) return vec3(0.0);
+  float hue = (1.0 - band) * 0.76;
+  vec3 spectrum = clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+  return spectrum * sin(band * 3.14159) * smoothstep(0.0, 0.14, dir.y);
+}`;
+
 const SKY_COMMON = /* glsl */ `
 uniform vec3 zenithColor;
 uniform vec3 horizonColor;
@@ -223,6 +234,7 @@ uniform float starOpacity;
 uniform float skyDarken;
 uniform float time;
 uniform float rainbow;
+${RAINBOW}
 uniform float aurora;
 ${SKY_COMMON}
 varying vec3 vDir;
@@ -245,15 +257,7 @@ void main() {
   }
 
   // A rainbow: a ring forty-two degrees round the point opposite the sun, red outermost, while the air is still wet.
-  if (rainbow > 0.01) {
-    float away = degrees(acos(clamp(dot(dir, -sunPos), -1.0, 1.0)));
-    float band = (away - 39.2) / 3.6;
-    if (band > 0.0 && band < 1.0) {
-      float hue = (1.0 - band) * 0.76;
-      vec3 spectrum = clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-      color += spectrum * sin(band * 3.14159) * rainbow * 0.4 * smoothstep(0.0, 0.14, dir.y);
-    }
-  }
+  if (rainbow > 0.01) color += rainbowAt(dir, sunPos) * rainbow * 0.4;
 
   // The aurora: two folded curtains over the Frostfield's night, each sharp along its foot and fading upward, rayed and slowly swaying.
   if (aurora > 0.01 && dir.y > 0.02) {
@@ -320,6 +324,9 @@ export const CLOUD_FRAGMENT = /* glsl */ `
 uniform float time;
 uniform float coverage;
 uniform float opacity;
+uniform float rainbow;
+uniform vec3 sunPos;
+${RAINBOW}
 uniform vec3 cloudLight;
 uniform vec3 cloudShade;
 uniform float fade;
@@ -354,6 +361,8 @@ void main() {
   vec3 color = mix(cloudShade, cloudLight, mid * 0.6 + crown * 0.4);
   vec3 view = normalize(toEye);
   color += glowColor * pow(max(dot(-view, sunDir), 0.0), 8.0) * 0.35;
+  // The bow stands in the wet air this side of the clouds, so it is laid over them as it is over the sky.
+  if (rainbow > 0.01) color += rainbowAt(-view, sunPos) * rainbow * 0.3;
   float far = smoothstep(fade * 0.45, fade, dist);
   color = mix(color, skyGradient(-view), far);
   gl_FragColor = vec4(color, body * opacity * (1.0 - far));

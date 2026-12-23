@@ -5671,7 +5671,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands air and water: cloud shadows come and go with the option, the weather and the realm; cookfires and furnaces smoke; leaves let go; wet faces are marked for caustics; water splashes and the ground is kicked up", async ({ page }) => {
+test("Craftlands air and water: cloud shadows come and go with the option, the weather and the realm; skeins of birds keep to fair days; cookfires and furnaces smoke; leaves let go; wet faces are marked for caustics; water splashes and the ground is kicked up", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -5690,15 +5690,31 @@ test("Craftlands air and water: cloud shadows come and go with the option, the w
   expect(await shade()).toBe(1);
   expect(await page.evaluate(() => document.querySelector('[data-option-value="clouds"]')?.textContent)).toBe("on");
 
-  // Rain dims the sun itself, so the sheet's own shade is eased; clearing brings it back.
+  // Skeins of birds wheel overhead on a fair day: four to nine to a skein, in the cells round the eye.
+  const skeins = () => page.evaluate(() => { game().advance(0.1); return new Promise<{ flocks: number; birds: number; strength: number }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()!.skeins)))); });
+  const fair = await skeins();
+  expect(fair.strength).toBe(1);
+  expect(fair.flocks).toBeGreaterThan(0);
+  expect(fair.birds).toBeGreaterThanOrEqual(fair.flocks * 4);
+  expect(fair.birds).toBeLessThanOrEqual(fair.flocks * 9);
+
+  // Rain dims the sun itself, so the sheet's own shade is eased; clearing brings it back. The birds stay down while it rains.
   await page.evaluate(() => { game().command("/weather rain"); for (let i = 0; i < 12; i += 1) game().advance(1); });
   expect(await shade()).toBeCloseTo(0.4, 2);
+  expect((await skeins()).strength).toBe(0);
   await page.evaluate(() => { game().command("/weather clear"); for (let i = 0; i < 12; i += 1) game().advance(1); });
   expect(await shade()).toBe(1);
+  expect((await skeins()).strength).toBe(1);
+  // They are down before dark, and up again with the day.
+  await page.evaluate(() => game().command("/time set midnight"));
+  expect((await skeins()).strength).toBe(0);
+  await page.evaluate(() => game().command("/time set noon"));
+  expect(await skeins()).toEqual(fair);
 
   // The Gloam has no clouds, and so no shade from them.
   await page.evaluate(() => { game().loadScenario("gloam"); game().advance(0.3); });
   expect(await shade()).toBe(0);
+  expect((await skeins()).strength).toBe(0);
   await page.evaluate(() => { game().loadScenario("basin"); game().advance(0.3); });
   expect(await shade()).toBe(1);
   await page.evaluate(() => game().setOption("clouds", 0));
