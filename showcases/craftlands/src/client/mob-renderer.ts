@@ -39,6 +39,8 @@ export interface PlayerModelView {
   readonly hurtTicks: number;
   /** Heading of the seat the wayfarer is sitting in, or null when on foot. */
   readonly seatYaw: number | null;
+  /** Material of the piece worn on the head, body, legs and feet, or null where nothing is worn. */
+  readonly armor: readonly (string | null)[];
 }
 
 export interface MobRenderer {
@@ -76,6 +78,10 @@ function uniform(tile: number): FaceTiles {
 function withFront(front: number, other: number, bottom = other, top = other): FaceTiles {
   return [other, other, top, bottom, other, front];
 }
+
+const ARMOR_MATERIALS = ["hide", "iron", "diamond"] as const;
+/** Plate roles by armour slot: head, body, legs, feet. */
+const ARMOR_PIECES: readonly (readonly string[])[] = [["helm"], ["body", "bodyL", "bodyR"], ["legsL", "legsR"], ["feetL", "feetR"]];
 
 function part(role: Role, parent: Role | null, pivot: readonly [number, number, number], size: readonly [number, number, number] | null, offset: readonly [number, number, number], tiles: FaceTiles, rest?: readonly [number, number, number]): PartSpec {
   return rest === undefined ? { role, parent, pivot, size, offset, tiles } : { role, parent, pivot, size, offset, tiles, rest };
@@ -205,6 +211,20 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
     part("armR", "upper", [-0.375, 0.625, 0], [0.25, 0.75, 0.25], [0, -0.25, 0], [T.wayfarerTunic, T.wayfarerTunic, T.wayfarerTunic, T.wayfarerSkin, T.wayfarerTunic, T.wayfarerTunic]),
     part("legL", null, [0.125, 0.75, 0], [0.25, 0.75, 0.25], [0, -0.375, 0], uniform(T.wayfarerTrousers)),
     part("legR", null, [-0.125, 0.75, 0], [0.25, 0.75, 0.25], [0, -0.375, 0], uniform(T.wayfarerTrousers)),
+    // Armour plates ride on the limbs they cover, one set per material; only the worn ones are shown.
+    ...ARMOR_MATERIALS.flatMap((material) => {
+      const plate = uniform(material === "hide" ? T.armorHide : material === "iron" ? T.armorIron : T.armorDiamond);
+      return [
+        part(`helm:${material}`, "head", [0, 0, 0], [0.56, 0.27, 0.56], [0, 0.47, 0], plate),
+        part(`body:${material}`, "torso", [0, 0, 0], [0.56, 0.5, 0.31], [0, 0.47, 0], plate),
+        part(`bodyL:${material}`, "armL", [0, 0, 0], [0.31, 0.3, 0.31], [0, -0.03, 0], plate),
+        part(`bodyR:${material}`, "armR", [0, 0, 0], [0.31, 0.3, 0.31], [0, -0.03, 0], plate),
+        part(`legsL:${material}`, "legL", [0, 0, 0], [0.3, 0.42, 0.3], [0, -0.23, 0], plate),
+        part(`legsR:${material}`, "legR", [0, 0, 0], [0.3, 0.42, 0.3], [0, -0.23, 0], plate),
+        part(`feetL:${material}`, "legL", [0, 0, 0], [0.31, 0.22, 0.34], [0, -0.64, -0.015], plate),
+        part(`feetR:${material}`, "legR", [0, 0, 0], [0.31, 0.22, 0.34], [0, -0.64, -0.015], plate),
+      ];
+    }),
   ],
 });
 
@@ -379,6 +399,8 @@ class Renderer implements MobRenderer {
     // Seated: legs out along the deck, hands forward on the oars.
     for (const role of ["legL", "legR"]) { const leg = model.parts.get(role); if (leg !== undefined && seated) leg.rotation.x = 1.45; }
     for (const role of ["armL", "armR"]) { const arm = model.parts.get(role); if (arm !== undefined && seated) arm.rotation.x = -0.7; }
+    // Worn pieces show over the tunic: only the plates of the material in each slot.
+    ARMOR_PIECES.forEach((roles, slot) => { for (const material of ARMOR_MATERIALS) for (const role of roles) { const plate = model.parts.get(`${role}:${material}`); if (plate !== undefined) plate.visible = view.armor[slot] === material; } });
     const upper = model.parts.get("upper");
     const head = model.parts.get("head");
     if (upper !== undefined) {

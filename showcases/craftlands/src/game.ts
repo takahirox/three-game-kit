@@ -2783,6 +2783,8 @@ class Game implements CraftlandsGame {
     if (this.phase === "dead") this.respawn();
     if (this.phase === "paused") this.transition("playing", "qa-scenario");
     if (this.screen !== "none") this.closeScreen();
+    this.riding = null;
+    this.bobber = null;
     const player = this.player;
     player.velocity = vec3(0, 0, 0);
     const lookAt = (block: Vec3, standing: Vec3): void => {

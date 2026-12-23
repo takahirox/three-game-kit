@@ -212,7 +212,8 @@ export function feedMob(mob: Mob, key: string): FeedResult {
 }
 
 function hurt(mob: Mob, amount: number): void {
-  if (mob.deadTicks > 0) return;
+  // Falls, drowning and daylight leave a steadfast creature alone too.
+  if (mob.deadTicks > 0 || MOB_DEFINITIONS[mob.kind].steadfast) return;
   mob.health -= amount;
   mob.hurtTicks = 10;
 }

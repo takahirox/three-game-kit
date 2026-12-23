@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { createParticleEmitter, type ParticleEmitter } from "@three-game-kit/client/particles";
 import type { RenderingFeatureAdapter } from "@three-game-kit/client/rendering";
 import { AIR, TILE, blockByKey, type BlockDefinition } from "../shared/blocks.js";
-import { itemByKey } from "../shared/items.js";
+import { armorOf, itemByKey } from "../shared/items.js";
 import { BIOME, CHUNK, HEIGHT, chunkKey } from "../shared/terrain.js";
 import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
 import { TUNING } from "../shared/state.js";
@@ -1106,7 +1106,7 @@ class Renderer implements CraftlandsRenderer {
           this.flames.emit(1, { position: { x: torch.x, y: torch.y, z: torch.z }, color: (this.frameCount % 6 === 0) ? 0xffd14a : 0x555555, seed: (this.frameCount * 7 + Math.floor(torch.x) * 13 + Math.floor(torch.z) * 31) >>> 0 });
         }
       }
-      this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks, seatYaw: snapshot.riding === null ? null : snapshot.skiffs.find((skiff) => skiff.id === snapshot.riding)?.yaw ?? null } : null);
+      this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks, seatYaw: snapshot.riding === null ? null : snapshot.skiffs.find((skiff) => skiff.id === snapshot.riding)?.yaw ?? null, armor: snapshot.armor.map((slot) => armorOf(slot?.key)?.material ?? null) } : null);
       this.highlight.visible = this.highlight.visible && snapshot.phase === "playing";
     }
     this.renderShadows();

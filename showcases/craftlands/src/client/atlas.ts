@@ -1823,6 +1823,13 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [MOB_TILE.wayfarerTrousers]: (_px, py, noise) => speckle(py > 11 ? 0x4a2e1c : 0x3a3f4a, noise, 0.08),
   [MOB_TILE.wayfarerScarf]: (px, _py, noise) => speckle(px % 4 === 0 ? 0xc9852a : 0xe8a33a, noise, 0.08),
   [MOB_TILE.wayfarerPack]: (px, py, noise) => (py === 5 || py === 6 || px === 3 || px === 12 ? speckle(0x5a4028, noise, 0.08) : speckle(0x8a6a44, noise, 0.1)),
+  // Worn armour on the wayfarer: a plate of each material, rimmed darker and riveted at the corners.
+  ...Object.fromEntries(([[MOB_TILE.armorHide, 0xa0673e, 0x6b4226, 0xc98f62], [MOB_TILE.armorIron, 0xc9ced4, 0x7d858f, 0xf0f3f6], [MOB_TILE.armorDiamond, 0x4de3e3, 0x1f9aa3, 0xb5f7f4]] as const).map(([tile, base, rim, shine]) => [tile, (px: number, py: number, noise: number): Pixel => {
+    if (px === 0 || px === 15 || py === 0 || py === 15) return speckle(rim, noise, 0.06);
+    if ((px === 2 || px === 13) && (py === 2 || py === 13)) return speckle(rim, noise, 0.04);
+    if (py === 1 || (px + py) % 9 === 0) return speckle(shine, noise, 0.05);
+    return speckle(base, noise, 0.08);
+  }])),
   // Peddler: a moss-green coat with a stitched hem, a weathered face under a straw hat, and a canvas pack bound in cord.
   [MOB_TILE.peddlerCoat]: (px, py, noise) => py === 13 && px % 3 !== 0 ? speckle(0xe6c487, noise, 0.06) : px === 7 || px === 8 ? speckle(0x3f5a40, noise, 0.06) : speckle(0x56784f, noise, 0.1),
   [MOB_TILE.peddlerFace]: mobFace((_px, py, noise) => speckle(py < 3 ? 0xd9b25a : py > 12 ? 0x56784f : 0xc98f62, noise, 0.06), PEDDLER_FACE, { K: 0x2a1c14, W: 0xf3ead8, M: 0x8a4f38, B: 0xe8e4d8 }),

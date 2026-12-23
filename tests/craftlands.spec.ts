@@ -943,6 +943,10 @@ test("Craftlands armour: worn pieces turn blows aside and wear", async ({ page }
   });
   expect(fall.taken).toEqual([6]);
   expect(fall.wear).toEqual([1, 1, 1, 1]);
+  // Seen from outside, the worn plates ride on the wayfarer's limbs.
+  const outside = await page.evaluate(() => { game().press("toggle-perspective"); game().advance(0.2); const seen = { third: game().inspectRenderer().thirdPerson, worn: game().snapshot().armor.filter((slot) => slot !== null).length }; game().press("toggle-perspective"); game().press("toggle-perspective"); game().advance(0.1); return seen; });
+  expect(outside.third).toBe(true);
+  expect(outside.worn).toBeGreaterThan(0);
   expect(pageErrors).toEqual([]);
 });
 
