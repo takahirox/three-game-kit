@@ -619,6 +619,73 @@ test("Craftlands husbandry: creatures follow a treat, pair off and raise young",
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands armour: worn pieces turn blows aside and wear", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const worn = () => page.evaluate(() => ({ armor: game().snapshot().armor.map((slot) => slot?.key ?? null), defence: game().snapshot().defence, cursor: game().snapshot().cursor?.key ?? null }));
+
+  await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/time set noon"); game().setLook(0, -0.3);
+    for (const key of ["iron_cuirass", "hide_cap", "diamond_greaves", "iron_sabatons", "iron_helm"]) game().give(key, 1);
+    game().advance(0.2);
+  });
+  await expect(page.locator("#armor-chip")).toBeHidden();
+
+  // --- Using a piece in hand puts it on ---
+  await page.evaluate(() => { const slot = game().snapshot().inventory.findIndex((x) => x?.key === "iron_cuirass"); game().press(`select-${slot + 1}` as never); game().advance(0.05); game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1); });
+  expect(await worn()).toEqual({ armor: [null, "iron_cuirass", null, null], defence: 6, cursor: null });
+  expect(await page.evaluate(() => game().inspectInventory()["iron_cuirass"])).toBeUndefined();
+  await expect(page.locator("#armor-chip")).toHaveText("6");
+
+  // --- In the pack, shift-click wears a piece; a held piece only goes on its own slot ---
+  await page.evaluate(() => {
+    game().press("inventory"); game().advance(0.1);
+    const pack = game().snapshot().inventory;
+    game().clickSlot("inventory", pack.findIndex((x) => x?.key === "hide_cap"), "left", true);
+    game().clickSlot("inventory", pack.findIndex((x) => x?.key === "diamond_greaves"), "left", true);
+    game().clickSlot("inventory", pack.findIndex((x) => x?.key === "iron_sabatons"), "left", false);
+    game().clickSlot("armor", 0, "left", false);
+    game().advance(0.05);
+  });
+  expect(await worn()).toEqual({ armor: ["hide_cap", "iron_cuirass", "diamond_greaves", null], defence: 13, cursor: "iron_sabatons" });
+  await expect(page.locator('.slot.armor[data-key="hide_cap"]')).toHaveCount(1);
+  await page.evaluate(() => { game().clickSlot("armor", 3, "left", false); });
+  expect(await worn()).toEqual({ armor: ["hide_cap", "iron_cuirass", "diamond_greaves", "iron_sabatons"], defence: 15, cursor: null });
+  // Swapping the cap for the helm leaves the cap on the cursor.
+  await page.evaluate(() => { game().clickSlot("inventory", game().snapshot().inventory.findIndex((x) => x?.key === "iron_helm"), "left", false); game().clickSlot("armor", 0, "left", false); });
+  expect(await worn()).toEqual({ armor: ["iron_helm", "iron_cuirass", "diamond_greaves", "iron_sabatons"], defence: 16, cursor: "hide_cap" });
+  await page.evaluate(() => { game().clickSlot("inventory", 20, "left", false); game().press("inventory"); game().advance(0.1); });
+
+  // --- A gloomkin's three-point blow lands as one, and every piece takes a point of wear ---
+  const blow = await page.evaluate(() => {
+    game().command("/time set midnight"); game().setLook(0, 0); game().advance(0.1); game().command("/spawn gloomkin");
+    const before = game().snapshot().player.health;
+    for (let step = 0; step < 60 && !game().events().some((event) => event.kind === "player-damaged"); step += 1) game().advance(0.25);
+    return { before, after: game().snapshot().player.health, taken: game().events().filter((event) => event.kind === "player-damaged").map((event) => event.value), wear: game().snapshot().armor.map((slot) => slot?.damage ?? null) };
+  });
+  expect(blow.taken[0]).toBe(1);
+  expect(blow.after).toBe(blow.before - 1);
+  expect(blow.wear).toEqual([1, 1, 1, 1]);
+
+  // --- A fall is not something armour can meet ---
+  const fall = await page.evaluate(() => {
+    game().command("/time set noon");
+    const { x, y, z } = game().snapshot().player.position;
+    game().command(`/tp ${x.toFixed(1)} ${(y + 9).toFixed(1)} ${(z + 6).toFixed(1)}`);
+    const seen = game().events().filter((event) => event.kind === "player-damaged").length;
+    game().advance(2.5);
+    return { taken: game().events().filter((event) => event.kind === "player-damaged").slice(seen).map((event) => event.value), wear: game().snapshot().armor.map((slot) => slot?.damage ?? null) };
+  });
+  expect(fall.taken).toEqual([6]);
+  expect(fall.wear).toEqual([1, 1, 1, 1]);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands streams chunks through meshing workers outside test mode", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];

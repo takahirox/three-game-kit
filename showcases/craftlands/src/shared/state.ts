@@ -91,6 +91,10 @@ export interface CraftlandsSnapshot {
   readonly inventory: readonly SlotValue[];
   readonly cursor: SlotValue;
   readonly craftGrid: readonly SlotValue[];
+  /** Worn armour: head, body, legs, feet. */
+  readonly armor: readonly SlotValue[];
+  /** Defence points of the worn armour; each turns aside four percent of a blow. */
+  readonly defence: number;
   readonly craftResult: SlotValue;
   readonly furnace: FurnaceSnapshot | null;
   readonly chest: readonly SlotValue[] | null;

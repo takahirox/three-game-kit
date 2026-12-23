@@ -1,11 +1,12 @@
 import { BLOCKS, type BlockDefinition, type ToolType, blockByKey } from "./blocks.js";
 
-/** Item icon tiles live in atlas rows 4–7 (tile indices 64–127). */
+/** Item icon tiles live in atlas rows 4–7 (tile indices 64–127); armour icons fill row 14 (224–235). */
 export const ITEM_TILE = Object.freeze({
   stick: 64, coal: 65, charcoal: 66, ironIngot: 67, goldIngot: 68, diamond: 69, apple: 70, bread: 71, rawShank: 72, cookedShank: 73, rawHaunch: 74, cookedHaunch: 75, rawRib: 76, cookedRib: 77, amberShard: 78, snowball: 79,
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
   woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124,
+  hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -47,7 +48,46 @@ const TOOL_DAMAGE: Readonly<Record<Exclude<ToolType, "none">, readonly number[]>
   sword: [0, 4, 5, 6, 7],
   hoe: [0, 1, 1, 1, 1],
   bow: [0, 1, 1, 1, 1],
+  armor: [0, 1, 1, 1, 1],
 });
+
+/** Where a piece of armour is worn: 0 head, 1 body, 2 legs, 3 feet. */
+export type ArmorSlot = 0 | 1 | 2 | 3;
+export const ARMOR_SLOT_NAMES: readonly string[] = Object.freeze(["Head", "Body", "Legs", "Feet"]);
+
+export interface ArmorStats {
+  readonly slot: ArmorSlot;
+  /** Each point turns aside four percent of a blow. */
+  readonly defence: number;
+  readonly material: "hide" | "iron" | "diamond";
+}
+
+const ARMOR_PIECES: readonly Readonly<{ key: string; name: string; tile: number; slot: ArmorSlot; defence: number; durability: number; material: ArmorStats["material"]; color: number }>[] = [
+  { key: "hide_cap", name: "Hide Cap", tile: ITEM_TILE.hideCap, slot: 0, defence: 1, durability: 55, material: "hide", color: 0xa9774a },
+  { key: "hide_jerkin", name: "Hide Jerkin", tile: ITEM_TILE.hideJerkin, slot: 1, defence: 3, durability: 80, material: "hide", color: 0xa9774a },
+  { key: "hide_leggings", name: "Hide Leggings", tile: ITEM_TILE.hideLeggings, slot: 2, defence: 2, durability: 75, material: "hide", color: 0xa9774a },
+  { key: "hide_boots", name: "Hide Boots", tile: ITEM_TILE.hideBoots, slot: 3, defence: 1, durability: 65, material: "hide", color: 0xa9774a },
+  { key: "iron_helm", name: "Iron Helm", tile: ITEM_TILE.ironHelm, slot: 0, defence: 2, durability: 165, material: "iron", color: 0xdcdcdc },
+  { key: "iron_cuirass", name: "Iron Cuirass", tile: ITEM_TILE.ironCuirass, slot: 1, defence: 6, durability: 240, material: "iron", color: 0xdcdcdc },
+  { key: "iron_greaves", name: "Iron Greaves", tile: ITEM_TILE.ironGreaves, slot: 2, defence: 5, durability: 225, material: "iron", color: 0xdcdcdc },
+  { key: "iron_sabatons", name: "Iron Sabatons", tile: ITEM_TILE.ironSabatons, slot: 3, defence: 2, durability: 195, material: "iron", color: 0xdcdcdc },
+  { key: "diamond_helm", name: "Diamond Helm", tile: ITEM_TILE.diamondHelm, slot: 0, defence: 3, durability: 363, material: "diamond", color: 0x4de3e3 },
+  { key: "diamond_cuirass", name: "Diamond Cuirass", tile: ITEM_TILE.diamondCuirass, slot: 1, defence: 8, durability: 528, material: "diamond", color: 0x4de3e3 },
+  { key: "diamond_greaves", name: "Diamond Greaves", tile: ITEM_TILE.diamondGreaves, slot: 2, defence: 6, durability: 495, material: "diamond", color: 0x4de3e3 },
+  { key: "diamond_sabatons", name: "Diamond Sabatons", tile: ITEM_TILE.diamondSabatons, slot: 3, defence: 3, durability: 429, material: "diamond", color: 0x4de3e3 },
+];
+
+const ARMOR: Readonly<Record<string, ArmorStats>> = Object.freeze(Object.fromEntries(ARMOR_PIECES.map((piece) => [piece.key, Object.freeze({ slot: piece.slot, defence: piece.defence, material: piece.material })])));
+
+/** Armour stats for an item key, or null when it is not worn. */
+export function armorOf(key: string | null | undefined): ArmorStats | null {
+  return key === null || key === undefined ? null : ARMOR[key] ?? null;
+}
+
+/** Share of a blow turned aside by `defence` points of armour, capped at four fifths. */
+export function armorReduction(defence: number): number {
+  return Math.min(0.8, Math.max(0, defence) * 0.04);
+}
 
 function material(key: string, name: string, tile: number, color: number, extra: Partial<Pick<ItemDefinition, "fuel" | "maxStack">> = {}): ItemDefinition {
   return Object.freeze({ key, name, kind: "material", maxStack: extra.maxStack ?? 64, block: null, tool: null, food: null, tile, color, fuel: extra.fuel ?? 0 });
@@ -104,6 +144,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("feather", "Feather", ITEM_TILE.feather, 0xf2f2f2),
   material("flint", "Flint", ITEM_TILE.flint, 0x4a4a4a),
   Object.freeze({ key: "thornbow", name: "Thornbow", kind: "tool", maxStack: 1, block: null, tool: Object.freeze({ type: "bow", tier: 1, durability: 192, attackDamage: 1 }), food: null, tile: ITEM_TILE.thornbow, color: 0x9a7b4f, fuel: 0 }) as ItemDefinition,
+  ...ARMOR_PIECES.map((piece) => Object.freeze({ key: piece.key, name: piece.name, kind: "tool", maxStack: 1, block: null, tool: Object.freeze({ type: "armor", tier: 1, durability: piece.durability, attackDamage: 1 }), food: null, tile: piece.tile, color: piece.color, fuel: 0 }) as ItemDefinition),
   material("bucket", "Bucket", ITEM_TILE.bucket, 0xb0b0b0, { maxStack: 16 }),
   material("water_bucket", "Water Bucket", ITEM_TILE.waterBucket, 0x3f76e4, { maxStack: 1 }),
   material("lava_bucket", "Lava Bucket", ITEM_TILE.lavaBucket, 0xd96a1c, { maxStack: 1, fuel: 100 }),

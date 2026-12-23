@@ -12,7 +12,7 @@ import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRende
 import { MILESTONES, createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
 import type { SlotValue } from "./shared/inventory.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
-import { CREATIVE_ITEMS, itemByKey } from "./shared/items.js";
+import { ARMOR_SLOT_NAMES, CREATIVE_ITEMS, armorOf, itemByKey } from "./shared/items.js";
 import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
 import { TUNING, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
 
@@ -135,6 +135,7 @@ function paintSlot(element: HTMLElement, value: SlotValue): void {
 function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string) => void): HudAdapter {
   const dom = createDomHudAdapter(root, { onAction });
   const healthFill = requireElement<HTMLElement>("#health-fill");
+  const armorChip = requireElement<HTMLElement>("#armor-chip");
   const foodFill = requireElement<HTMLElement>("#food-fill");
   const breathFill = requireElement<HTMLElement>("#breath-fill");
   const vitals = [requireElement<HTMLElement>("#vital-health"), requireElement<HTMLElement>("#vital-food")];
@@ -196,7 +197,10 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     } else if (snapshot.screen === "inventory") {
       panelTitle.textContent = "Pack";
       const card = document.createElement("div"); card.className = "pack-card"; card.append(document.createElement("i"), document.createTextNode("Wayfarer"));
-      panelTop.append(card, grid(2), arrow(), result("craft-result"));
+      // Worn armour sits beside the crafting grid: head and body above legs and feet.
+      const worn = document.createElement("div"); worn.className = "grid two worn";
+      ARMOR_SLOT_NAMES.forEach((label, index) => { const slot = register(slotElement("armor", index, "armor")); slot.dataset["label"] = label; worn.append(slot); });
+      panelTop.append(card, worn, grid(2), arrow(), result("craft-result"));
     } else if (snapshot.screen === "crafting") {
       panelTitle.textContent = "Workbench";
       panelTop.append(grid(3), arrow(), result("craft-result"));
@@ -240,6 +244,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     if (key !== builtScreen) { builtScreen = key; buildPanel(snapshot); }
     snapshot.inventory.forEach((value, index) => { const element = panelSlots.get(`inventory:${index}`); if (element !== undefined) paintSlot(element, value); });
     snapshot.craftGrid.forEach((value, index) => { const element = panelSlots.get(`craft:${index}`); if (element !== undefined) paintSlot(element, value); });
+    snapshot.armor.forEach((value, index) => { const element = panelSlots.get(`armor:${index}`); if (element !== undefined) paintSlot(element, value); });
     const resultSlot = panelSlots.get("craft-result:0"); if (resultSlot !== undefined) paintSlot(resultSlot, snapshot.craftResult);
     snapshot.chest?.forEach((value, index) => { const element = panelSlots.get(`chest:${index}`); if (element !== undefined) paintSlot(element, value); });
     if (snapshot.furnace !== null) {
@@ -276,6 +281,8 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const creative = snapshot.mode === "creative";
       for (const vital of vitals) vital.style.visibility = creative ? "hidden" : "visible";
       healthFill.style.width = `${Math.max(0, Math.min(100, snapshot.player.health / snapshot.player.maximumHealth * 100))}%`;
+      armorChip.hidden = snapshot.defence <= 0;
+      if (snapshot.defence > 0 && armorChip.textContent !== String(snapshot.defence)) armorChip.textContent = String(snapshot.defence);
       foodFill.style.width = `${Math.max(0, Math.min(100, snapshot.player.hunger / TUNING.maximumHunger * 100))}%`;
       const breathVisible = !creative && (snapshot.player.eyeInWater || snapshot.player.air < TUNING.maximumAir);
       breath.hidden = !breathVisible;
@@ -445,7 +452,8 @@ listen(document, "mousemove", ((event: MouseEvent) => {
     } else if (item !== undefined && game?.snapshot().cursor === null) {
       tooltip.hidden = false;
       tooltip.replaceChildren(document.createTextNode(item.name));
-      const kind = item.tool !== null ? `${item.tool.type} · ${item.tool.durability} uses` : item.food !== null ? `Food · restores ${item.food.hunger * 5}%` : item.block !== null ? "Block" : "Material";
+      const worn = armorOf(item.key);
+      const kind = worn !== null ? `${ARMOR_SLOT_NAMES[worn.slot]} armour · +${worn.defence} defence · ${item.tool?.durability ?? 0} blows` : item.tool !== null ? `${item.tool.type} · ${item.tool.durability} uses` : item.food !== null ? `Food · restores ${item.food.hunger * 5}%` : item.block !== null ? "Block" : "Material";
       const small = document.createElement("small"); small.textContent = kind; tooltip.append(small);
       tooltip.style.left = `${mouseX + 14}px`; tooltip.style.top = `${mouseY - 10}px`;
     } else tooltip.hidden = true;
@@ -618,6 +626,8 @@ function wireSounds(target: CraftlandsGame): void {
       case "mob-fed": playSound(`mob.${event.subject ?? "snuffler"}`, 0.8, 1.35, mobAt(event.value)); playSound("pop", 0.35, 1.5); break;
       case "mob-born": playSound(`mob.${event.subject ?? "snuffler"}`, 0.9, 1.7, mobAt(event.value)); playSound("pop", 0.5, 1.9); break;
       case "egg-laid": playSound("pop", 0.5, 1.2, mobAt(event.value)); break;
+      case "armor-donned": playSound("dig.cloth", 0.7, 0.8); break;
+      case "armor-broke": playSound("hit.wood", 0.7, 0.6); break;
       case "bow-draw": playSound("dig.cloth", 0.35, 1.7); break;
       case "bow-shot": playSound("pop", 0.6, 0.55 + (event.value ?? 50) / 250); playSound("dig.cloth", 0.5, 2.2); break;
       case "bow-empty": playSound("click", 0.4, 0.7); break;

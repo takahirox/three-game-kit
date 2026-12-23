@@ -68,6 +68,12 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "ladder", count: 3 }, ["S S", "SSS", "S S"], { S }),
   shaped({ key: "lantern", count: 1 }, ["I", "T"], { I, T: ["torch"] }),
   shaped({ key: "bucket", count: 1 }, ["I I", " I "], { I }),
+  ...([["hide", "hide_cap", "hide_jerkin", "hide_leggings", "hide_boots"], ["iron_ingot", "iron_helm", "iron_cuirass", "iron_greaves", "iron_sabatons"], ["diamond", "diamond_helm", "diamond_cuirass", "diamond_greaves", "diamond_sabatons"]] as const).flatMap(([material, head, body, legs, feet]) => [
+    shaped({ key: head, count: 1 }, ["MMM", "M M"], { M: [material] }),
+    shaped({ key: body, count: 1 }, ["M M", "MMM", "MMM"], { M: [material] }),
+    shaped({ key: legs, count: 1 }, ["MMM", "M M", "M M"], { M: [material] }),
+    shaped({ key: feet, count: 1 }, ["M M", "M M"], { M: [material] }),
+  ]),
   shaped({ key: "thornbow", count: 1 }, [" SG", "S G", " SG"], { S, G: ["string"] }),
   shaped({ key: "quill", count: 4 }, ["F", "S", "E"], { F: ["flint"], S, E: ["feather"] }),
   shaped({ key: "glowstone", count: 1 }, ["AA", "AA"], { A: ["amber_shard"] }),

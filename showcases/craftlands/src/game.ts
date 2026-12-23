@@ -21,7 +21,7 @@ import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/
 import { FLUID_REACH, STONE_BRICKS, fluidId, type Fluid } from "./shared/blocks.js";
 import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, blockById, blockByKey, canHarvest, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, clickSlot, sameItem, stack, transferStack, wearTool, type SlotValue } from "./shared/inventory.js";
-import { CREATIVE_ITEMS, itemByKey } from "./shared/items.js";
+import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
 import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
@@ -71,12 +71,14 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "diamond", title: "Deep Sparkle", description: "Pry a diamond out of the deep rock", item: "diamond" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
+/** Harm that armour cannot meet. */
+const UNARMOURED_SOURCES: ReadonlySet<string> = new Set(["fall", "void", "drowning", "starvation", "lava", "command", "restore"]);
 
 export interface CraftlandsRuntimeInspection { readonly lifecycleState: string; readonly installedFeatureIds: readonly string[]; readonly scheduleSystemIds: readonly string[]; readonly schedulerTick: number; readonly debugProviders: readonly string[]; }
 export interface CraftlandsWorldInspection { readonly seed: number; readonly loadedChunks: number; readonly editCount: number; readonly spawn: Vec3; readonly blockEntities: number; readonly simulationDistance: number; }
 export interface CraftlandsSaveInspection { readonly ready: boolean; readonly lastLoad: string | null; readonly lastSave: string | null; readonly hasSave: boolean; readonly editCount: number; }
 export interface CraftlandsLeakInspection { readonly activeListeners: number; readonly activeFeatures: number; readonly disposed: boolean; }
-export type SlotContainer = "inventory" | "craft" | "furnace-input" | "furnace-fuel" | "furnace-output" | "craft-result" | "creative" | "chest";
+export type SlotContainer = "inventory" | "craft" | "furnace-input" | "furnace-fuel" | "furnace-output" | "craft-result" | "creative" | "chest" | "armor";
 
 export interface CraftlandsGame {
   readonly disposed: boolean;
@@ -190,6 +192,7 @@ type SaveShape = Readonly<{
   readonly discovered?: SaveValue;
   readonly timeTicks: number;
   readonly weather?: SaveValue;
+  readonly armor?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -240,6 +243,10 @@ class Game implements CraftlandsGame {
   private miningKey: string | null = null;
   private selectedSlot = 0;
   private readonly inventory = new Container(36);
+  /** Worn armour: head, body, legs, feet. */
+  private readonly armor = new Container(4);
+  /** Set when a blow armour can meet is requested, so the pieces wear only if it lands. */
+  private armorStruck = false;
   private cursor: SlotValue = null;
   private readonly craft = new Container(9);
   private craftSize = 2;
@@ -398,6 +405,7 @@ class Game implements CraftlandsGame {
       blockEntities: this.world.serializeBlockEntities().map(([key, state]) => [key, state as unknown as SaveValue]) as unknown as SaveValue,
       player: { x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.yaw, pitch: player.pitch, health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air, xp: player.xp, level: player.level, flying: player.flying },
       inventory: this.inventory.serialize().map((entry) => [...entry]),
+      armor: this.armor.serialize().map((entry) => [...entry]),
       mobs: serializeMobs(this.mobs) as SaveValue,
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
@@ -444,6 +452,8 @@ class Game implements CraftlandsGame {
     this.health.reset(PLAYER_ID);
     if (player.health < TUNING.maximumHealth) this.health.requestDamage(PLAYER_ID, TUNING.maximumHealth - player.health, { sourceId: "restore" });
     this.inventory.restore(data.inventory);
+    this.armor.restore(data.armor ?? []);
+    for (let slot = 0; slot < 4; slot += 1) if (armorOf(this.armor.get(slot)?.key)?.slot !== slot) this.armor.set(slot, null);
     this.mobs = deserializeMobs(data.mobs);
     this.nextEntityId = this.mobs.reduce((max, mob) => Math.max(max, mob.id + 1), 1);
     this.items = [];
@@ -485,6 +495,7 @@ class Game implements CraftlandsGame {
     this.player = this.createPlayer(this.spawn);
     this.health.reset(PLAYER_ID);
     this.inventory.clear();
+    this.armor.clear();
     this.craft.clear();
     this.cursor = null;
     this.items = [];
@@ -544,6 +555,8 @@ class Game implements CraftlandsGame {
     if (this.mode === "survival") {
       this.inventory.slots.forEach((slot, index) => { if (slot !== null) { this.spawnItem(slot.key, slot.count, slot.damage, vec3(this.player.position.x, this.player.position.y + 0.8, this.player.position.z), hash3(index, this.tick, 1, 3) * Math.PI * 2, 2.5); } });
       this.inventory.clear();
+      this.armor.slots.forEach((slot, index) => { if (slot !== null) this.spawnItem(slot.key, slot.count, slot.damage, vec3(this.player.position.x, this.player.position.y + 0.8, this.player.position.z), hash3(index + 40, this.tick, 1, 3) * Math.PI * 2, 2.5); });
+      this.armor.clear();
       this.player.xp = 0;
       this.player.level = 0;
     }
@@ -570,15 +583,53 @@ class Game implements CraftlandsGame {
     for (const event of events) {
       if (event.entityId !== PLAYER_ID) continue;
       this.player.health = event.after;
-      if (event.kind === "damaged") { this.player.lastDamageTick = this.tick; this.player.hurtTicks = 10; this.emit("player-damaged", PLAYER_ID, event.appliedAmount); }
+      if (event.kind === "damaged") { this.player.lastDamageTick = this.tick; this.player.hurtTicks = 10; if (this.armorStruck) this.wearArmor(); this.emit("player-damaged", PLAYER_ID, event.appliedAmount); }
       if (event.kind === "healed") this.emit("player-healed", PLAYER_ID, event.appliedAmount);
       if (event.kind === "died" && this.phase === "playing") this.die("damage");
     }
+    this.armorStruck = false;
+  }
+
+  /** Total defence points of the armour being worn. */
+  private defence(): number {
+    let total = 0;
+    for (const slot of this.armor.slots) total += armorOf(slot?.key)?.defence ?? 0;
+    return total;
   }
 
   private hurt(amount: number, source: string, invulnerabilityTicks = 30): void {
     if (this.mode === "creative" || amount <= 0) return;
+    // Armour meets blows, quills, blasts and thorns; it is no help against falls, hunger, drowning or lava.
+    const met = !UNARMOURED_SOURCES.has(source);
+    const defence = met ? this.defence() : 0;
+    if (defence > 0) { amount = Math.max(1, Math.round(amount * (1 - armorReduction(defence)))); this.armorStruck = true; }
     this.health.requestDamage(PLAYER_ID, amount, { sourceId: source, invulnerabilityTicks });
+  }
+
+  /** Every worn piece takes a point of wear from a blow that landed; a spent piece falls apart. */
+  private wearArmor(): void {
+    for (let slot = 0; slot < 4; slot += 1) {
+      const piece = this.armor.get(slot);
+      if (piece === null) continue;
+      const worn = wearTool(piece);
+      this.armor.set(slot, worn);
+      if (worn === null) this.emit("armor-broke", piece.key, slot);
+    }
+    this.dirtySinceSave = true;
+  }
+
+  /** Puts on the armour in the selected hotbar slot, swapping with whatever was worn there. */
+  private don(): boolean {
+    const held = this.heldStack();
+    const stats = armorOf(held?.key);
+    if (held === null || stats === null) return false;
+    const worn = this.armor.get(stats.slot);
+    this.armor.set(stats.slot, held);
+    this.inventory.set(this.selectedSlot, worn);
+    this.swing = 1;
+    this.dirtySinceSave = true;
+    this.emit("armor-donned", held.key, stats.slot);
+    return true;
   }
 
   // --- Chunk streaming ---------------------------------------------------------------
@@ -1035,6 +1086,7 @@ class Game implements CraftlandsGame {
       }
     } else this.drawTicks = 0;
     if (!pressedUse) return;
+    if (armorOf(item?.key) !== null && !this.targetAnswersUse() && this.don()) return;
     if (item?.key === "bucket" && this.scoop()) return;
     const target = this.target;
     if (target !== null) {
@@ -1914,6 +1966,20 @@ class Game implements CraftlandsGame {
       this.publishFrame();
       return;
     }
+    if (container === "armor") {
+      if (index < 0 || index > 3 || this.mode === "creative" || this.screen !== "inventory") return;
+      if (shift) transferStack(this.armor, index, this.inventory, MAIN);
+      else if (this.cursor === null || armorOf(this.cursor.key)?.slot === index) {
+        // Only the right kind of piece goes on; an empty hand takes the piece off.
+        const worn = this.armor.get(index);
+        this.armor.set(index, this.cursor);
+        if (this.cursor !== null) this.emit("armor-donned", this.cursor.key, index);
+        this.cursor = worn;
+      }
+      this.dirtySinceSave = true;
+      this.publishFrame();
+      return;
+    }
     const chest = this.currentChest();
     const chestContainer = (): Container => { const c = new Container(27); chest?.slots.forEach((slot, i) => { if (slot !== null) c.set(i, stack(slot.key, slot.count, slot.damage)); }); return c; };
     const writeChest = (c: Container): void => { if (chest === null) return; chest.slots = c.slots.map((slot) => (slot === null ? null : { key: slot.key, count: slot.count, damage: slot.damage })); this.dirtySinceSave = true; };
@@ -1935,6 +2001,8 @@ class Game implements CraftlandsGame {
             const targetName: "input" | "fuel" | null = smeltingFor(slot.key) !== null ? "input" : fuelValue > 0 ? "fuel" : null;
             if (targetName !== null) { const c = furnaceContainer(targetName); transferStack(this.inventory, index, c); writeFurnace(targetName, c); this.publishFrame(); return; }
           }
+          const piece = armorOf(slot.key);
+          if (piece !== null && this.screen === "inventory" && this.mode !== "creative" && this.armor.get(piece.slot) === null) { this.armor.set(piece.slot, slot); this.inventory.set(index, null); this.emit("armor-donned", slot.key, piece.slot); this.dirtySinceSave = true; this.publishFrame(); return; }
           transferStack(this.inventory, index, this.inventory, index < 9 ? MAIN : HOTBAR);
         }
       } else this.cursor = clickSlot(this.inventory, index, this.cursor, button);
@@ -1977,7 +2045,7 @@ class Game implements CraftlandsGame {
       }
       case "gamemode": { const mode = args[0] === "creative" || args[0] === "1" || args[0] === "c" ? "creative" : "survival"; this.setMode(mode); this.chat(`Set own game mode to ${mode}`); break; }
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
-      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
+      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
       case "weather": {
         const kind = args[0] === "rain" ? "rain" : args[0] === "clear" ? "clear" : null;
         if (kind === null) { this.chat("Usage: /weather <clear|rain>"); break; }
@@ -2118,6 +2186,8 @@ class Game implements CraftlandsGame {
       inventory,
       cursor: this.cursor,
       craftGrid: this.craft.snapshot(),
+      armor: this.armor.snapshot(),
+      defence: this.defence(),
       craftResult: this.craftResult,
       furnace: furnaceSnapshot,
       chest: (() => { const state = this.currentChest(); return state === null ? null : Object.freeze(state.slots.map((slot) => (slot === null ? null : stack(slot.key, slot.count, slot.damage)))); })(),

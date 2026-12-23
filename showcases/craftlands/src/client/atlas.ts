@@ -1036,7 +1036,87 @@ const WAYFARER_FACE = [
 
 // --- Painter table ----------------------------------------------------------------------
 
+/** Armour icons: one silhouette per slot, recoloured per material. */
+const ARMOR_SHAPES: readonly (readonly string[])[] = [
+  [
+    "................",
+    "................",
+    "................",
+    "....MMMMMMMM....",
+    "...MLLLLLLMMM...",
+    "..MLLLMMMMMMDM..",
+    "..MLLMMMMMMMDM..",
+    "..MLMMMMMMMMDM..",
+    "..MMMMMMMMMMDM..",
+    "..MMMDDDDDDMDM..",
+    "..MMD......DDM..",
+    "..MMD......DDM..",
+    "..MD........DM..",
+    "................",
+    "................",
+    "................",
+  ],
+  [
+    "................",
+    "..MMM......MMM..",
+    ".MLLMM....MMMDM.",
+    ".MLMMMMMMMMMMDM.",
+    ".MLMMMLLLMMMMDM.",
+    ".MMMMMLMMMMMDDM.",
+    "..MMMMMMMMMMDM..",
+    "...MLMMMMMMDM...",
+    "...MLMMMMMMDM...",
+    "...MLMMMMMMDM...",
+    "...MMMMMMMMDM...",
+    "...MMMMMMMDDM...",
+    "...MMDDDDDDDM...",
+    "...MMMMMMMMMM...",
+    "................",
+    "................",
+  ],
+  [
+    "................",
+    "...MMMMMMMMMM...",
+    "...MLLLLLLMDM...",
+    "...MLMMMMMMDM...",
+    "...MMMMMMMMDM...",
+    "...MLMMDDMMDM...",
+    "...MLMM..MMDM...",
+    "...MLMM..MMDM...",
+    "...MLMM..MMDM...",
+    "...MLMM..MMDM...",
+    "...MMMM..MMDM...",
+    "...MMMM..MMDM...",
+    "...MMDM..MDDM...",
+    "...MMMM..MMMM...",
+    "................",
+    "................",
+  ],
+  [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "..MMMM....MMMM..",
+    "..MLMM....MLMM..",
+    "..MLMM....MLMM..",
+    "..MLMM....MLMM..",
+    "..MLMM....MLMM..",
+    ".MMLMM....MLMMM.",
+    ".MLMMM....MMMDM.",
+    ".MMMDM....MDDDM.",
+    ".MMMMM....MMMMM.",
+    "................",
+    "................",
+  ],
+];
+const ARMOR_PALETTES: readonly Palette[] = [{ L: 0xd8a877, M: 0xa9774a, D: 0x7a5232 }, { L: 0xf4f4f4, M: 0xc9cdd3, D: 0x8d939c }, { L: 0xb8fbf5, M: 0x4de3e3, D: 0x1fa3ad }];
+/** Tiles 224–235: hide, iron and diamond rows of head, body, legs and feet. */
+const ARMOR_PAINTERS: Readonly<Record<number, Painter>> = Object.fromEntries(ARMOR_PALETTES.flatMap((palette, material) => ARMOR_SHAPES.map((rows, slot) => [ITEM_TILE.hideCap + material * 4 + slot, item(rows, palette)] as const)));
+
 const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
+  ...ARMOR_PAINTERS,
   // Blocks
   [TILE.stone]: (px, py, noise) => rock(px, py, noise),
   [TILE.grassTop]: turfTop,
