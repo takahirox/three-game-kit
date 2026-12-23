@@ -962,6 +962,14 @@ function wireSounds(target: CraftlandsGame): void {
       case "hearth-return": playSound("levelup", 0.6, 0.7); break;
       case "hearth-cold": playSound("click", 0.3, 0.6); break;
       case "lever": playSound("click", 0.7, event.subject === "on" ? 0.85 : 0.65); break;
+      case "shunt-out": case "shunt-in": case "shunt-jammed": {
+        // Subject is the shunt's "x,y,z".
+        const [x, y, z] = (event.subject ?? "").split(",").map(Number);
+        const position = [x, y, z].every((value) => Number.isFinite(value)) ? { x: x! + 0.5, y: y! + 0.5, z: z! + 0.5 } : undefined;
+        if (event.kind === "shunt-jammed") playSound("click", 0.6, 0.45, position);
+        else playSound(event.kind === "shunt-out" ? "shunt.out" : "shunt.in", 0.9, pitch(tick, 0.05), position);
+        break;
+      }
       case "plate": playSound("click", 0.5, event.subject === "down" ? 0.55 : 0.75); break;
       case "bucket-filled": playSound("splash", 0.6, event.subject === "lava" ? 0.6 : 1.3); break;
       case "bucket-emptied": playSound("splash", 0.7, event.subject === "lava" ? 0.5 : 1.0); break;

@@ -1,5 +1,5 @@
 /**
- * Amberwork: how a signal runs from levers and tread plates along amber thread to lamps, doors and kegs.
+ * Amberwork: how a signal runs from levers and tread plates along amber thread to lamps, doors, kegs and shunts.
  * Authority-neutral and pure — given a way to read blocks and the place something changed, it returns the
  * block swaps and device actions that bring the network there to rest. Thread carries a signal fifteen
  * blocks from its source, runs across level ground and up or down single steps, and gives it to whatever
@@ -21,6 +21,8 @@ export interface AmberPlan {
   readonly kegs: readonly (readonly [x: number, y: number, z: number])[];
   /** Chimes a signal just reached: each rings once. */
   readonly chimes: readonly (readonly [x: number, y: number, z: number])[];
+  /** Shunts standing the wrong way for the signal at them: thrust out with one, drawn in without. */
+  readonly shunts: readonly (readonly [x: number, y: number, z: number, out: boolean])[];
   /** Threads in the network, and how many of them end up lit. */
   readonly threads: number;
   readonly lit: number;
@@ -85,6 +87,7 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
   const doors: [number, number, number, boolean][] = [];
   const kegs: [number, number, number][] = [];
   const chimes: [number, number, number][] = [];
+  const shunts: [number, number, number, boolean][] = [];
   const seenDoors = new Set<string>();
   for (const [cx, cy, cz] of devices.values()) {
     const id = get(cx, cy, cz);
@@ -96,6 +99,7 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
     if (id === SPOREKEG) { if (signalAt(cx, cy, cz, false) && !signalAt(cx, cy, cz, true)) kegs.push([cx, cy, cz]); continue; }
     if (id === CHIME) { if (signalAt(cx, cy, cz, false) && !signalAt(cx, cy, cz, true)) chimes.push([cx, cy, cz]); continue; }
     const definition = blockById(id);
+    if (definition.amber === "shunt") { const now = signalAt(cx, cy, cz, false); if (now !== definition.open) shunts.push([cx, cy, cz, now]); continue; }
     // A gate or a hatch is one leaf in one cell.
     if (definition.shape === "gate" || definition.shape === "hatch") {
       const now = signalAt(cx, cy, cz, false);
@@ -112,5 +116,5 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
     const before = signalAt(cx, baseY, cz, true) || signalAt(cx, baseY + 1, cz, true);
     if (now !== before) doors.push([cx, baseY, cz, now]);
   }
-  return Object.freeze({ sets: Object.freeze(sets), doors: Object.freeze(doors), kegs: Object.freeze(kegs), chimes: Object.freeze(chimes), threads: threads.size, lit: depth.size });
+  return Object.freeze({ sets: Object.freeze(sets), doors: Object.freeze(doors), kegs: Object.freeze(kegs), chimes: Object.freeze(chimes), shunts: Object.freeze(shunts), threads: threads.size, lit: depth.size });
 }

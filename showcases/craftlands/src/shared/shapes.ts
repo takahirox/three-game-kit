@@ -3,7 +3,7 @@
  * crosshair picking, the selection outline, chunk meshing and the pack icons, so a stair is one shape everywhere.
  * Authority-neutral: no DOM, no Three.js.
  */
-import { blockById, type BlockDefinition, type Facing } from "./blocks.js";
+import { SHUNT_DIRECTIONS, blockById, shuntDirection, type BlockDefinition, type Facing } from "./blocks.js";
 
 export type Box = readonly [x0: number, y0: number, z0: number, x1: number, y1: number, z1: number];
 
@@ -97,6 +97,18 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
       return freeze([[7 * P, 0, 7 * P, 9 * P, 8 * P, 9 * P], board]);
     }
     // A cookfire: a low ring of stones and logs; the flame above it is drawn as a sprite.
+    case "arm": {
+      // A head plate at the far end of the cell and a shaft running back to the shunt behind it.
+      const [dx, dy, dz] = SHUNT_DIRECTIONS[Math.max(0, shuntDirection(definition.id))]!;
+      const span = (d: number, low: number, high: number): readonly [number, number] => d > 0 ? [low, high] : d < 0 ? [1 - high, 1 - low] : [6 * P, 10 * P];
+      const along = (low: number, high: number, wide: boolean): Box => {
+        const x = dx !== 0 ? span(dx, low, high) : wide ? [0, 1] as const : [6 * P, 10 * P] as const;
+        const y = dy !== 0 ? span(dy, low, high) : wide ? [0, 1] as const : [6 * P, 10 * P] as const;
+        const z = dz !== 0 ? span(dz, low, high) : wide ? [0, 1] as const : [6 * P, 10 * P] as const;
+        return [x[0], y[0], z[0], x[1], y[1], z[1]];
+      };
+      return freeze([along(12 * P, 1, true), along(0, 12 * P, false)]);
+    }
     case "fire": return freeze([purpose === "render" ? [P, 0, P, 15 * P, 4 * P, 15 * P] : [P, 0, P, 15 * P, 8 * P, 15 * P]]);
     case "gate": return freeze(gateBoxes(definition, purpose));
     // A hatch lies flat in the floor or the top of its cell; open, the leaf stands against its hinge edge.

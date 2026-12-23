@@ -6,7 +6,7 @@
  * Vertex layout: position, uv, normal (the shader lights faces from the moving sun), colour (pure
  * biome tint) and light (sky visibility, block light, ambient occlusion).
  */
-import { AIR, BEDROCK, GRASS, TILE, blockById, fluidHeight, type BlockDefinition, type Fluid } from "../shared/blocks.js";
+import { AIR, BEDROCK, GRASS, TILE, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
 import { hash3 } from "../shared/noise.js";
 import { linkMask, renderBoxes, type Box } from "../shared/shapes.js";
 import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, CHUNK, HEIGHT, chunkIndex } from "../shared/terrain.js";
@@ -421,7 +421,8 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
           const outer = blockLightSample(world, nx, ny, nz);
           light = [Math.max(own[0], outer[0]), Math.max(own[1], outer[1])];
         }
-        const tile = face.tile === "top" ? definition.tiles.top : face.tile === "bottom" ? definition.tiles.bottom : definition.tiles.side;
+        // A shunt's arm wears one tile on its head plate and another on its shaft, whichever way it points.
+        const tile = definition.shape === "arm" ? (box === boxes[0] ? definition.tiles.top : definition.tiles.side) : face.tile === "top" ? definition.tiles.top : face.tile === "bottom" ? definition.tiles.bottom : definition.tiles.side;
         // Faces tucked inside the cell (a stair's riser, a rail's underside) sit in a little shade.
         const shade = flush ? 1 : axis === 1 && positive ? 0.97 : 0.88;
         builder.boxFace(x, y, z, box, face, tileUv(tile), light, shade, tintFor(definition, lx, lz, x, y, z, face.tile), squash);
@@ -461,6 +462,12 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       }
       let tile = face.tile === "top" ? definition.tiles.top : face.tile === "bottom" ? definition.tiles.bottom : face.tile === "front" ? definition.tiles.front : definition.tiles.side;
       if (snowy) tile = face.tile === "top" ? TILE.snow : face.tile === "bottom" ? TILE.dirt : TILE.grassSideSnow;
+      if (definition.amber === "shunt") {
+        // A shunt's tiles follow the way it points: its working face ahead, its back behind.
+        const [sx, sy, sz] = SHUNT_DIRECTIONS[shuntDirection(id)]!;
+        const along = face.normal[0] * sx + face.normal[1] * sy + face.normal[2] * sz;
+        tile = along > 0 ? definition.tiles.top : along < 0 ? definition.tiles.bottom : definition.tiles.side;
+      }
       const tint = snowy ? WHITE : tintFor(definition, lx, lz, x, y, z, face.tile);
       const builder = definition.opaque ? opaque : cutout;
       builder.quad(x, y, z, face, tileUv(tile), ao, light, tint, 0, definition.key === "cactus" && face.normal[1] === 0 ? 1 / 16 : 0);

@@ -113,6 +113,9 @@ const CLIPS: readonly ClipSpec[] = [
   tone("hurt", 0.32, 0.5, (t, n) => (saw(t * (230 - t * 200)) * 0.6 + n * 0.4) * decay(t, 9)),
   tone("death", 0.7, 0.5, (t, n) => (saw(t * (180 - t * 120)) * 0.6 + n * 0.5) * decay(t, 5)),
   tone("fall", 0.3, 0.6, (t, n) => n * decay(t, 14) + Math.sin(t * 2 * Math.PI * 70) * 0.5 * decay(t, 20)),
+  // A shunt: a wooden thump with a short rasp of the shaft going out, and a softer clack coming back.
+  tone("shunt.out", 0.32, 0.6, (t) => (Math.sin(2 * Math.PI * (95 - 180 * t) * t) * decay(t, 14) + Math.sin(2 * Math.PI * 310 * t) * 0.25 * decay(t, 30) + (Math.sin(t * 9173) * Math.sin(t * 3301)) * 0.3 * decay(t, 18)) * attack(t, 0.002)),
+  tone("shunt.in", 0.26, 0.5, (t) => (Math.sin(2 * Math.PI * (70 + 120 * t) * t) * decay(t, 16) + Math.sin(2 * Math.PI * 240 * t) * 0.2 * decay(t, 34) + (Math.sin(t * 7919) * Math.sin(t * 2713)) * 0.2 * decay(t, 22)) * attack(t, 0.004)),
   // Chime voices, all on one low note (the A below middle C): the chime's tuning plays them faster.
   tone("chime.bell", 1.4, 0.4, (t) => (Math.sin(2 * Math.PI * 220 * t) + Math.sin(2 * Math.PI * 440 * t) * 0.45 + Math.sin(2 * Math.PI * 607 * t) * 0.25 * decay(t, 6) + Math.sin(2 * Math.PI * 1101 * t) * 0.12 * decay(t, 10)) * decay(t, 3.2) * attack(t, 0.004)),
   tone("chime.wood", 0.5, 0.5, (t) => (Math.sin(2 * Math.PI * 220 * t) + Math.sin(2 * Math.PI * 880 * t) * 0.3 * decay(t, 30)) * decay(t, 11) * attack(t, 0.003)),

@@ -139,6 +139,17 @@ function cobble(px: number, py: number, noise: number, seed = 13, mortar = 0x3f4
 }
 
 /** Honey boards: four planks per tile with a lit top row, a dark seam, staggered joints and pegs. */
+/** The plate on a shunt's face and on the end of its arm: boards in an iron band, an iron stud in each corner, an amber boss. */
+function shuntPlate(px: number, py: number, noise: number): Pixel {
+  if (px === 0 || py === 0 || px === 15 || py === 15) return solid(0x4a4f57, 0.9 + noise * 0.15);
+  if ((px === 2 || px === 13) && (py === 2 || py === 13)) return solid(0xb8bec8, 1 + noise * 0.08);
+  const reach = Math.hypot(px - 7.5, py - 7.5);
+  if (reach < 1.7) return solid(0xffd27a, 1 + noise * 0.08);
+  if (reach < 2.8) return solid(0xe8a33a, 0.95 + noise * 0.1);
+  if (reach < 3.7) return solid(0x4a4f57, 0.95 + noise * 0.1);
+  return planks(px, py, noise);
+}
+
 function planks(px: number, py: number, noise: number, base = 0xc8955a, seam = 0x86582f): Pixel {
   const board = Math.floor(py / 4);
   const row = py % 4;
@@ -1286,6 +1297,34 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     if (reach < 3.6) return solid(0x86582f, 0.95 + noise * 0.1);
     return planks(px, py, noise);
   },
+  // A shunt: its working face is a plank plate bound in iron with an amber boss; the same plate rides the end of its arm.
+  [TILE.shuntFace]: shuntPlate,
+  [TILE.shuntHead]: shuntPlate,
+  // With the arm out, the face is an iron-rimmed well with the shaft standing in it.
+  [TILE.shuntOpen]: (px, py, noise) => {
+    if (px === 0 || py === 0 || px === 15 || py === 15) return solid(0x4a4f57, 0.9 + noise * 0.15);
+    if (px === 1 || py === 1 || px === 14 || py === 14) return solid(0x6a707a, 0.95 + noise * 0.1);
+    if (px >= 6 && px <= 9 && py >= 6 && py <= 9) return solid(0xb5803a, (px === 6 || py === 6 ? 1.12 : px === 9 || py === 9 ? 0.82 : 1) + (noise - 0.5) * 0.06);
+    return solid(0x2b1c12, 0.75 + noise * 0.25 + (px === 2 || py === 2 ? -0.15 : 0));
+  },
+  // Its sides are fieldstone in an iron frame, cross-braced corner to corner, so they read the same whichever way it lies.
+  [TILE.shuntSide]: (px, py, noise) => {
+    if (px === 0 || py === 0 || px === 15 || py === 15) return solid(0x4a4f57, 0.9 + noise * 0.15);
+    if ((px === 1 || px === 14) && (py === 1 || py === 14)) return solid(0xb8bec8, 1 + noise * 0.08);
+    if (px === py || px === 15 - py) return solid(0xc9923f, 1 + noise * 0.12);
+    if (px === py + 1 || px === 14 - py) return solid(0x7a5320, 0.9 + noise * 0.1);
+    if (px === 1 || py === 1 || px === 14 || py === 14) return solid(0x6a707a, 0.95 + noise * 0.1);
+    return cobble(px, py, noise);
+  },
+  // Its back: fieldstone in the same frame, with an amber socket where the signal is taken in.
+  [TILE.shuntBack]: (px, py, noise) => {
+    if (px === 0 || py === 0 || px === 15 || py === 15) return solid(0x4a4f57, 0.9 + noise * 0.15);
+    const reach = Math.hypot(px - 7.5, py - 7.5);
+    if (reach < 1.6) return solid(0xe8a33a, 0.95 + noise * 0.12);
+    if (reach < 2.8) return solid(0x4a4f57, 0.9 + noise * 0.12);
+    return cobble(px, py, noise);
+  },
+  [TILE.shuntShaft]: (px, py, noise) => solid(0xb5803a, 0.92 + noise * 0.16 + ((px + py) % 4 === 0 ? -0.08 : 0)),
   // Cookfire, seen from above: a ring of fieldstones round two charred logs and a bed of embers.
   [TILE.cookfireTop]: (px, py, noise) => {
     const dx = px - 7.5; const dy = py - 7.5;

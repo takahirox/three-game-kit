@@ -19,6 +19,8 @@ declare global {
   function loper(): { id: number; position: { x: number; y: number; z: number }; saddled: boolean };
   function approach(): void;
   // The hearth test's helpers: put a kind of thing in hand, and pick up what the fire threw out.
+  // The shunt test's helper: stand at a spot, look at a point, use once; returns what was aimed at.
+  function useAt(from: readonly [number, number, number], at: readonly [number, number, number]): string | null;
   function hold(key: string): void;
   function gather(): void;
   function drink(key: string): void;
@@ -2498,5 +2500,149 @@ test("Craftlands hamlets: a named hamlet keeps a well, three thatched cottages, 
   expect(met.target).toBe("chest");
   expect(met.screen).toBe("chest");
   expect(met.cache).toEqual(["hamlet"]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands shunts: a signal thrusts a shunt's arm out to shove a row of blocks, and takes it back; what will not move jams it, and an upward one tosses the wayfarer", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      // Stands at a spot, looks at the middle of a block and uses it once.
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        const target = game.snapshot().target?.blockKey ?? null;
+        game.setHeld({ use: true }); game.advance(0.05); game.setHeld({ use: false }); game.advance(0.3);
+        return target;
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // The recipe: boards over an iron ingot and an amber shard, in fieldstone.
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return matchRecipe(["planks", "planks", "planks", "cobblestone", "iron_ingot", "cobblestone", "cobblestone", "amber_shard", "cobblestone"], 3)?.result ?? null;
+  });
+  expect(made).toMatchObject({ key: "shunt", count: 1 });
+
+  // A shunt pointing west with two blocks before it and a lever behind: thrown, it shoves both one pace and stands its arm in the gap.
+  const shoved = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    for (const line of ["42 66 -171 shunt_west", "41 66 -171 planks", "40 66 -171 cobblestone", "43 66 -171 lever"]) game().command(`/setblock ${line}`);
+    game().advance(0.2);
+    const row = (): string[] => [38, 39, 40, 41, 42, 43].map((x) => game().blockAt(x, 66, -171));
+    const before = row();
+    const target = useAt([43.5, 66, -169.5], [43.5, 66.3, -170.5]);
+    const out = row();
+    const milestone = game().snapshot().milestones.includes("shunt");
+    useAt([43.5, 66, -169.5], [43.5, 66.3, -170.5]);
+    const back = row();
+    // Thrown again, it shoves the same row a second pace.
+    useAt([43.5, 66, -169.5], [43.5, 66.3, -170.5]);
+    const again = row();
+    useAt([43.5, 66, -169.5], [43.5, 66.3, -170.5]);
+    return { before, target, out, milestone, back, again, events: game().events().filter((event) => event.kind.startsWith("shunt")).map((event) => `${event.kind}:${event.value ?? ""}`) };
+  });
+  expect(shoved.before).toEqual(["air", "air", "cobblestone", "planks", "shunt_west", "lever"]);
+  expect(shoved.target).toBe("lever");
+  expect(shoved.out).toEqual(["air", "cobblestone", "planks", "shunt_arm_west", "shunt_west_out", "lever_on"]);
+  expect(shoved.milestone).toBe(true);
+  expect(shoved.back).toEqual(["air", "cobblestone", "planks", "air", "shunt_west", "lever"]);
+  // The row now stands a pace off, so the second thrust only fills the gap.
+  expect(shoved.again).toEqual(["air", "cobblestone", "planks", "shunt_arm_west", "shunt_west_out", "lever_on"]);
+  expect(shoved.events).toEqual(["shunt-out:2", "shunt-in:", "shunt-out:0", "shunt-in:"]);
+
+  // What will not move jams it: a chest in the row, obsidian, or a ninth block. A torch at the end is knocked off instead.
+  const jammed = await page.evaluate(() => {
+    const trial = (z: number, row: readonly string[]): { out: boolean; cells: string[] } => {
+      game().command(`/setblock 46 66 ${z} shunt_west`);
+      row.forEach((key, index) => game().command(`/setblock ${45 - index} 66 ${z} ${key}`));
+      game().command(`/setblock 47 66 ${z} lever`); game().advance(0.2);
+      useAt([47.5, 66, z + 1.5], [47.5, 66.3, z + 0.5]);
+      return { out: game().blockAt(46, 66, z) === "shunt_west_out", cells: row.map((_, index) => game().blockAt(45 - index, 66, z)) };
+    };
+    const count = (kind: string): number => game().events().filter((event) => event.kind === kind).length;
+    const jamsBefore = count("shunt-jammed");
+    const chest = trial(-171, ["planks", "chest"]);
+    const obsidian = trial(-169, ["obsidian"]);
+    const nine = trial(-167, ["stone", "stone", "stone", "stone", "stone", "stone", "stone", "stone", "stone"]);
+    const jams = count("shunt-jammed") - jamsBefore;
+    const eight = trial(-165, ["stone", "stone", "stone", "stone", "stone", "stone", "stone", "stone"]);
+    const torch = trial(-163, ["planks", "torch"]);
+    return { chest, obsidian, nine: nine.out, jams, eight: [eight.out, game().blockAt(37, 66, -165)], torch };
+  });
+  expect(jammed.chest).toEqual({ out: false, cells: ["planks", "chest"] });
+  expect(jammed.obsidian).toEqual({ out: false, cells: ["obsidian"] });
+  expect(jammed.nine).toBe(false);
+  expect(jammed.jams).toBe(3);
+  expect(jammed.eight).toEqual([true, "stone"]);
+  expect(jammed.torch).toEqual({ out: true, cells: ["shunt_arm_west", "planks"] });
+
+  // Set by hand it faces whoever sets it; breaking a thrust-out shunt takes its arm too, and breaking the arm of a
+  // signalled shunt only has it thrust out again.
+  const handled = await page.evaluate(() => {
+    game().command("/gamemode creative");
+    game().give("shunt", 2); game().press("select-9"); game().advance(0.05);
+    const slot = game().snapshot().hotbar.findIndex((entry) => entry?.key === "shunt");
+    game().press(`select-${slot + 1}`); game().advance(0.05);
+    // Looking north and a little down at the floor: the face comes south, toward the wayfarer.
+    const level = useAt([34.5, 66, -160.5], [34.5, 66, -163.5]);
+    const flat = game().blockAt(34, 66, -164);
+    // Looking well down from the top of a pillar: the face comes up.
+    game().command("/setblock 30 66 -160 stone"); game().command("/setblock 30 67 -160 stone"); game().advance(0.1);
+    useAt([30.5, 68, -159.5], [30.5, 66, -160.8]);
+    const down = game().blockAt(30, 66, -161);
+    game().command("/setblock 50 66 -171 shunt"); game().command("/setblock 51 66 -171 lever_on"); game().advance(0.3);
+    const up = [game().blockAt(50, 66, -171), game().blockAt(50, 67, -171)];
+    game().command("/setblock 50 67 -171 air"); game().advance(0.3);
+    const regrown = [game().blockAt(50, 66, -171), game().blockAt(50, 67, -171)];
+    game().command("/setblock 50 66 -171 air"); game().advance(0.3);
+    const gone = [game().blockAt(50, 66, -171), game().blockAt(50, 67, -171)];
+    return { level, flat, down, up, regrown, gone };
+  });
+  expect(handled.flat).toBe("shunt_south");
+  expect(handled.down).toBe("shunt");
+  expect(handled.up).toEqual(["shunt_up_out", "shunt_arm_up"]);
+  expect(handled.regrown).toEqual(["shunt_up_out", "shunt_arm_up"]);
+  expect(handled.gone).toEqual(["air", "air"]);
+
+  // Standing on an upward shunt when its lever is thrown: lifted a block and tossed well clear of it. Under a low roof it stays in.
+  const tossed = await page.evaluate(() => {
+    game().command("/gamemode survival");
+    game().command("/setblock 38 66 -169 shunt"); game().command("/setblock 39 66 -169 lever"); game().advance(0.2);
+    const tossedBefore = game().events().filter((event) => event.kind === "shunt-tossed").length;
+    const target = useAt([38.5, 67, -168.5], [39.5, 66.3, -168.5]);
+    // The use already ran a third of a second; follow the rest of the flight.
+    let peak = game().snapshot().player.position.y;
+    for (let step = 0; step < 30; step += 1) { game().advance(0.05); peak = Math.max(peak, game().snapshot().player.position.y); }
+    const landed = game().snapshot().player.position.y;
+    const tosses = game().events().filter((event) => event.kind === "shunt-tossed").length - tossedBefore;
+    // Draw it in, roof the wayfarer over at head height, and try again.
+    const drawn = useAt([39.5, 66, -166.5], [39.5, 66.3, -168.5]);
+    const rest = [game().blockAt(38, 66, -169), game().blockAt(38, 67, -169)];
+    game().command("/setblock 38 69 -169 stone"); game().advance(0.2);
+    const jamsBefore = game().events().filter((event) => event.kind === "shunt-jammed").length;
+    useAt([38.5, 67, -168.5], [39.5, 66.3, -168.5]);
+    return { target, peak, landed, tosses, drawn, rest, roofed: [game().blockAt(38, 66, -169), game().blockAt(38, 67, -169)], jams: game().events().filter((event) => event.kind === "shunt-jammed").length - jamsBefore, y: game().snapshot().player.position.y };
+  });
+  expect(tossed.target).toBe("lever");
+  expect(tossed.tosses).toBe(1);
+  expect(tossed.peak).toBeGreaterThan(69);
+  expect(tossed.peak).toBeLessThan(70.5);
+  expect(tossed.landed).toBe(68);
+  expect(tossed.drawn).toBe("lever_on");
+  expect(tossed.rest).toEqual(["shunt", "air"]);
+  expect(tossed.roofed).toEqual(["shunt", "air"]);
+  expect(tossed.jams).toBe(1);
+  expect(tossed.y).toBe(67);
   expect(pageErrors).toEqual([]);
 });

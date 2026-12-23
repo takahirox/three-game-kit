@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { CHIME, COOKFIRE, GLOWLAMP_LIT, WAKE_IDOL } from "./shared/blocks.js";
+import { CHIME, COOKFIRE, GLOWLAMP_LIT, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, shuntDirection } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork } from "./shared/amberwork.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
@@ -86,6 +86,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
   { id: "sign", title: "Wayside Words", description: "Plant a signpost and write on it", item: "*sign", icon: "signpost" },
   { id: "hamlet", title: "Among Friends", description: "Find a hamlet", item: "*hamlet", icon: "thatch" },
+  { id: "shunt", title: "Heave-Ho", description: "Shove a block with a shunt", item: "*shunted", icon: "shunt" },
   { id: "chime", title: "First Notes", description: "Set a chime ringing", item: "*chime", icon: "chime" },
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
@@ -189,6 +190,11 @@ const CATCHES: readonly (readonly [number, string, number, number])[] = [
 /** A lit sporekeg, loose in the world until its fuse runs out. `position` is the middle of its underside. */
 interface Keg { id: number; position: Vec3; velocity: Vec3; fuse: number; }
 const KEG_FUSE_TICKS = 80;
+/** How many blocks a shunt shoves in a row, and how hard it tosses whoever it carries (blocks a second). */
+const SHUNT_REACH = 8;
+/** Blocks a shunt cannot budge: obsidian, and whatever keeps things inside it or answers to where it stands. */
+const SHUNT_FAST: ReadonlySet<number> = new Set([OBSIDIAN, CHEST, FURNACE, FURNACE_LIT, WAKE_IDOL]);
+const SHUNT_TOSS = 10;
 /** Doors, gates and hatches all swing open and shut, by hand or on an amber signal. */
 const swings = (definition: BlockDefinition): boolean => definition.shape === "door" || definition.shape === "gate" || definition.shape === "hatch";
 /** Trunks hold leaves up: foliage further than this many steps through other foliage from any log withers. */
@@ -2030,11 +2036,77 @@ class Game implements CraftlandsGame {
       for (const [dx, dy, dz, open] of plan.doors) { const door = this.world.definition(dx, dy, dz); if (swings(door) && door.open !== open) this.toggleDoor(dx, dy, dz, door, false); }
       for (const [kx, ky, kz] of plan.kegs) this.prime(kx, ky, kz, KEG_FUSE_TICKS);
       for (const [cx, cy, cz] of plan.chimes) this.ringChime(cx, cy, cz, this.tick);
+      for (const [sx, sy, sz, out] of plan.shunts) this.driveShunt(sx, sy, sz, out);
       if (plan.sets.length > 0) this.dirtySinceSave = true;
       if (plan.sets.some(([, , , id]) => id === GLOWLAMP_LIT)) this.pendingObtained.add("*lamp");
     }
     for (const at of pending.slice(24)) this.amberDirty.set(`${at[0]},${at[1]},${at[2]}`, at);
     this.amberWas.clear();
+  }
+
+  /**
+   * Thrusts a shunt's arm out, or draws it back. Going out it shoves the row of plain blocks before it one pace
+   * (up to `SHUNT_REACH` of them), carries along whoever stands in the way, and gives them a toss. It stays put
+   * if the row meets something that will not move, or if someone would be crushed. Coming back it leaves the row be.
+   */
+  private driveShunt(x: number, y: number, z: number, out: boolean): void {
+    const id = this.world.get(x, y, z);
+    const pointing = shuntDirection(id);
+    if (pointing < 0 || id >= SHUNT_ARM || (id >= SHUNT + 6) === out) return;
+    const [dx, dy, dz] = SHUNT_DIRECTIONS[pointing]!;
+    const where = `${x},${y},${z}`;
+    if (!out) {
+      if (this.world.get(x + dx, y + dy, z + dz) === SHUNT_ARM + pointing) this.world.set(x + dx, y + dy, z + dz, AIR);
+      this.world.set(x, y, z, SHUNT + pointing);
+      this.dirtySinceSave = true;
+      this.emit("shunt-in", where);
+      return;
+    }
+    // The row: plain blocks from the shunt's face to the first cell that can take one.
+    const row: number[] = [];
+    let cx = x + dx; let cy = y + dy; let cz = z + dz;
+    for (;;) {
+      if (cy < 1 || cy >= HEIGHT || !this.world.isLoaded(cx, cz)) { this.emit("shunt-jammed", where); return; }
+      const definition = this.world.definition(cx, cy, cz);
+      if (definition.id === AIR || definition.fluid !== null || definition.replaceable || (!definition.solid && (definition.shape === "cross" || definition.shape === "torch" || definition.shape === "crop" || definition.amber === "thread" || definition.rug))) break;
+      const shoves = definition.shape === "cube" && definition.solid && definition.amber === null && Number.isFinite(definition.hardness) && !SHUNT_FAST.has(definition.id) && !this.world.blockEntities.has(`${cx},${cy},${cz}`);
+      if (!shoves || row.length >= SHUNT_REACH) { this.emit("shunt-jammed", where); return; }
+      row.push(definition.id);
+      cx += dx; cy += dy; cz += dz;
+    }
+    // Whoever stands where the row is going rides along, unless there is nowhere for them to go.
+    const inPath = (position: Vec3, halfWidth: number, height: number): boolean => {
+      for (let step = 1; step <= row.length + 1; step += 1) if (boxIntersectsBlock(position, halfWidth, height, x + dx * step, y + dy * step, z + dz * step)) return true;
+      return false;
+    };
+    const room = (position: Vec3, halfWidth: number, height: number): boolean => !overlapsSolid(this.world, position.x + dx - halfWidth, position.y + dy, position.z + dz - halfWidth, position.x + dx + halfWidth, position.y + dy + height, position.z + dz + halfWidth);
+    const carried = this.riding === null && this.phase === "playing" && inPath(this.player.position, TUNING.halfWidth, TUNING.height);
+    if (carried && !room(this.player.position, TUNING.halfWidth, TUNING.height)) { this.emit("shunt-jammed", where); return; }
+    const riders = this.mobs.filter((mob) => mob.deadTicks === 0 && inPath(mob.position, MOB_DEFINITIONS[mob.kind].halfWidth, MOB_DEFINITIONS[mob.kind].height));
+    if (riders.some((mob) => !room(mob.position, MOB_DEFINITIONS[mob.kind].halfWidth, MOB_DEFINITIONS[mob.kind].height))) { this.emit("shunt-jammed", where); return; }
+
+    const last = this.world.definition(cx, cy, cz);
+    if (last.id !== AIR && last.fluid === null && !last.replaceable) this.pop(cx, cy, cz, last);
+    for (let index = row.length - 1; index >= 0; index -= 1) {
+      const fx = x + dx * (index + 1); const fy = y + dy * (index + 1); const fz = z + dz * (index + 1);
+      this.world.set(fx + dx, fy + dy, fz + dz, row[index]!);
+      // A chime keeps its tuning wherever it is shoved.
+      const note = this.chimes.get(`${fx},${fy},${fz}`);
+      if (note !== undefined) { this.chimes.delete(`${fx},${fy},${fz}`); this.chimes.set(`${fx + dx},${fy + dy},${fz + dz}`, note); }
+    }
+    this.world.set(x + dx, y + dy, z + dz, SHUNT_ARM + pointing);
+    this.world.set(x, y, z, SHUNT + 6 + pointing);
+    const toss = (velocity: Vec3): Vec3 => vec3(velocity.x + dx * SHUNT_TOSS, dy > 0 ? Math.max(velocity.y, SHUNT_TOSS) : velocity.y + dy * SHUNT_TOSS, velocity.z + dz * SHUNT_TOSS);
+    if (carried) {
+      this.player.position = vec3(this.player.position.x + dx, this.player.position.y + dy, this.player.position.z + dz);
+      this.player.velocity = toss(this.player.velocity);
+      this.emit("shunt-tossed", where);
+    }
+    for (const mob of riders) { mob.position = vec3(mob.position.x + dx, mob.position.y + dy, mob.position.z + dz); mob.velocity = toss(mob.velocity); }
+    for (const item of this.items) if (inPath(item.position, 0.125, 0.25)) { item.position = vec3(item.position.x + dx, item.position.y + dy, item.position.z + dz); item.velocity = toss(item.velocity); }
+    this.dirtySinceSave = true;
+    if (row.length > 0) this.pendingObtained.add("*shunted");
+    this.emit("shunt-out", where, row.length);
   }
 
   /** Swings a door, a gate or a hatch. A door answers as one leaf: its other half goes with it. */
@@ -2080,6 +2152,13 @@ class Game implements CraftlandsGame {
         break;
       }
       case "stairs": definition = blockById(base.id + facingFromYaw(this.player.yaw)); break;
+      case "cube": {
+        // A shunt is set with its working face toward whoever sets it: up when they look well down at it.
+        if (base.amber !== "shunt") break;
+        const look = this.viewDirection();
+        definition = blockById(base.id + (look.y < -0.7 ? 0 : look.y > 0.7 ? 1 : 2 + ((facingFromYaw(this.player.yaw) + 2) % 4)));
+        break;
+      }
       case "ladder": {
         if (target.normal.y !== 0 || targetDefinition === undefined || !isFullCube(targetDefinition) || (targetDefinition.replaceable)) { blocked(); return; }
         definition = blockById(base.id + (target.normal.z === 1 ? 0 : target.normal.x === -1 ? 1 : target.normal.z === -1 ? 2 : 3));
@@ -2938,6 +3017,14 @@ class Game implements CraftlandsGame {
     if (id === AIR) return;
     const definition = blockById(id);
     if (definition.fluid !== null) { this.scheduleFluid(x, y, z, definition.fluid); return; }
+    const pointing = shuntDirection(id);
+    if (pointing >= 0) {
+      // An arm goes with its shunt, and a shunt that has lost its arm stands drawn in again.
+      const [dx, dy, dz] = SHUNT_DIRECTIONS[pointing]!;
+      if (definition.shape === "arm") { if (this.world.get(x - dx, y - dy, z - dz) !== SHUNT + 6 + pointing) this.world.set(x, y, z, AIR); }
+      else if (definition.open && this.world.get(x + dx, y + dy, z + dz) !== SHUNT_ARM + pointing) this.world.set(x, y, z, SHUNT + pointing);
+      return;
+    }
     switch (definition.shape) {
       case "crop": { const soil = this.world.get(x, y - 1, z); if (soil !== TILLED_SOIL && soil !== TILLED_SOIL_WET) this.pop(x, y, z, definition); return; }
       case "door": {
