@@ -532,6 +532,93 @@ test("Craftlands thornbow: draw, loose, strike and gather the quill", async ({ p
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands husbandry: creatures follow a treat, pair off and raise young", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const count = (kind: string) => page.evaluate((kind) => game().events().filter((event) => event.kind === kind).length, kind);
+  // The mossbacks within five blocks, nearest first, with their distance from the wayfarer.
+  const herd = () => page.evaluate(() => {
+    const snapshot = game().snapshot();
+    const { x, z } = snapshot.player.position;
+    return snapshot.mobs.filter((mob) => mob.kind === "mossback").map((mob) => ({ id: mob.id, young: mob.young, fond: mob.fond, distance: Math.hypot(mob.position.x - x, mob.position.z - z) })).filter((mob) => mob.distance < 5).sort((a, b) => a.distance - b.distance);
+  });
+  // Look at a creature and tap use.
+  const offer = (id: number) => page.evaluate((id) => {
+    const snapshot = game().snapshot();
+    const mob = snapshot.mobs.find((candidate) => candidate.id === id)!;
+    const dx = mob.position.x - snapshot.player.position.x; const dy = mob.position.y + (mob.young ? 0.25 : 0.45) - (snapshot.player.position.y + 1.62); const dz = mob.position.z - snapshot.player.position.z;
+    game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+    game().advance(0.05); game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1);
+  }, id);
+
+  // Two mossbacks on a level stone floor, each about four blocks off.
+  await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/time set noon");
+    game().setLook(0.5, 0); game().advance(0.1); game().command("/spawn mossback");
+    game().setLook(-0.5, 0); game().advance(0.1); game().command("/spawn mossback");
+    game().give("sungrain", 8); game().advance(0.2);
+    const slot = game().snapshot().inventory.findIndex((x) => x?.key === "sungrain"); game().press(`select-${slot + 1}` as never); game().advance(0.05);
+  });
+  const apart = await herd();
+  expect(apart).toHaveLength(2);
+  expect(apart[0]!.distance).toBeGreaterThan(3.5);
+
+  // --- Sungrain in hand brings them trailing over, stopping a couple of blocks short ---
+  await page.evaluate(() => game().advance(6));
+  const near = await herd();
+  expect(near).toHaveLength(2);
+  expect(near[1]!.distance).toBeLessThan(3);
+  expect(near[0]!.distance).toBeGreaterThan(1.5);
+
+  // --- A treat each makes them fond; shortly a young one stands between them ---
+  await offer(near[0]!.id);
+  await offer(near[1]!.id);
+  expect(await count("mob-fed")).toBe(2);
+  expect(await page.evaluate(() => game().inspectInventory()["sungrain"])).toBe(6);
+  expect((await herd()).map((mob) => mob.fond)).toEqual([true, true]);
+  await page.evaluate(() => { for (let step = 0; step < 40 && !game().events().some((event) => event.kind === "mob-born"); step += 1) game().advance(0.5); });
+  expect(await count("mob-born")).toBe(1);
+  const family = await herd();
+  expect(family).toHaveLength(3);
+  expect(family.filter((mob) => mob.young)).toHaveLength(1);
+  expect(family.some((mob) => mob.fond)).toBe(false);
+
+  // --- The young one takes treats too, and each brings it a little closer to grown ---
+  await page.evaluate(() => { game().advance(2); });
+  await offer((await herd()).find((mob) => mob.young)!.id);
+  expect(await count("mob-fed")).toBe(3);
+  expect(await page.evaluate(() => game().inspectInventory()["sungrain"])).toBe(5);
+  await offer((await herd()).find((mob) => mob.young)!.id);
+  await offer((await herd()).find((mob) => mob.young)!.id);
+  expect(await count("mob-fed")).toBe(5);
+
+  // --- A struck creature bolts ---
+  const struck = (await herd()).find((mob) => !mob.young)!;
+  const fled = await page.evaluate((id) => {
+    const snapshot = game().snapshot();
+    const mob = snapshot.mobs.find((candidate) => candidate.id === id)!;
+    const dx = mob.position.x - snapshot.player.position.x; const dy = mob.position.y + 0.45 - (snapshot.player.position.y + 1.62); const dz = mob.position.z - snapshot.player.position.z;
+    game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+    game().advance(0.05); game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(1.5);
+    const after = game().snapshot();
+    const moved = after.mobs.find((candidate) => candidate.id === id)!;
+    return { before: Math.hypot(dx, dz), after: Math.hypot(moved.position.x - after.player.position.x, moved.position.z - after.player.position.z), hurt: game().events().some((event) => event.kind === "mob-hurt") };
+  }, struck.id);
+  expect(fled.hurt).toBe(true);
+  expect(fled.after).toBeGreaterThan(fled.before + 1.5);
+
+  // --- Pipwing eggs bake into a tart with sungrain and dewberries ---
+  await page.evaluate(() => { game().give("egg", 1); game().give("dewberries", 2); game().advance(0.1); game().press("inventory"); game().advance(0.1); });
+  await page.locator('.slot.recipe.ready[data-key="berry_tart"]').click();
+  expect(await page.evaluate(() => game().snapshot().craftResult)).toMatchObject({ key: "berry_tart", count: 1 });
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands streams chunks through meshing workers outside test mode", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];

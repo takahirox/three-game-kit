@@ -5,7 +5,7 @@ export const ITEM_TILE = Object.freeze({
   stick: 64, coal: 65, charcoal: 66, ironIngot: 67, goldIngot: 68, diamond: 69, apple: 70, bread: 71, rawShank: 72, cookedShank: 73, rawHaunch: 74, cookedHaunch: 75, rawRib: 76, cookedRib: 77, amberShard: 78, snowball: 79,
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
-  woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123,
+  woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -99,6 +99,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("spore_powder", "Spore Powder", ITEM_TILE.sporePowder, 0x9a7fc0),
   material("hide", "Hide", ITEM_TILE.hide, 0xa0673e),
   material("quill", "Quill", ITEM_TILE.quill, 0xc23a7a),
+  material("egg", "Pipwing Egg", ITEM_TILE.egg, 0xe9dfc8),
   material("amber_shard", "Amber Shard", ITEM_TILE.amberShard, 0xf2a93a),
   material("feather", "Feather", ITEM_TILE.feather, 0xf2f2f2),
   material("flint", "Flint", ITEM_TILE.flint, 0x4a4a4a),
@@ -109,6 +110,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("sungrain", "Sungrain", ITEM_TILE.sungrain, 0xe8b84a),
   planter("sungrain_seeds", "Sungrain Seeds", ITEM_TILE.seeds, 0xb8c46a, "sungrain_crop"),
   food("dewberries", "Dewberries", ITEM_TILE.dewberries, 0x5a6ee0, 2, 1.6),
+  food("berry_tart", "Berry Tart", ITEM_TILE.berryTart, 0xb85a8a, 8, 9.6),
   food("apple", "Apple", ITEM_TILE.apple, 0xe23b2f, 4, 2.4),
   food("bread", "Bread", ITEM_TILE.bread, 0xc48d3f, 5, 6),
   food("raw_shank", "Raw Shank", ITEM_TILE.rawShank, 0xf0a0a0, 3, 1.8),

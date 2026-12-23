@@ -26,6 +26,7 @@ export interface MobView {
   readonly swell: number;
   readonly sunstruck: boolean;
   readonly health: number;
+  readonly young?: boolean;
 }
 
 export interface PlayerModelView {
@@ -314,6 +315,10 @@ class Renderer implements MobRenderer {
       const tilt = Math.min(1, view.deadTicks / DEATH_TICKS) * (Math.PI / 2);
       model.root.position.set(view.position.x, view.position.y, view.position.z);
       model.root.rotation.set(0, view.yaw, tilt);
+      // The young are small all over except the head, which they grow into.
+      const young = view.young === true;
+      model.root.scale.setScalar(young ? 0.55 : 1);
+      model.parts.get("head")?.scale.setScalar(young ? 1.35 : 1);
       this.animateLimbs(model, view.deadTicks > 0 ? 0 : view.walkPhase, view.kind === "gloomkin" ? 0.45 : 1);
       this.animateHead(model, view.headYaw - view.yaw, view.headPitch ?? 0);
       // A sporecap's cap balloons and pulses pale as it gets ready to burst.

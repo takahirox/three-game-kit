@@ -615,6 +615,9 @@ function wireSounds(target: CraftlandsGame): void {
       case "door": playSound("dig.wood", 0.7, event.subject === "opened" ? 1.25 : 0.8); break;
       case "tilled": playSound("dig.gravel", 0.8, 0.8); break;
       case "harvested": playSound("dig.grass", 0.8, 1.2); break;
+      case "mob-fed": playSound(`mob.${event.subject ?? "snuffler"}`, 0.8, 1.35, mobAt(event.value)); playSound("pop", 0.35, 1.5); break;
+      case "mob-born": playSound(`mob.${event.subject ?? "snuffler"}`, 0.9, 1.7, mobAt(event.value)); playSound("pop", 0.5, 1.9); break;
+      case "egg-laid": playSound("pop", 0.5, 1.2, mobAt(event.value)); break;
       case "bow-draw": playSound("dig.cloth", 0.35, 1.7); break;
       case "bow-shot": playSound("pop", 0.6, 0.55 + (event.value ?? 50) / 250); playSound("dig.cloth", 0.5, 2.2); break;
       case "bow-empty": playSound("click", 0.4, 0.7); break;

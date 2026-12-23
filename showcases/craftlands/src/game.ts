@@ -22,7 +22,7 @@ import { FLUID_REACH, STONE_BRICKS, fluidId, type Fluid } from "./shared/blocks.
 import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, blockById, blockByKey, canHarvest, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, clickSlot, sameItem, stack, transferStack, wearTool, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, itemByKey } from "./shared/items.js";
-import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
+import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
 import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
 import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./shared/recipes.js";
@@ -899,13 +899,13 @@ class Game implements CraftlandsGame {
   }
 
   /** Nearest mob whose bounding box intersects the view ray within reach. */
-  private mobUnderCrosshair(reach: number): Mob | null {
+  private mobUnderCrosshair(reach: number, accept?: (mob: Mob) => boolean): Mob | null {
     const eye = this.eyePosition();
     const dir = this.viewDirection();
     let best: Mob | null = null;
     let bestDistance = reach;
     for (const mob of this.mobs) {
-      if (mob.deadTicks > 0) continue;
+      if (mob.deadTicks > 0 || (accept !== undefined && !accept(mob))) continue;
       const definition = MOB_DEFINITIONS[mob.kind];
       const minX = mob.position.x - definition.halfWidth; const maxX = mob.position.x + definition.halfWidth;
       const minY = mob.position.y; const maxY = mob.position.y + definition.height;
@@ -998,10 +998,28 @@ class Game implements CraftlandsGame {
     this.emit("block-mined", definition.key, this.stats.mined);
   }
 
+  /** Feeds the creature under the crosshair its favourite treat. Returns true when it took an interest. */
+  private offerTreat(key: string, tick: number): boolean {
+    // In a huddle the treat goes to the nearest creature that will still take it.
+    const reach = this.mode === "creative" ? TUNING.creativeReach : 3.5;
+    const likes = (candidate: Mob): boolean => MOB_DEFINITIONS[candidate.kind].favourite === key;
+    const mob = this.mobUnderCrosshair(reach, (candidate) => likes(candidate) && (candidate.age < 0 || (candidate.fondTicks === 0 && candidate.restTicks === 0))) ?? this.mobUnderCrosshair(reach, likes);
+    if (mob === null) return false;
+    const result = feedMob(mob, key);
+    if (result === "refused") { this.emit("mob-refused", mob.kind, mob.id); return true; }
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.swing = 1;
+    this.renderer?.emitDebris(vec3(mob.position.x, mob.position.y + MOB_DEFINITIONS[mob.kind].height + 0.25, mob.position.z), 0xff6f91, 9, tick);
+    this.emit("mob-fed", mob.kind, mob.id);
+    return true;
+  }
+
   private stepUse(tick: number): void {
     const pressedUse = this.pressed.has("use-start");
     const slot = this.heldStack();
     const item = itemByKey(slot?.key ?? "");
+    // A gentle creature under the crosshair is offered whatever is in hand before anything else.
+    if (pressedUse && slot !== null && this.offerTreat(slot.key, tick)) return;
     if (this.held.use && item?.food !== null && item !== undefined && this.eating === 0 && this.player.hunger < TUNING.maximumHunger && pressedUse) { this.eating = TUNING.eatTicks; this.emit("eating", item.key); return; }
     // The thornbow draws while use is held and looses on release.
     if (item?.key === "thornbow") {
@@ -1305,8 +1323,8 @@ class Game implements CraftlandsGame {
 
   private stepMobs(tick: number): void {
     const daylight = this.daylight();
-    const context = { world: this.world, tick, dt: DT, daylight, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative" }, rng: (salt: number) => this.mobRng(tick, salt) };
-    const events = [...stepMobs(this.mobs, context), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
+    const context = { world: this.world, tick, dt: DT, daylight, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt) };
+    const events = [...stepMobs(this.mobs, context, () => this.nextEntityId++), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
       if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit("sporecap-swell", mob.kind, mob.id); }
       else if (mob.swell === 0 && this.swelling.has(mob.id)) this.swelling.delete(mob.id);
@@ -1318,6 +1336,14 @@ class Game implements CraftlandsGame {
         this.player.velocity = vec3(this.player.velocity.x + event.knockbackX * 6, Math.max(this.player.velocity.y, 4), this.player.velocity.z + event.knockbackZ * 6);
         this.player.grounded = false;
         this.emit("mob-attack", String(event.mobId), event.damage);
+      } else if (event.kind === "mob-born") {
+        this.renderer?.emitDebris(vec3(event.x, event.y + 0.9, event.z), 0xff6f91, 14, tick);
+        this.spawnOrbs(2, vec3(event.x, event.y + 0.5, event.z), tick);
+        this.dirtySinceSave = true;
+        this.emit("mob-born", event.mobKind, event.mobId);
+      } else if (event.kind === "egg-laid") {
+        this.spawnItem("egg", 1, 0, vec3(event.x, event.y, event.z), 0, 0);
+        this.emit("egg-laid", "pipwing", event.mobId);
       } else if (event.kind === "mob-died") {
         this.stats.kills += 1;
         for (const drop of event.drops) this.spawnItem(drop.key, drop.count, 0, vec3(event.x, event.y + 0.5, event.z), hash3(event.mobId, tick, 1, 2) * Math.PI * 2, 1);
@@ -2072,7 +2098,7 @@ class Game implements CraftlandsGame {
       progressFraction: furnace.input === null ? 0 : furnace.progress / ((smeltingFor(furnace.input.key)?.seconds ?? 10) * 60),
     });
     const items: ItemEntitySnapshot[] = this.items.map((item) => Object.freeze({ id: item.id, key: item.key, count: item.count, position: item.position, age: item.age }));
-    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health }));
+    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health, young: mob.age < 0, fond: mob.fondTicks > 0 }));
     const inventory = this.inventory.snapshot();
     return Object.freeze({
       tick: this.tick,

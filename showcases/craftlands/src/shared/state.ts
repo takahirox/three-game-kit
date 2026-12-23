@@ -65,6 +65,10 @@ export interface MobSnapshot {
   readonly swell: number;
   readonly sunstruck: boolean;
   readonly health: number;
+  /** Still growing: drawn small, and drops nothing. */
+  readonly young: boolean;
+  /** Fed and looking for another of its kind. */
+  readonly fond: boolean;
 }
 
 export interface FurnaceSnapshot { readonly x: number; readonly y: number; readonly z: number; readonly input: SlotValue; readonly fuel: SlotValue; readonly output: SlotValue; readonly burnFraction: number; readonly progressFraction: number; }

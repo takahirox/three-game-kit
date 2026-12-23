@@ -26,20 +26,27 @@ export interface MobDefinition {
   readonly xp: number;
   readonly attackDamage: number;
   readonly attackReach: number;
+  /** The treat a gentle creature follows, and that makes two of them pair off; null for dusk creatures. */
+  readonly favourite: string | null;
 }
+
+/** Ticks a newborn takes to grow up, a fed adult stays fond, and a parent rests before pairing again. */
+export const YOUNG_TICKS = 14400;
+export const FOND_TICKS = 900;
+export const REST_TICKS = 7200;
 
 function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops"> & { readonly drops: readonly MobDrop[] }): MobDefinition {
   return Object.freeze({ kind, name, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
 }
 
 export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.freeze({
-  mossback: define("mossback", "Mossback", { halfWidth: 0.48, height: 0.85, eyeHeight: 0.45, maxHealth: 12, speed: 1.1, hostile: false, drops: [{ key: "raw_haunch", min: 1, max: 3 }, { key: "hide", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0 }),
-  snuffler: define("snuffler", "Snuffler", { halfWidth: 0.35, height: 0.8, eyeHeight: 0.6, maxHealth: 8, speed: 1.9, hostile: false, drops: [{ key: "raw_shank", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0 }),
-  tuftram: define("tuftram", "Tuftram", { halfWidth: 0.45, height: 1.35, eyeHeight: 1.15, maxHealth: 10, speed: 1.5, hostile: false, drops: [{ key: "raw_rib", min: 1, max: 2 }, { key: "white_wool", min: 1, max: 1 }], xp: 2, attackDamage: 0, attackReach: 0 }),
-  pipwing: define("pipwing", "Pipwing", { halfWidth: 0.2, height: 0.8, eyeHeight: 0.7, maxHealth: 4, speed: 1.7, hostile: false, drops: [{ key: "raw_fowl", min: 1, max: 1 }, { key: "feather", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0 }),
-  gloomkin: define("gloomkin", "Gloomkin", { halfWidth: 0.35, height: 1.7, eyeHeight: 1.35, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "amber_shard", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6 }),
-  sporecap: define("sporecap", "Sporecap", { halfWidth: 0.3, height: 1.5, eyeHeight: 0.8, maxHealth: 18, speed: 2.5, hostile: true, drops: [{ key: "spore_powder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3 }),
-  thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6 }),
+  mossback: define("mossback", "Mossback", { halfWidth: 0.48, height: 0.85, eyeHeight: 0.45, maxHealth: 12, speed: 1.1, hostile: false, drops: [{ key: "raw_haunch", min: 1, max: 3 }, { key: "hide", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "sungrain" }),
+  snuffler: define("snuffler", "Snuffler", { halfWidth: 0.35, height: 0.8, eyeHeight: 0.6, maxHealth: 8, speed: 1.9, hostile: false, drops: [{ key: "raw_shank", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "dewberries" }),
+  tuftram: define("tuftram", "Tuftram", { halfWidth: 0.45, height: 1.35, eyeHeight: 1.15, maxHealth: 10, speed: 1.5, hostile: false, drops: [{ key: "raw_rib", min: 1, max: 2 }, { key: "white_wool", min: 1, max: 1 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "sungrain" }),
+  pipwing: define("pipwing", "Pipwing", { halfWidth: 0.2, height: 0.8, eyeHeight: 0.7, maxHealth: 4, speed: 1.7, hostile: false, drops: [{ key: "raw_fowl", min: 1, max: 1 }, { key: "feather", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "seeds" }),
+  gloomkin: define("gloomkin", "Gloomkin", { halfWidth: 0.35, height: 1.7, eyeHeight: 1.35, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "amber_shard", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6, favourite: null }),
+  sporecap: define("sporecap", "Sporecap", { halfWidth: 0.3, height: 1.5, eyeHeight: 0.8, maxHealth: 18, speed: 2.5, hostile: true, drops: [{ key: "spore_powder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3, favourite: null }),
+  thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6, favourite: null }),
 });
 
 export const MOB_KINDS: readonly MobKind[] = Object.freeze(Object.keys(MOB_DEFINITIONS) as MobKind[]);
@@ -70,6 +77,18 @@ export interface Mob {
   sunTicks: number;
   walkPhase: number;
   fallStart: number;
+  /** Below zero while young: counts up to zero, when the creature is grown. */
+  age: number;
+  /** Counts down after a treat; two fond adults of a kind seek each other out. */
+  fondTicks: number;
+  /** Counts down after pairing before the creature will take a treat again. */
+  restTicks: number;
+  /** Counts down while a struck gentle creature bolts. */
+  panicTicks: number;
+  /** Fed or born under the wayfarer's care: never thins out with distance. */
+  kept: boolean;
+  /** Ticks until a grown pipwing next leaves an egg. */
+  layTicks: number;
 }
 
 export type MobEvent = Readonly<
@@ -79,6 +98,8 @@ export type MobEvent = Readonly<
   | { readonly kind: "shoot"; readonly mobId: number; readonly x: number; readonly y: number; readonly z: number; readonly vx: number; readonly vy: number; readonly vz: number }
   | { readonly kind: "mob-spawned"; readonly mobId: number; readonly mobKind: MobKind }
   | { readonly kind: "mob-despawned"; readonly mobId: number }
+  | { readonly kind: "mob-born"; readonly mobId: number; readonly mobKind: MobKind; readonly x: number; readonly y: number; readonly z: number }
+  | { readonly kind: "egg-laid"; readonly mobId: number; readonly x: number; readonly y: number; readonly z: number }
 >;
 
 export interface PlayerView {
@@ -86,6 +107,8 @@ export interface PlayerView {
   readonly eye: Vec3;
   readonly alive: boolean;
   readonly creative: boolean;
+  /** Key of the item in the wayfarer's hand, if any: gentle creatures follow their favourite treat. */
+  readonly heldKey?: string | null;
 }
 
 export interface MobWorldContext {
@@ -140,7 +163,36 @@ export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
     sunTicks: 0,
     walkPhase: 0,
     fallStart: position.y,
+    age: 0,
+    fondTicks: 0,
+    restTicks: 0,
+    panicTicks: 0,
+    kept: false,
+    layTicks: 7200 + (id * 2654435761 >>> 0) % 7200,
   };
+}
+
+export type FeedResult = "fond" | "nourished" | "refused";
+
+/**
+ * Offers a gentle creature its favourite treat. A grown one that is neither resting nor already fond
+ * becomes fond; a young one grows a tenth of the way sooner. Either way it is healed and kept.
+ */
+export function feedMob(mob: Mob, key: string): FeedResult {
+  const definition = MOB_DEFINITIONS[mob.kind];
+  if (mob.deadTicks > 0 || definition.favourite === null || definition.favourite !== key) return "refused";
+  if (mob.age < 0) {
+    mob.age = Math.min(0, mob.age + Math.floor(YOUNG_TICKS / 10));
+    mob.health = definition.maxHealth;
+    mob.kept = true;
+    return "nourished";
+  }
+  if (mob.fondTicks > 0 || mob.restTicks > 0) return "refused";
+  mob.fondTicks = FOND_TICKS;
+  mob.health = definition.maxHealth;
+  mob.kept = true;
+  mob.panicTicks = 0;
+  return "fond";
 }
 
 function hurt(mob: Mob, amount: number): void {
@@ -160,6 +212,8 @@ export function damageMob(mob: Mob, amount: number, sourceX: number, sourceZ: nu
   if (length < 1e-4) { dx = -Math.sin(mob.yaw); dz = -Math.cos(mob.yaw); } else { dx /= length; dz /= length; }
   mob.velocity = vec3(mob.velocity.x + dx * knockback * 8, 4, mob.velocity.z + dz * knockback * 8);
   mob.swell = mob.kind === "sporecap" ? mob.swell : 0;
+  // A struck gentle creature bolts away from whatever hit it.
+  if (!MOB_DEFINITIONS[mob.kind].hostile) { mob.panicTicks = 100; mob.fondTicks = 0; mob.wanderYaw = Math.atan2(-dx, -dz); mob.wanderTicks = 30; }
   return mob.health <= 0;
 }
 
@@ -183,7 +237,7 @@ function unsafeAhead(world: World, mob: Mob, yaw: number): boolean {
 }
 
 /** Steps every mob in place: AI, physics, daylight wither, death. Returns the events raised during this tick. */
-export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
+export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => number): MobEvent[] {
   const events: MobEvent[] = [];
   const { world, dt, daylight, player } = context;
   for (let index = mobs.length - 1; index >= 0; index -= 1) {
@@ -211,7 +265,22 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
     const dz = player.position.z - mob.position.z;
     const horizontal = Math.hypot(dx, dz);
     const distance = Math.hypot(horizontal, dy);
-    if (distance > 96) { mobs.splice(index, 1); events.push(Object.freeze({ kind: "mob-despawned" as const, mobId: mob.id })); continue; }
+    if (distance > 96 && !mob.kept) { mobs.splice(index, 1); events.push(Object.freeze({ kind: "mob-despawned" as const, mobId: mob.id })); continue; }
+    // Kept creatures wait, untouched, while the land under them is not loaded.
+    if (mob.kept && !world.isLoaded(Math.floor(mob.position.x), Math.floor(mob.position.z))) continue;
+    if (!definition.hostile) {
+      if (mob.age < 0) mob.age += 1;
+      if (mob.fondTicks > 0) mob.fondTicks -= 1;
+      if (mob.restTicks > 0) mob.restTicks -= 1;
+      if (mob.panicTicks > 0) mob.panicTicks -= 1;
+      if (mob.kind === "pipwing" && mob.age === 0) {
+        mob.layTicks -= 1;
+        if (mob.layTicks <= 0) {
+          mob.layTicks = 7200 + Math.floor(roll(21) * 7200);
+          events.push(Object.freeze({ kind: "egg-laid" as const, mobId: mob.id, x: mob.position.x, y: mob.position.y + 0.2, z: mob.position.z }));
+        }
+      }
+    }
 
     mob.inWater = bodyInLiquid(world, mob.position, definition.height);
     const headInWater = world.isLiquid(Math.floor(mob.position.x), Math.floor(mob.position.y + definition.eyeHeight), Math.floor(mob.position.z));
@@ -271,21 +340,64 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
         events.push(Object.freeze({ kind: "mob-despawned" as const, mobId: mob.id }));
         continue;
       }
-      mob.wanderTicks -= 1;
-      if (mob.wanderTicks <= 0) {
-        mob.wanderTicks = 120 + Math.floor(roll(1) * 240);
-        mob.moving = roll(2) < 0.5;
-        mob.wanderYaw = roll(3) * Math.PI * 2;
+      let pace = 1;
+      // A fond adult looks for another of its kind in the same mood.
+      let mate: Mob | null = null;
+      if (mob.fondTicks > 0 && mob.age === 0) {
+        let nearest = 10;
+        for (const other of mobs) {
+          if (other === mob || other.kind !== mob.kind || other.fondTicks <= 0 || other.age < 0 || other.deadTicks > 0) continue;
+          const gap = Math.hypot(other.position.x - mob.position.x, other.position.y - mob.position.y, other.position.z - mob.position.z);
+          if (gap < nearest) { nearest = gap; mate = other; }
+        }
+        // They nuzzle for a moment before the young one appears.
+        if (mate !== null && nearest < 1.4 && nextId !== undefined && Math.max(mob.fondTicks, mate.fondTicks) < FOND_TICKS - 90) {
+          const young = createMob(nextId(), mob.kind, vec3((mob.position.x + mate.position.x) / 2, Math.max(mob.position.y, mate.position.y), (mob.position.z + mate.position.z) / 2));
+          young.age = -YOUNG_TICKS;
+          young.kept = true;
+          young.yaw = mob.yaw;
+          young.wanderYaw = mob.yaw;
+          mobs.push(young);
+          mob.fondTicks = 0; mate.fondTicks = 0;
+          mob.restTicks = REST_TICKS; mate.restTicks = REST_TICKS;
+          events.push(Object.freeze({ kind: "mob-born" as const, mobId: young.id, mobKind: young.kind, x: young.position.x, y: young.position.y, z: young.position.z }));
+          mate = null;
+        }
+      }
+      const tempted = !definition.hostile && player.alive && player.heldKey !== undefined && player.heldKey !== null && player.heldKey === definition.favourite && distance < 9;
+      if (mob.panicTicks > 0) {
+        // Bolting: keep running, veering every half second.
+        pace = 1.9;
+        mob.moving = true;
+        if (mob.panicTicks % 30 === 0) mob.wanderYaw += (roll(4) - 0.5) * 1.6;
+      } else if (mate !== null) {
+        mob.wanderYaw = Math.atan2(-(mate.position.x - mob.position.x), -(mate.position.z - mob.position.z));
+        mob.moving = true;
+        mob.wanderTicks = 30;
+      } else if (tempted) {
+        // Trail after the treat, stopping a couple of blocks short.
+        mob.wanderYaw = Math.atan2(-dx, -dz);
+        mob.moving = horizontal > 2.4;
+        mob.wanderTicks = 30;
+        pace = 1.15;
+      } else {
+        mob.wanderTicks -= 1;
+        if (mob.wanderTicks <= 0) {
+          mob.wanderTicks = 120 + Math.floor(roll(1) * 240);
+          mob.moving = roll(2) < 0.5;
+          mob.wanderYaw = roll(3) * Math.PI * 2;
+        }
       }
       if (mob.moving && mob.grounded && !mob.inWater && unsafeAhead(world, mob, mob.wanderYaw)) {
         mob.moving = false;
-        mob.wanderTicks = Math.min(mob.wanderTicks, 30);
+        if (mob.panicTicks > 0) mob.wanderYaw += Math.PI / 2;
+        else mob.wanderTicks = Math.min(mob.wanderTicks, 30);
       }
       if (mob.moving) {
         mob.yaw = mob.wanderYaw;
-        wishX = -Math.sin(mob.yaw) * definition.speed;
-        wishZ = -Math.cos(mob.yaw) * definition.speed;
-      }
+        wishX = -Math.sin(mob.yaw) * definition.speed * pace;
+        wishZ = -Math.cos(mob.yaw) * definition.speed * pace;
+      } else if (tempted) mob.yaw = mob.wanderYaw;
       if (distance < 6) {
         mob.headYaw = Math.atan2(-dx, -dz);
         mob.headPitch = Math.max(-0.8, Math.min(0.8, Math.atan2(player.eye.y - (mob.position.y + definition.eyeHeight), Math.max(0.01, horizontal))));
@@ -295,6 +407,22 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
       }
     }
     if (exploded) { mobs.splice(index, 1); continue; }
+
+    // Creatures standing in one another shoulder apart.
+    for (const other of mobs) {
+      if (other === mob || other.deadTicks > 0) continue;
+      const ox = mob.position.x - other.position.x;
+      const oz = mob.position.z - other.position.z;
+      const room = definition.halfWidth + MOB_DEFINITIONS[other.kind].halfWidth;
+      if (Math.abs(ox) >= room || Math.abs(oz) >= room || Math.abs(mob.position.y - other.position.y) > 1) continue;
+      const gap = Math.hypot(ox, oz);
+      // Exactly stacked: part along a direction fixed by their ids.
+      const awayX = gap < 1e-3 ? Math.cos(mob.id * 2.4) * (mob.id < other.id ? 1 : -1) : ox / gap;
+      const awayZ = gap < 1e-3 ? Math.sin(mob.id * 2.4) * (mob.id < other.id ? 1 : -1) : oz / gap;
+      const shove = (room - gap) * 2.5;
+      wishX += awayX * shove;
+      wishZ += awayZ * shove;
+    }
 
     // --- Physics ---
     let vx = mob.velocity.x;
@@ -358,8 +486,8 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
         x: mob.position.x,
         y: mob.position.y,
         z: mob.position.z,
-        drops: rollDrops(definition, roll),
-        xp: definition.xp,
+        drops: mob.age < 0 ? Object.freeze([]) : rollDrops(definition, roll),
+        xp: mob.age < 0 ? 0 : definition.xp,
       }));
     }
   }
@@ -389,7 +517,7 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   const { world, player, daylight } = context;
   let passive = 0;
   let hostile = 0;
-  for (const mob of mobs) if (mob.deadTicks === 0) { if (MOB_DEFINITIONS[mob.kind].hostile) hostile += 1; else passive += 1; }
+  for (const mob of mobs) if (mob.deadTicks === 0) { if (MOB_DEFINITIONS[mob.kind].hostile) hostile += 1; else if (!mob.kept) passive += 1; }
   const px = player.position.x;
   const pz = player.position.z;
   const spawn = (kind: MobKind, x: number, y: number, z: number, yaw: number): void => {
@@ -443,10 +571,10 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   return events;
 }
 
-export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number }>;
+export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean }>;
 
 export function serializeMobs(mobs: readonly Mob[]): readonly SerializedMob[] {
-  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health }));
+  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}) }));
 }
 
 function isMobKind(value: unknown): value is MobKind {
@@ -468,6 +596,10 @@ export function deserializeMobs(data: unknown): Mob[] {
     mob.wanderYaw = yaw as number;
     mob.headYaw = yaw as number;
     mob.health = Math.max(1, Math.min(MOB_DEFINITIONS[kind].maxHealth, health as number));
+    const { age, rest, kept } = record;
+    if (typeof age === "number" && Number.isFinite(age)) mob.age = Math.max(-YOUNG_TICKS, Math.min(0, Math.floor(age)));
+    if (typeof rest === "number" && Number.isFinite(rest)) mob.restTicks = Math.max(0, Math.min(REST_TICKS, Math.floor(rest)));
+    mob.kept = kept === true;
     result.push(mob);
   }
   return result;
