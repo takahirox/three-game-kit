@@ -697,6 +697,47 @@ test("Craftlands fuses and stores: a lit keg outlasts a save, and a chest in the
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands ambience: the mix follows daylight, height, depth and water", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const mixes = await page.evaluate(() => {
+    const mix = () => ({ ...game().inspectAmbience()! });
+    const home = game().snapshot().player.position;
+    game().command("/time set noon"); game().advance(0.4);
+    const noon = mix();
+    game().command("/time set midnight"); game().advance(0.4);
+    const midnight = mix();
+    game().command("/gamemode creative"); game().press("fly-toggle"); game().advance(0.1);
+    game().command(`/tp ${home.x} 140 ${home.z}`); game().advance(0.4);
+    const aloft = mix();
+    game().command("/tp 72 60 -121"); game().advance(0.4);
+    const under = mix();
+    game().command("/tp 72 64.5 -121"); game().command("/time set noon"); game().advance(0.5);
+    const afloat = mix();
+    game().command(`/tp ${home.x} 30 ${home.z}`); game().advance(0.4);
+    const deep = mix();
+    return { noon, midnight, aloft, under, afloat, deep };
+  });
+  // Day over the meadow: a light wind and birds; night brings the insects out and sends the birds to roost.
+  expect(mixes.noon).toMatchObject({ night: 0, deep: 0, under: 0, shore: 0, birds: 1 });
+  expect(mixes.noon.wind).toBeCloseTo(0.35, 5);
+  expect(mixes.midnight).toMatchObject({ night: 1, birds: 0 });
+  // High in the air the wind picks up and the insects are left below.
+  expect(mixes.aloft.wind).toBeCloseTo(0.85, 5);
+  expect(mixes.aloft.night).toBe(0);
+  // Under the surface only the water is heard; on it, the lap of the sea.
+  expect(mixes.under).toEqual({ wind: 0, night: 0, deep: 0, under: 1, shore: 0, birds: 0 });
+  expect(mixes.afloat).toMatchObject({ under: 0, shore: 1, birds: 0 });
+  // Far under the ground the outdoors is gone and the stone hums.
+  expect(mixes.deep).toEqual({ wind: 0, night: 0, deep: 1, under: 0, shore: 0, birds: 0 });
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands husbandry: creatures follow a treat, pair off and raise young", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];

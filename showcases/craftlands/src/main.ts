@@ -6,6 +6,7 @@ import type { HudState } from "@three-game-kit/shared/gameplay";
 import { createInMemorySaveAdapter, type SaveAdapter } from "@three-game-kit/shared/genre";
 import { createIconPainter, type IconPainter } from "./client/icons.js";
 import { synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
+import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
 import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRendererInspection } from "./client/renderer.js";
@@ -51,6 +52,8 @@ export interface CraftlandsHandle {
   nearestLandmark(kind?: StructureKind): Structure | null;
   blockAt(x: number, y: number, z: number): string;
   inspectSave(): CraftlandsSaveInspection | null;
+  /** The ambient mix wanted for where the wayfarer stands: a level from 0 to 1 for each looping bed. */
+  inspectAmbience(): AmbienceMix | null;
   inspectInventory(): Readonly<Record<string, number>> | null;
   inspectLeaks(): Readonly<{ hostListeners: number; rafActive: boolean; pointerLocked: boolean; hostDisposed: boolean; game: CraftlandsLeakInspection | null }>;
   inspectTouch(): Readonly<{ enabled: boolean; moveTouch: boolean; lookTouch: boolean; holding: string | null; sneaking: boolean }>;
@@ -702,6 +705,69 @@ function updateRain(snapshot: CraftlandsSnapshot): void {
   rainVoice?.setVolume(Math.max(0, Math.min(1, rainLevel * 0.55 * soundVolume)));
 }
 
+// --- Ambience: looping beds faded toward the mix for where the wayfarer stands, and bird calls by day ---
+
+type Voice = { stop(): void; setVolume(volume: number): void; readonly stopped: boolean };
+const bedVoices = new Map<AmbienceBed, Voice>();
+const bedLevels: Record<AmbienceBed, number> = { wind: 0, night: 0, deep: 0, under: 0, shore: 0 };
+const BED_GAIN: Readonly<Record<AmbienceBed, number>> = { wind: 0.5, night: 0.4, deep: 0.6, under: 0.7, shore: 0.45 };
+let nearWater = 0;
+let nearWaterTick = -1;
+let birdBucket = -1;
+
+/** How much open water lies within six blocks at about foot level, sampled a few times a second. */
+function senseWater(snapshot: CraftlandsSnapshot): number {
+  const world = game?.world;
+  if (world === undefined) return 0;
+  const bucket = Math.floor(snapshot.tick / 20);
+  if (bucket === nearWaterTick) return nearWater;
+  nearWaterTick = bucket;
+  const px = Math.floor(snapshot.player.position.x); const py = Math.floor(snapshot.player.position.y); const pz = Math.floor(snapshot.player.position.z);
+  let hits = 0;
+  for (let index = 0; index < 12; index += 1) {
+    const angle = (index / 12) * Math.PI * 2; const reach = index % 2 === 0 ? 3 : 6;
+    const x = px + Math.round(Math.cos(angle) * reach); const z = pz + Math.round(Math.sin(angle) * reach);
+    if (!world.isLoaded(x, z)) continue;
+    const top = world.heightAt(x, z);
+    if (Math.abs(top - py) <= 3 && blockById(world.get(x, top, z)).fluid === "water") hits += 1;
+  }
+  nearWater = Math.min(1, hits / 4);
+  return nearWater;
+}
+
+function ambienceOf(snapshot: CraftlandsSnapshot): AmbienceMix {
+  const p = snapshot.player.position;
+  const world = game?.world;
+  const surface = world === undefined || !world.isLoaded(Math.floor(p.x), Math.floor(p.z)) ? p.y : world.heightAt(Math.floor(p.x), Math.floor(p.z));
+  return ambienceMix({ playing: snapshot.phase === "playing", exposed: snapshot.weather.exposed, eyeInWater: snapshot.player.eyeInWater, daylight: snapshot.daylight, biome: snapshot.biome, y: p.y, surface, nearWater: senseWater(snapshot), rain: snapshot.weather.dry ? 0 : snapshot.weather.rain });
+}
+
+function updateAmbience(snapshot: CraftlandsSnapshot): void {
+  const mix = ambienceOf(snapshot);
+  const ready = audio !== null && audioUnlocked && clipCount > 0;
+  for (const bed of AMBIENCE_BEDS) {
+    // Going under is abrupt; everything else drifts.
+    bedLevels[bed] += (mix[bed] - bedLevels[bed]) * (bed === "under" || mix.under > 0 ? 0.2 : 0.03);
+    const voice = bedVoices.get(bed);
+    if (bedLevels[bed] < 0.005) { if (voice !== undefined) { voice.stop(); bedVoices.delete(bed); } continue; }
+    if (!ready || audio === null) continue;
+    let playing = voice;
+    if (playing === undefined || playing.stopped) { const outcome = audio.playEffect(`ambient.${bed}`, { loop: true, volume: 0 }); if (!outcome.ok) continue; playing = outcome.value; bedVoices.set(bed, playing); }
+    playing.setVolume(Math.max(0, Math.min(1, bedLevels[bed] * BED_GAIN[bed] * soundVolume)));
+  }
+  // A bird calls from somewhere off in the trees every so often, never twice from the same place.
+  const bucket = Math.floor(snapshot.tick / 90);
+  if (bucket !== birdBucket) {
+    birdBucket = bucket;
+    const roll = pitch(bucket * 7.13, 1) - 1;
+    if (ready && mix.birds > 0 && Math.abs(roll) < 0.24) {
+      const angle = pitch(bucket * 3.7, Math.PI) * 2; const reach = 12 + Math.abs(pitch(bucket * 5.9, 12) - 1);
+      const p = snapshot.player.position;
+      playSound(["bird.a", "bird.b", "bird.c"][bucket % 3]!, 0.5, pitch(bucket, 0.18), { x: p.x + Math.cos(angle) * reach, y: p.y + 5 + (bucket % 5), z: p.z + Math.sin(angle) * reach });
+    }
+  }
+}
+
 function unlockAudio(): void {
   if (audio === null || audioUnlocked) return;
   audioUnlocked = true;
@@ -920,6 +986,7 @@ function boot(): void {
     if (musicVoice !== null && musicVoice.stopped) startMusic();
     musicVoice?.setVolume(0.5 * soundVolume);
     updateRain(snapshot);
+    updateAmbience(snapshot);
     statusElement.textContent = statusLine(snapshot);
     raf = requestAnimationFrame(frame);
   };
@@ -969,6 +1036,7 @@ const handle: CraftlandsHandle = Object.freeze({
   nearestLandmark(kind?: StructureKind) { return game?.nearestLandmark(kind) ?? null; },
   blockAt(x: number, y: number, z: number) { return game?.blockAt(x, y, z) ?? "air"; },
   inspectSave() { return game?.inspectSave() ?? null; },
+  inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
   inspectInventory() { return game?.inspectInventory() ?? null; },
   inspectTouch() { return touchControls === null ? Object.freeze({ enabled: touchMode, moveTouch: false, lookTouch: false, holding: null, sneaking: false }) : Object.freeze({ enabled: true, ...touchControls.inspect() }); },
   inspectLeaks() { return Object.freeze({ hostListeners: removers.length, rafActive: raf !== null, pointerLocked: pointerLocked(), hostDisposed: disposed, game: game?.inspectLeaks() ?? null }); },

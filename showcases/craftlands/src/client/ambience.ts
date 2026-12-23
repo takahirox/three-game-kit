@@ -1,0 +1,64 @@
+/**
+ * The ambient mix: how loud each looping bed should be for where the wayfarer stands. Pure — it reads a
+ * handful of facts about the moment and returns levels from 0 to 1, so the host can fade real voices toward
+ * them and tests can read the same numbers without any audio device.
+ */
+
+export interface AmbienceContext {
+  /** False on the title screen, when paused or after a fall: everything fades out. */
+  readonly playing: boolean;
+  /** Open sky overhead. */
+  readonly exposed: boolean;
+  readonly eyeInWater: boolean;
+  /** 0 at night to 1 in full day. */
+  readonly daylight: number;
+  /** Biome name as the HUD shows it. */
+  readonly biome: string;
+  /** Feet height. */
+  readonly y: number;
+  /** Height of the ground in the wayfarer's column. */
+  readonly surface: number;
+  /** 0 to 1: how much open water lies within a few blocks at about foot level. */
+  readonly nearWater: number;
+  /** 0 to 1: how hard it is raining or snowing. */
+  readonly rain: number;
+}
+
+export interface AmbienceMix {
+  /** Wind over open ground, stronger on heights, ice and dunes. */
+  readonly wind: number;
+  /** Night insects in the grass. */
+  readonly night: number;
+  /** The low drone of deep stone, with a drip now and then. */
+  readonly deep: number;
+  /** The muffled press of water over the ears. */
+  readonly under: number;
+  /** Water lapping at a bank. */
+  readonly shore: number;
+  /** Whether birds would call here: daylight, open sky, green country, no rain. */
+  readonly birds: number;
+}
+
+export const AMBIENCE_BEDS = ["wind", "night", "deep", "under", "shore"] as const;
+export type AmbienceBed = (typeof AMBIENCE_BEDS)[number];
+
+const SILENT: AmbienceMix = Object.freeze({ wind: 0, night: 0, deep: 0, under: 0, shore: 0, birds: 0 });
+const BARE = new Set(["Frostfield", "Highlands", "Dunes"]);
+const GREEN = new Set(["Meadow", "Deepwood", "Amber Grove", "River", "Shore"]);
+const clamp = (value: number): number => Math.max(0, Math.min(1, value));
+
+export function ambienceMix(context: AmbienceContext): AmbienceMix {
+  if (!context.playing) return SILENT;
+  if (context.eyeInWater) return Object.freeze({ ...SILENT, under: 1 });
+  // Under a roof the outdoors is muffled; far enough under the ground it is gone and the stone hums instead.
+  const depth = context.exposed ? 0 : clamp((context.surface - context.y - 4) / 10);
+  const open = context.exposed ? 1 : 0.3 * (1 - depth);
+  const height = clamp((context.y - 80) / 40) * 0.5;
+  const wind = clamp(open * (0.35 + height + (BARE.has(context.biome) ? 0.25 : context.biome === "Ocean" || context.biome === "Shore" ? 0.15 : 0)));
+  const insects = context.biome === "Frostfield" || context.biome === "Ocean" ? 0 : context.biome === "Dunes" || context.biome === "Highlands" ? 0.35 : 1;
+  // Insects sing from the grass, so they fall away with height above it.
+  const aloft = clamp((context.y - context.surface - 6) / 12);
+  const night = clamp(open * (1 - context.daylight) * insects * (1 - context.rain * 0.8) * (1 - aloft));
+  const birds = context.exposed && context.daylight > 0.6 && context.rain < 0.2 && GREEN.has(context.biome) ? 1 : 0;
+  return Object.freeze({ wind, night, deep: depth, under: 0, shore: clamp(context.nearWater * open), birds });
+}
