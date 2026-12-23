@@ -7,7 +7,7 @@ import { createInMemorySaveAdapter, type SaveAdapter } from "@three-game-kit/sha
 import { createIconPainter, type IconPainter } from "./client/icons.js";
 import { synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
-import { blockByKey } from "./shared/blocks.js";
+import { blockById, blockByKey } from "./shared/blocks.js";
 import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRendererInspection } from "./client/renderer.js";
 import { MILESTONES, createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
 import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory.js";
@@ -79,6 +79,8 @@ const distanceParam = Number(params.get("distance"));
 const hostErrors: HostError[] = [];
 const held = new Set<string>();
 const removers: Array<() => void> = [];
+/** Blocks along each side of the wayfinder's chart. */
+const CHART_SIZE = 96;
 const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 const GAME_KEYS = new Set([...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F3", "F5"]);
 let game: CraftlandsGame | null = null;
@@ -210,6 +212,49 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     if (compassCaption.textContent !== caption) compassCaption.textContent = caption;
   };
   const prompt = requireElement<HTMLElement>("#prompt");
+  // The wayfinder's chart: one pixel a block, north up, redrawn when the wayfarer has moved or a second has passed.
+  const chart = requireElement<HTMLElement>("#chart");
+  const chartCanvas = requireElement<HTMLCanvasElement>("#chart canvas");
+  const chartArrow = requireElement<HTMLElement>("#chart i");
+  const chartContext = chartCanvas.getContext("2d");
+  const chartImage = chartContext?.createImageData(CHART_SIZE, CHART_SIZE) ?? null;
+  let chartKey = "";
+  const drawChart = (snapshot: CraftlandsSnapshot): void => {
+    const world = game?.world;
+    if (world === undefined || chartContext === null || chartContext === undefined || chartImage === null) return;
+    const ox = Math.floor(snapshot.player.position.x) - CHART_SIZE / 2;
+    const oz = Math.floor(snapshot.player.position.z) - CHART_SIZE / 2;
+    const data = chartImage.data;
+    for (let j = 0; j < CHART_SIZE; j += 1) for (let i = 0; i < CHART_SIZE; i += 1) {
+      const x = ox + i; const z = oz + j;
+      const at = (j * CHART_SIZE + i) * 4;
+      if (!world.isLoaded(x, z)) { data[at] = 0xc9; data[at + 1] = 0xb7; data[at + 2] = 0x8a; data[at + 3] = 255; continue; }
+      const top = world.heightAt(x, z);
+      const block = blockById(world.get(x, top, z));
+      // Slopes facing north catch the light; those falling away to the north sit in shade.
+      const shade = block.liquid ? 1 : 1 + Math.max(-0.28, Math.min(0.28, (top - world.heightAt(x, z - 1)) * 0.14));
+      const color = block.tint === "grass" ? 0x79b548 : block.tint === "foliage" ? 0x4f9a35 : block.tint === "pine" ? 0x3d7d68 : block.color;
+      data[at] = Math.min(255, ((color >> 16) & 255) * shade); data[at + 1] = Math.min(255, ((color >> 8) & 255) * shade); data[at + 2] = Math.min(255, (color & 255) * shade); data[at + 3] = 255;
+    }
+    // Camp and discoveries inside the sheet show as small squares.
+    for (const mark of snapshot.waymarks) {
+      const i = Math.floor(mark.x) - ox; const j = Math.floor(mark.z) - oz;
+      if (i < 1 || j < 1 || i >= CHART_SIZE - 1 || j >= CHART_SIZE - 1) continue;
+      const tone = mark.kind === "camp" ? [0xf6, 0xbd, 0x55] : mark.kind === "fall" ? [0xd9, 0x48, 0x3b] : [0x1a, 0x14, 0x08];
+      for (let dj = -1; dj <= 1; dj += 1) for (let di = -1; di <= 1; di += 1) { const at = ((j + dj) * CHART_SIZE + i + di) * 4; data[at] = tone[0]!; data[at + 1] = tone[1]!; data[at + 2] = tone[2]!; }
+    }
+    chartContext.putImageData(chartImage, 0, 0);
+  };
+  const updateChart = (snapshot: CraftlandsSnapshot): void => {
+    const carried = snapshot.phase === "playing" && snapshot.inventory.some((slot) => slot?.key === "chart");
+    if (chart.hidden === carried) chart.hidden = !carried;
+    if (!carried) { chartKey = ""; return; }
+    chartArrow.style.transform = `rotate(${(-snapshot.player.yaw).toFixed(3)}rad)`;
+    const key = `${Math.floor(snapshot.player.position.x)},${Math.floor(snapshot.player.position.z)},${Math.floor(snapshot.tick / 60)},${snapshot.waymarks.length}`;
+    if (key === chartKey) return;
+    chartKey = key;
+    drawChart(snapshot);
+  };
   const goal = requireElement<HTMLElement>("#goal");
   const goalTitle = requireElement<HTMLElement>("#goal b");
   const goalText = requireElement<HTMLElement>("#goal span");
@@ -369,6 +414,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       root.classList.toggle("hud-hidden", snapshot.hudHidden);
       saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
       updateCompass(snapshot);
+      updateChart(snapshot);
       const promptText = snapshot.phase === "playing" && snapshot.screen === "none" ? snapshot.prompt?.text ?? "" : "";
       if (prompt.textContent !== promptText) { prompt.textContent = promptText; prompt.hidden = promptText === ""; }
       prompt.classList.toggle("urgent", snapshot.prompt?.urgent === true);

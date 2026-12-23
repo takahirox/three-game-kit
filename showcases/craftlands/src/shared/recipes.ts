@@ -85,6 +85,7 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "bowl", count: 4 }, ["P P", " P "], { P: ["planks"] }),
   shapeless({ key: "ember_stew", count: 1 }, [["bowl"], ["embercap"], ["embercap"]]),
   shaped({ key: "basalt_bricks", count: 4 }, ["BB", "BB"], { B: ["basalt"] }),
+  shaped({ key: "chart", count: 1 }, ["RRR", "RAR", "RRR"], { R: ["rushes"], A: ["amber_shard"] }),
   shaped({ key: "thatch", count: 1 }, ["RR", "RR"], { R: ["rushes"] }),
   shaped({ key: "string", count: 1 }, ["RRR"], { R: ["rushes"] }),
   shaped({ key: "sporekeg", count: 1 }, ["PSP", "SSS", "PSP"], { P, S: ["spore_powder"] }),

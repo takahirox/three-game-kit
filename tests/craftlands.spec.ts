@@ -394,6 +394,19 @@ test("Craftlands landmarks and weather: discovery, caches, the next-goal card an
   await page.evaluate(() => { game().setLook(0, 0); game().advance(0.1); });
   expect(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#compass-ribbon b")].find((label) => label.textContent === "N")!.style.transform)).toBe("translateX(0px)");
 
+  // --- A wayfinder's chart in the pack draws the land around, north up, with an arrow for the wayfarer's heading ---
+  await expect(page.locator("#chart")).toBeHidden();
+  const charted = await page.evaluate(() => {
+    game().give("chart", 1); game().setLook(-0.8, 0); game().advance(0.3);
+    const pixels = document.querySelector<HTMLCanvasElement>("#chart canvas")!.getContext("2d")!.getImageData(0, 0, 96, 96).data;
+    const tones = new Set<number>();
+    for (let at = 0; at < pixels.length; at += 4) tones.add((pixels[at]! << 16) | (pixels[at + 1]! << 8) | pixels[at + 2]!);
+    return { tones: tones.size, arrow: document.querySelector<HTMLElement>("#chart i")!.style.transform };
+  });
+  await expect(page.locator("#chart")).toBeVisible();
+  expect(charted.tones).toBeGreaterThan(8);
+  expect(charted.arrow).toBe("rotate(0.8rad)");
+
   // --- Its chest holds a cache rolled from the seed, handed out once ---
   const open = () => page.evaluate(([x, y, z]) => {
     // Stand in the middle of the tower and look at the chest in the north-west corner.
