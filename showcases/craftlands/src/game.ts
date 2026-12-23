@@ -24,7 +24,7 @@ import { CREATIVE_ITEMS, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
 import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
-import { matchRecipe, smeltingFor } from "./shared/recipes.js";
+import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./shared/recipes.js";
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
 import {
   AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, formatClock, xpForLevel,
@@ -85,6 +85,7 @@ export interface CraftlandsGame {
   setHeld(patch: Partial<HeldInput>): void;
   press(action: Action): void;
   clickSlot(container: SlotContainer, index: number, button: "left" | "right", shift: boolean): void;
+  fillRecipe(index: number, all?: boolean): boolean;
   command(text: string): void;
   give(key: string, count: number): void;
   setMode(mode: GameMode): void;
@@ -1498,6 +1499,43 @@ class Game implements CraftlandsGame {
 
   private consumeCraftGrid(): void {
     for (let index = 0; index < 9; index += 1) if (this.craft.get(index) !== null) this.craft.take(index, 1);
+  }
+
+  /**
+   * Lays a known recipe out on the open crafting grid from the pack: one set, or with `all` as many sets as
+   * the stock and stack sizes allow. Whatever was on the grid goes back to the pack first.
+   */
+  fillRecipe(index: number, all = false): boolean {
+    if (this.isDisposed || this.phase !== "playing" || (this.screen !== "inventory" && this.screen !== "crafting") || (this.screen === "inventory" && this.mode === "creative")) return false;
+    const recipe = RECIPES[index];
+    const layout = recipe === undefined ? null : recipeLayout(recipe, this.craftSize);
+    if (recipe === undefined || layout === null) return false;
+    for (let cell = 0; cell < 9; cell += 1) { const slot = this.craft.get(cell); if (slot === null) continue; const leftover = this.inventory.add(slot.key, slot.count, [], slot.damage); this.craft.set(cell, leftover > 0 ? stack(slot.key, leftover, slot.damage) : null); }
+    const blocked = (): boolean => { this.updateCraftResult(); this.emit("recipe-missing", recipe.result.key); return false; };
+    if (!this.craft.isEmpty()) return blocked();
+    const available = (key: string): number => this.inventory.count(key);
+    let sets = 1;
+    if (all) { sets = 64; while (sets > 1 && planRecipe(layout, available, sets) === null) sets -= 1; }
+    const plan = planRecipe(layout, available, sets);
+    if (plan === null) return blocked();
+    const stackable = plan.every((key) => (itemByKey(key)?.maxStack ?? 1) > 1);
+    if (!stackable) sets = 1;
+    layout.forEach(({ cell }, order) => {
+      const key = plan[order]!;
+      let needed = sets;
+      let damage = 0;
+      for (let slot = 0; slot < this.inventory.size && needed > 0; slot += 1) {
+        const held = this.inventory.get(slot);
+        if (held === null || held.key !== key) continue;
+        damage = held.damage;
+        needed -= this.inventory.take(slot, Math.min(needed, held.count));
+      }
+      this.craft.set(cell, stack(key, sets - needed, damage));
+    });
+    this.updateCraftResult();
+    this.emit("recipe-filled", recipe.result.key, sets);
+    this.publishFrame();
+    return true;
   }
 
   clickSlot(container: SlotContainer, index: number, button: "left" | "right", shift: boolean): void {

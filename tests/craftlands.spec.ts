@@ -338,6 +338,18 @@ test("Craftlands homesteads: shaped blocks, doors, ladders and farming", async (
   expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "oak_slab" });
   await use();
   expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "planks" });
+
+  // --- Recipe guide: a lit recipe lays itself out on the grid; shift lays out as many sets as the pack covers ---
+  await page.evaluate(() => { game().give("planks", 8); game().advance(0.05); game().press("inventory"); game().advance(0.1); });
+  await expect(page.locator("#panel-recipes")).toBeVisible();
+  await expect(page.locator('.slot.recipe.ready[data-key="stick"]')).toHaveCount(1);
+  await expect(page.locator('.slot.recipe[data-key="torch"]')).not.toHaveClass(/ready/);
+  await page.locator('.slot.recipe.ready[data-key="stick"]').click({ modifiers: ["Shift"] });
+  const laidOut = await page.evaluate(() => ({ grid: game().snapshot().craftGrid.filter((slot) => slot !== null), result: game().snapshot().craftResult, events: game().events().map(({ kind, subject }) => `${kind}:${subject ?? ""}`) }));
+  expect(laidOut.grid).toEqual([{ key: "planks", count: 4, damage: 0 }, { key: "planks", count: 4, damage: 0 }]);
+  expect(laidOut.result).toMatchObject({ key: "stick", count: 4 });
+  expect(laidOut.events).toContain("recipe-filled:stick");
+  expect(await page.evaluate(() => game().fillRecipe(9_999))).toBe(false);
   expect(pageErrors).toEqual([]);
 });
 

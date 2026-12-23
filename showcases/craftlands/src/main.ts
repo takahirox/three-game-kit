@@ -12,6 +12,7 @@ import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRende
 import { createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
 import type { SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, itemByKey } from "./shared/items.js";
+import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
 import { TUNING, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
 
 type HostMode = "normal" | "test";
@@ -31,6 +32,7 @@ export interface CraftlandsHandle {
   setHeld(patch: Partial<HeldInput>): void;
   press(action: Action): void;
   clickSlot(container: SlotContainer, index: number, button?: "left" | "right", shift?: boolean): void;
+  fillRecipe(index: number, all?: boolean): boolean;
   command(text: string): void;
   give(key: string, count: number): void;
   setMode(mode: GameMode): void;
@@ -150,6 +152,9 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const panelHotbar = requireElement<HTMLElement>("#panel-hotbar");
   const cursorItem = requireElement<HTMLElement>("#cursor-item");
   const tooltip = requireElement<HTMLElement>("#tooltip");
+  const recipePanel = requireElement<HTMLElement>("#panel-recipes");
+  const recipeGrid = requireElement<HTMLElement>("#recipe-grid");
+  let recipeSlots: { element: HTMLElement; layout: readonly RecipeCell[] }[] = [];
   const seedLabel = requireElement<HTMLElement>("#seed-label");
   const hotbarSlots: HTMLElement[] = [];
   for (let index = 0; index < 9; index += 1) { const slot = slotElement("inventory", index); hotbar.append(slot); hotbarSlots.push(slot); }
@@ -199,6 +204,21 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       column.append(register(slotElement("furnace-input", 0)), fire, register(slotElement("furnace-fuel", 0)));
       panelTop.append(column, arrow(), result("furnace-output"));
     }
+    // Recipe guide: everything the open grid can make; what the pack can cover right now is lit.
+    const crafting = snapshot.mode !== "creative" && (snapshot.screen === "inventory" || snapshot.screen === "crafting");
+    recipePanel.hidden = !crafting;
+    recipeGrid.replaceChildren();
+    recipeSlots = [];
+    if (crafting) RECIPES.forEach((recipe, index) => {
+      const layout = recipeLayout(recipe, snapshot.screen === "crafting" ? 3 : 2);
+      if (layout === null) return;
+      const element = document.createElement("div");
+      element.className = "slot recipe";
+      element.dataset["recipe"] = String(index);
+      paintSlot(element, { key: recipe.result.key, count: recipe.result.count, damage: 0 });
+      recipeGrid.append(element);
+      recipeSlots.push({ element, layout });
+    });
     const main = document.createElement("div"); main.className = "grid nine";
     for (let index = 9; index < 36; index += 1) main.append(register(slotElement("inventory", index)));
     panelInventory.append(main);
@@ -220,6 +240,12 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const output = panelSlots.get("furnace-output:0"); if (output !== undefined) paintSlot(output, snapshot.furnace.output);
       const fire = panelTop.querySelector<HTMLElement>(".fire i"); if (fire !== null) fire.style.height = `${Math.round(snapshot.furnace.burnFraction * 100)}%`;
       const arrowFill = panelTop.querySelector<HTMLElement>(".arrow i"); if (arrowFill !== null) arrowFill.style.width = `${Math.round(snapshot.furnace.progressFraction * 100)}%`;
+    }
+    if (recipeSlots.length > 0) {
+      const stock = new Map<string, number>();
+      for (const value of [...snapshot.inventory, ...snapshot.craftGrid]) if (value !== null) stock.set(value.key, (stock.get(value.key) ?? 0) + value.count);
+      const available = (key: string): number => stock.get(key) ?? 0;
+      for (const { element, layout } of recipeSlots) element.classList.toggle("ready", planRecipe(layout, available) !== null);
     }
     cursorItem.hidden = snapshot.cursor === null;
     if (snapshot.cursor !== null) { paintSlot(cursorItem, snapshot.cursor); cursorItem.style.left = `${mouseX}px`; cursorItem.style.top = `${mouseY}px`; }
@@ -390,11 +416,21 @@ listen(document, "mousemove", ((event: MouseEvent) => {
   const cursorItem = document.querySelector<HTMLElement>("#cursor-item");
   if (cursorItem !== null && !cursorItem.hidden) { cursorItem.style.left = `${mouseX}px`; cursorItem.style.top = `${mouseY}px`; }
   const tooltip = document.querySelector<HTMLElement>("#tooltip");
-  const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".panel .slot") ?? null;
+  const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".panel .slot, .panel-recipes .slot") ?? null;
   if (tooltip !== null) {
     const key = slot?.dataset["key"] ?? "";
     const item = key === "" ? undefined : itemByKey(key);
-    if (item !== undefined && game?.snapshot().cursor === null) {
+    const recipe = slot?.dataset["recipe"] === undefined ? undefined : RECIPES[Number(slot.dataset["recipe"])];
+    if (item !== undefined && recipe !== undefined) {
+      // Recipe guide: the result, then what goes into it.
+      tooltip.hidden = false;
+      tooltip.replaceChildren(document.createTextNode(recipe.result.count > 1 ? `${item.name} × ${recipe.result.count}` : item.name));
+      const needs = new Map<string, number>();
+      for (const { options } of recipeLayout(recipe, 3) ?? []) { const name = options.length > 1 && options.every((option) => option.endsWith("_log")) ? "Any Log" : itemByKey(options[0] ?? "")?.name ?? options[0] ?? ""; needs.set(name, (needs.get(name) ?? 0) + 1); }
+      const small = document.createElement("small"); small.textContent = [...needs].map(([name, count]) => `${count} × ${name}`).join(" · "); tooltip.append(small);
+      const hint = document.createElement("small"); hint.textContent = slot?.classList.contains("ready") ? "Click to lay out · Shift for as many as you can" : "Missing ingredients"; tooltip.append(hint);
+      tooltip.style.left = `${Math.min(mouseX + 14, innerWidth - 260)}px`; tooltip.style.top = `${mouseY - 10}px`;
+    } else if (item !== undefined && game?.snapshot().cursor === null) {
       tooltip.hidden = false;
       tooltip.replaceChildren(document.createTextNode(item.name));
       const kind = item.tool !== null ? `${item.tool.type} · ${item.tool.durability} uses` : item.food !== null ? `Food · restores ${item.food.hunger * 5}%` : item.block !== null ? "Block" : "Material";
@@ -409,6 +445,13 @@ listen(document, "mousemove", ((event: MouseEvent) => {
 }) as EventListener);
 listen(document, "mousedown", ((event: MouseEvent) => {
   unlockAudio();
+  const recipeSlot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".slot[data-recipe]") ?? null;
+  if (recipeSlot !== null && game !== null) {
+    event.preventDefault();
+    playSound("click", game.fillRecipe(Number(recipeSlot.dataset["recipe"]), event.shiftKey) ? 0.6 : 0.3, 1.1);
+    stepTestFrame();
+    return;
+  }
   const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".slot[data-container]") ?? null;
   if (slot !== null && game?.snapshot().screen !== "none" && game?.snapshot().phase === "playing") {
     event.preventDefault();
@@ -717,6 +760,7 @@ const handle: CraftlandsHandle = Object.freeze({
   setHeld(patch: Partial<HeldInput>) { game?.setHeld(patch); },
   press(action: Action) { game?.press(action); },
   clickSlot(container: SlotContainer, index: number, button: "left" | "right" = "left", shift = false) { game?.clickSlot(container, index, button, shift); },
+  fillRecipe(index: number, all = false) { return game?.fillRecipe(index, all) ?? false; },
   command(text: string) { game?.command(text); },
   give(key: string, count: number) { game?.give(key, count); },
   setMode(next: GameMode) { game?.setMode(next); },

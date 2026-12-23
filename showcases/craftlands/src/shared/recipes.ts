@@ -158,3 +158,43 @@ export function matchRecipe(grid: Grid, size: number): Recipe | null {
   }
   return null;
 }
+
+export interface RecipeCell { readonly cell: number; readonly options: readonly string[]; }
+
+/**
+ * Where a recipe's ingredients go on a `size` × `size` crafting grid (cell indices are row-major on a
+ * 3-wide grid, as the grid is stored), or null when it does not fit.
+ */
+export function recipeLayout(recipe: Recipe, size: number): readonly RecipeCell[] | null {
+  const cells: RecipeCell[] = [];
+  if (recipe.kind === "shapeless") {
+    if (recipe.ingredients.length > size * size) return null;
+    recipe.ingredients.forEach((options, index) => cells.push({ cell: Math.floor(index / size) * 3 + (index % size), options }));
+    return cells;
+  }
+  const height = recipe.pattern.length;
+  const width = Math.max(...recipe.pattern.map((row) => row.length));
+  if (width > size || height > size) return null;
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+    const symbol = recipe.pattern[y]![x] ?? " ";
+    if (symbol === " ") continue;
+    cells.push({ cell: y * 3 + x, options: recipe.keys[symbol] ?? [] });
+  }
+  return cells;
+}
+
+/**
+ * Chooses a concrete item for every cell from what is on hand, `sets` times over. Returns the item per
+ * cell, or null when the stock falls short.
+ */
+export function planRecipe(layout: readonly RecipeCell[], available: (key: string) => number, sets = 1): readonly string[] | null {
+  const used = new Map<string, number>();
+  const chosen: string[] = [];
+  for (const { options } of layout) {
+    const key = options.find((option) => available(option) - (used.get(option) ?? 0) >= sets);
+    if (key === undefined) return null;
+    used.set(key, (used.get(key) ?? 0) + sets);
+    chosen.push(key);
+  }
+  return chosen;
+}
