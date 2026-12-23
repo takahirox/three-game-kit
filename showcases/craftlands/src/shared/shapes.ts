@@ -1,0 +1,113 @@
+/**
+ * Geometry of every block as axis-aligned boxes in block-local units. The same boxes drive collision,
+ * crosshair picking, the selection outline, chunk meshing and the pack icons, so a stair is one shape everywhere.
+ * Authority-neutral: no DOM, no Three.js.
+ */
+import { blockById, type BlockDefinition, type Facing } from "./blocks.js";
+
+export type Box = readonly [x0: number, y0: number, z0: number, x1: number, y1: number, z1: number];
+
+const freeze = (boxes: readonly Box[]): readonly Box[] => Object.freeze(boxes.map((box) => Object.freeze([...box]) as unknown as Box));
+
+export const FULL_BOXES: readonly Box[] = freeze([[0, 0, 0, 1, 1, 1]]);
+export const NO_BOXES: readonly Box[] = Object.freeze([]);
+
+const P = 1 / 16;
+
+/** A panel of the given thickness lying against one edge of the cell. */
+function edgePanel(edge: Facing, thickness: number, y0 = 0, y1 = 1): Box {
+  if (edge === 0) return [0, y0, 0, 1, y1, thickness];
+  if (edge === 1) return [1 - thickness, y0, 0, 1, y1, 1];
+  if (edge === 2) return [0, y0, 1 - thickness, 1, y1, 1];
+  return [0, y0, 0, thickness, y1, 1];
+}
+
+/** The half of the cell on the given side, between two heights. */
+function half(edge: Facing, y0: number, y1: number): Box {
+  if (edge === 0) return [0, y0, 0, 1, y1, 0.5];
+  if (edge === 1) return [0.5, y0, 0, 1, y1, 1];
+  if (edge === 2) return [0, y0, 0.5, 1, y1, 1];
+  return [0, y0, 0, 0.5, y1, 1];
+}
+
+/** Bit per facing (1 << facing) for the neighbours a fence reaches toward. */
+function fenceBoxes(mask: number, collision: boolean): Box[] {
+  const top = collision ? 1.5 : 1;
+  const boxes: Box[] = [[6 * P, 0, 6 * P, 10 * P, top, 10 * P]];
+  const arm = (y0: number, y1: number, facing: Facing): Box => {
+    if (facing === 0) return [7 * P, y0, 0, 9 * P, y1, 6 * P];
+    if (facing === 1) return [10 * P, y0, 7 * P, 1, y1, 9 * P];
+    if (facing === 2) return [7 * P, y0, 10 * P, 9 * P, y1, 1];
+    return [0, y0, 7 * P, 6 * P, y1, 9 * P];
+  };
+  for (let facing = 0; facing < 4; facing += 1) {
+    if ((mask & (1 << facing)) === 0) continue;
+    if (collision) boxes.push(arm(0, top, facing as Facing));
+    else boxes.push(arm(6 * P, 9 * P, facing as Facing), arm(12 * P, 15 * P, facing as Facing));
+  }
+  return boxes;
+}
+
+function doorPanel(definition: BlockDefinition): Box {
+  // Closed, the leaf sits on the edge nearest whoever hung it; open, it swings to the edge on their left.
+  const edge = ((definition.facing + (definition.open ? 3 : 2)) % 4) as Facing;
+  return edgePanel(edge, 3 * P);
+}
+
+function build(definition: BlockDefinition, mask: number, purpose: "render" | "select" | "collide"): readonly Box[] {
+  switch (definition.shape) {
+    case "cube": return FULL_BOXES;
+    case "liquid": return purpose === "collide" ? NO_BOXES : FULL_BOXES;
+    case "slab": return freeze([definition.upper ? [0, 1 - definition.slabHeight, 0, 1, 1, 1] : [0, 0, 0, 1, definition.slabHeight, 1]]);
+    case "stairs": return freeze([[0, 0, 0, 1, 0.5, 1], half(definition.facing, 0.5, 1)]);
+    case "door": return freeze([doorPanel(definition)]);
+    case "fence": return freeze(fenceBoxes(mask, purpose === "collide"));
+    case "ladder": return freeze([edgePanel(definition.facing, purpose === "render" ? P : 2 * P)]);
+    case "bush": return freeze([[2 * P, 0, 2 * P, 14 * P, 12 * P, 14 * P]]);
+    case "lantern": return purpose === "render" ? freeze([[5 * P, 0, 5 * P, 11 * P, 8 * P, 11 * P], [7 * P, 8 * P, 7 * P, 9 * P, 10 * P, 9 * P]]) : freeze([[5 * P, 0, 5 * P, 11 * P, 10 * P, 11 * P]]);
+    case "crop": return freeze([[0, 0, 0, 1, (4 + definition.stage * 3) * P, 1]]);
+    case "cross": return freeze([[0.15, 0, 0.15, 0.85, 0.85, 0.85]]);
+    case "torch": return freeze([[0.25, 0, 0.25, 0.75, 0.9, 0.75]]);
+  }
+}
+
+const CACHE = new Map<number, readonly Box[]>();
+
+function cached(definition: BlockDefinition, mask: number, purpose: "render" | "select" | "collide"): readonly Box[] {
+  const key = (definition.id * 16 + (definition.shape === "fence" ? mask : 0)) * 3 + (purpose === "render" ? 0 : purpose === "select" ? 1 : 2);
+  let boxes = CACHE.get(key);
+  if (boxes === undefined) { boxes = build(definition, mask, purpose); CACHE.set(key, boxes); }
+  return boxes;
+}
+
+/** Boxes the mesher and the pack icons draw. Cross plants, crops and torches are drawn by their own routines. */
+export function renderBoxes(definition: BlockDefinition, mask = 0): readonly Box[] { return cached(definition, mask, "render"); }
+/** Boxes the crosshair can hit and the outline wraps. */
+export function selectionBoxes(definition: BlockDefinition, mask = 0): readonly Box[] { return cached(definition, mask, "select"); }
+/** Boxes bodies collide with; empty for anything that can be walked through. */
+export function collisionBoxes(definition: BlockDefinition, mask = 0): readonly Box[] { return definition.solid ? cached(definition, mask, "collide") : NO_BOXES; }
+
+/** Whether a fence reaches toward a neighbouring block: other fences, and anything that fills its cell. */
+export function fenceConnects(neighbour: BlockDefinition): boolean {
+  return neighbour.shape === "fence" || (neighbour.solid && neighbour.shape === "cube" && neighbour.opaque);
+}
+
+/** Connection mask for a fence given a lookup of the block id at a horizontal offset. */
+export function fenceMask(idAt: (dx: number, dz: number) => number): number {
+  return (fenceConnects(blockById(idAt(0, -1))) ? 1 : 0) | (fenceConnects(blockById(idAt(1, 0))) ? 2 : 0) | (fenceConnects(blockById(idAt(0, 1))) ? 4 : 0) | (fenceConnects(blockById(idAt(-1, 0))) ? 8 : 0);
+}
+
+/** Bounding box of a set of boxes (the selection outline and the crack overlay hug this). */
+export function boundsOf(boxes: readonly Box[]): Box {
+  let x0 = 1; let y0 = 1; let z0 = 1; let x1 = 0; let y1 = 0; let z1 = 0;
+  for (const box of boxes) { x0 = Math.min(x0, box[0]); y0 = Math.min(y0, box[1]); z0 = Math.min(z0, box[2]); x1 = Math.max(x1, box[3]); y1 = Math.max(y1, box[4]); z1 = Math.max(z1, box[5]); }
+  return boxes.length === 0 ? [0, 0, 0, 1, 1, 1] : [x0, y0, z0, x1, y1, z1];
+}
+
+/** Facing whose direction is closest to a yaw (yaw 0 looks north, increasing counter-clockwise toward west). */
+export function facingFromYaw(yaw: number): Facing {
+  const x = -Math.sin(yaw);
+  const z = -Math.cos(yaw);
+  if (Math.abs(x) > Math.abs(z)) return x > 0 ? 1 : 3;
+  return z > 0 ? 2 : 0;
+}

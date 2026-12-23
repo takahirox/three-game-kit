@@ -1,12 +1,14 @@
 /**
  * Chunk meshing with face culling, per-vertex ambient occlusion, smooth sky / block light sampling,
- * biome tints blended across borders, cross-shaped plants, torches and lowered liquid surfaces.
+ * biome tints blended across borders, cross-shaped plants, crops, torches, lowered liquid surfaces, and
+ * box-built shapes (slabs, stairs, doors, fences, ladders, lanterns) cut from the same block tiles.
  *
  * Vertex layout: position, uv, normal (the shader lights faces from the moving sun), colour (pure
  * biome tint) and light (sky visibility, block light, ambient occlusion).
  */
 import { AIR, BEDROCK, GRASS, TILE, WATER, blockById, type BlockDefinition } from "../shared/blocks.js";
 import { hash3 } from "../shared/noise.js";
+import { fenceMask, renderBoxes, type Box } from "../shared/shapes.js";
 import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, CHUNK, HEIGHT, chunkIndex } from "../shared/terrain.js";
 import type { Chunk, World } from "../shared/world.js";
 
@@ -84,6 +86,48 @@ class GeometryBuilder {
       this.uvs.push(uv[0], uv[1], uv[2], uv[1], uv[2], uv[3], uv[0], uv[3]);
       // Plants are lit as if they faced the sky, a touch darker at the root.
       for (let corner = 0; corner < 4; corner += 1) { this.normals.push(0, 1, 0); this.colors.push(tint[0], tint[1], tint[2]); this.lights.push(light[0], light[1], corner < 2 ? 0.72 : 0.96); }
+      this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2);
+      this.quadCount += 2;
+    }
+  }
+
+  /**
+   * One face of a block-local box. Texture coordinates follow the face's position inside the cell, so a slab
+   * shows the lower half of its tile and a fence rail a thin strip of it; `squash` fits the whole tile instead.
+   */
+  boxFace(x: number, y: number, z: number, box: Box, face: FaceSpec, uv: readonly [number, number, number, number], light: readonly [number, number], shade: number, tint: readonly [number, number, number], squash: boolean): void {
+    const base = this.positions.length / 3;
+    const c0 = face.corners[0]!;
+    const c1 = face.corners[1]!;
+    const c3 = face.corners[3]!;
+    for (let corner = 0; corner < 4; corner += 1) {
+      const unit = face.corners[corner]!;
+      const px = unit[0] === 1 ? box[3] : box[0];
+      const py = unit[1] === 1 ? box[4] : box[1];
+      const pz = unit[2] === 1 ? box[5] : box[2];
+      this.positions.push(x + px, y + py, z + pz);
+      let u = (c1[0] - c0[0]) * (px - c0[0]) + (c1[1] - c0[1]) * (py - c0[1]) + (c1[2] - c0[2]) * (pz - c0[2]);
+      let v = (c3[0] - c0[0]) * (px - c0[0]) + (c3[1] - c0[1]) * (py - c0[1]) + (c3[2] - c0[2]) * (pz - c0[2]);
+      if (squash && face.normal[1] === 0) v = unit[1];
+      u = Math.min(1, Math.max(0, u));
+      v = Math.min(1, Math.max(0, v));
+      this.uvs.push(uv[0] + (uv[2] - uv[0]) * u, uv[1] + (uv[3] - uv[1]) * v);
+      this.normals.push(face.normal[0], face.normal[1], face.normal[2]);
+      this.colors.push(tint[0], tint[1], tint[2]);
+      this.lights.push(light[0], light[1], shade);
+    }
+    this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    this.quadCount += 1;
+  }
+
+  /** Four upright planes in a # pattern for row crops; both sides are drawn. */
+  hash(x: number, y: number, z: number, uv: readonly [number, number, number, number], light: readonly [number, number], tint: readonly [number, number, number]): void {
+    const planes: readonly (readonly [number, number, number, number])[] = [[0, 0.28, 1, 0.28], [0, 0.72, 1, 0.72], [0.28, 0, 0.28, 1], [0.72, 0, 0.72, 1]];
+    for (const [ax, az, bx, bz] of planes) {
+      const base = this.positions.length / 3;
+      this.positions.push(x + ax, y - 1 / 16, z + az, x + bx, y - 1 / 16, z + bz, x + bx, y + 15 / 16, z + bz, x + ax, y + 15 / 16, z + az);
+      this.uvs.push(uv[0], uv[1], uv[2], uv[1], uv[2], uv[3], uv[0], uv[3]);
+      for (let corner = 0; corner < 4; corner += 1) { this.normals.push(0, 1, 0); this.colors.push(tint[0], tint[1], tint[2]); this.lights.push(light[0], light[1], corner < 2 ? 0.78 : 1); }
       this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2);
       this.quadCount += 2;
     }
@@ -291,6 +335,42 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       cutout.torch(x, y, z, tileUv(TILE.torch), [world.skyLight(x, y, z) / 15, 1]);
       continue;
     }
+    if (definition.shape === "crop") {
+      cutout.hash(x, y, z, tileUv(definition.tiles.top), blockLightSample(world, x, y, z), WHITE);
+      continue;
+    }
+    if (definition.shape !== "cube" && definition.shape !== "liquid") {
+      // Box-built shapes: every box face is drawn unless it lies flush against a cell-filling neighbour.
+      const boxes = renderBoxes(definition, definition.shape === "fence" ? fenceMask((dx, dz) => world.get(x + dx, y, z + dz)) : 0);
+      const own = blockLightSample(world, x, y, z);
+      const builder = definition.shape === "slab" && definition.doubled !== null || definition.shape === "stairs" || definition.shape === "fence" ? opaque : cutout;
+      const squash = definition.shape === "slab" && definition.doubled === null;
+      for (const box of boxes) for (const face of FACES) {
+        const axis = face.normal[0] !== 0 ? 0 : face.normal[1] !== 0 ? 1 : 2;
+        const positive = face.normal[axis]! > 0;
+        const flush = positive ? box[axis + 3]! >= 1 : box[axis]! <= 0;
+        const nx = x + face.normal[0];
+        const ny = y + face.normal[1];
+        const nz = z + face.normal[2];
+        let light = own;
+        if (flush) {
+          const neighbour = world.get(nx, ny, nz);
+          const neighbourDefinition = blockById(neighbour);
+          if (neighbourDefinition.opaque && neighbourDefinition.solid) continue;
+          // Slabs and soil laid side by side hide the seam between them.
+          if (neighbour === id && definition.shape === "slab" && axis !== 1) continue;
+          light = blockLightSample(world, nx, ny, nz);
+        } else if (!occludes(world, nx, ny, nz)) {
+          const outer = blockLightSample(world, nx, ny, nz);
+          light = [Math.max(own[0], outer[0]), Math.max(own[1], outer[1])];
+        }
+        const tile = face.tile === "top" ? definition.tiles.top : face.tile === "bottom" ? definition.tiles.bottom : definition.tiles.side;
+        // Faces tucked inside the cell (a stair's riser, a rail's underside) sit in a little shade.
+        const shade = flush ? 1 : axis === 1 && positive ? 0.97 : 0.88;
+        builder.boxFace(x, y, z, box, face, tileUv(tile), light, shade, tintFor(definition, lx, lz, x, y, z, face.tile), squash);
+      }
+      continue;
+    }
     const snowy = id === GRASS && biome === BIOME.snowy;
     for (const face of FACES) {
       const nx = x + face.normal[0];
@@ -323,8 +403,32 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       if (snowy) tile = face.tile === "top" ? TILE.snow : face.tile === "bottom" ? TILE.dirt : TILE.grassSideSnow;
       const tint = snowy ? WHITE : tintFor(definition, lx, lz, x, y, z, face.tile);
       const builder = definition.opaque ? opaque : cutout;
-      builder.quad(x, y, z, face, tileUv(tile), ao, light, tint, definition.shape === "slab" ? 1 - definition.slabHeight : 0, definition.key === "cactus" && face.normal[1] === 0 ? 1 / 16 : 0);
+      builder.quad(x, y, z, face, tileUv(tile), ao, light, tint, 0, definition.key === "cactus" && face.normal[1] === 0 ? 1 / 16 : 0);
     }
   }
   return Object.freeze({ opaque: opaque.build(), cutout: cutout.build(), water: water.build() });
+}
+
+/** Blocks shown as a small 3D model in the hand, as drops and in the pack; everything else is a flat sprite. */
+export function hasModel(definition: BlockDefinition): boolean {
+  return definition.shape === "cube" || definition.shape === "slab" || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "bush" || definition.shape === "lantern";
+}
+
+/** Fence posts are shown with one rail either side wherever they stand alone (hand, drops, icons). */
+export const MODEL_FENCE_MASK = 0b1010;
+
+const MODEL_SHADES: readonly number[] = Object.freeze([1, 0.55, 0.72, 0.72, 0.86, 0.86]);
+
+/** A block's boxes as a standalone mesh centred on the origin, with face shading baked into the vertex colour. */
+export function meshBlockModel(definition: BlockDefinition, tileUv: TileUv, tint: readonly [number, number, number]): ChunkGeometry {
+  const builder = new GeometryBuilder();
+  const boxes = renderBoxes(definition, definition.shape === "fence" ? MODEL_FENCE_MASK : 0);
+  const squash = definition.shape === "slab" && definition.doubled === null;
+  for (const box of boxes) FACES.forEach((face, index) => {
+    const tile = face.tile === "top" ? definition.tiles.top : face.tile === "bottom" ? definition.tiles.bottom : face.tile === "front" ? definition.tiles.front : definition.tiles.side;
+    const shade = MODEL_SHADES[index]!;
+    const tinted = definition.tint !== "none" && !(definition.tint === "grass" && face.tile === "bottom");
+    builder.boxFace(-0.5, -0.5, -0.5, box, face, tileUv(tile), [1, 1], 1, tinted ? [tint[0] * shade, tint[1] * shade, tint[2] * shade] : [shade, shade, shade], squash);
+  });
+  return builder.build();
 }

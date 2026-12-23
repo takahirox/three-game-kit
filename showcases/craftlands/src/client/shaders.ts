@@ -75,7 +75,12 @@ void main() {
   // Hemisphere fill from the sky plus a directional term from the sun (or the moon at night).
   float hemi = 0.72 + 0.28 * n.y;
   float facing = max(dot(n, sunDir), 0.0);
-  vec3 lighting = (ambientColor * hemi + sunColor * facing) * sky + torchColor * block;
+  vec3 skyLit = (ambientColor * hemi + sunColor * facing) * sky;
+  // Lamp light fills in where daylight is missing rather than stacking on top of it, and bright
+  // surfaces roll off softly instead of clipping.
+  vec3 lighting = skyLit + torchColor * block * (1.0 - 0.8 * clamp(dot(skyLit, vec3(0.3333)), 0.0, 1.0));
+  vec3 over = max(lighting - 0.82, 0.0);
+  lighting = lighting - over + over / (1.0 + over * 2.2);
   lighting = max(lighting, vec3(0.03, 0.032, 0.045));
 
   if (liquid > 0.5) {

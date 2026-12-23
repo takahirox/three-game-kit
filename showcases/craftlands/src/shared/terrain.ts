@@ -3,7 +3,7 @@
  * (seed, x, z) so any runtime — browser or a future authoritative server — generates identical chunks.
  */
 import {
-  AIR, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DIAMOND_ORE, DIRT, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
+  AIR, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
 } from "./blocks.js";
 import { fbm2, hash2, hash3, valueNoise3 } from "./noise.js";
 
@@ -195,6 +195,8 @@ export class TerrainGenerator {
         const grassy = biome === BIOME.plains ? 0.3 : biome === BIOME.forest ? 0.22 : biome === BIOME.birchForest ? 0.2 : biome === BIOME.snowy ? 0 : 0.08;
         if (roll < grassy) blocks[above] = TALL_GRASS;
         else if (roll < grassy + 0.012) blocks[above] = hash2(x, z, this.seed + 14) < 0.5 ? DANDELION : POPPY;
+        // Dewberry thickets: loose clumps in meadows and woods, about half of them in fruit.
+        else if (roll < grassy + 0.075 && (biome === BIOME.plains || biome === BIOME.forest || biome === BIOME.birchForest) && fbm2(x * 0.11, z * 0.11, this.seed + 31, 2) > 0.66) blocks[above] = hash2(x, z, this.seed + 32) < 0.5 ? DEWBERRY_BUSH_RIPE : DEWBERRY_BUSH;
       } else if (top === SAND && biome === BIOME.desert) {
         if (roll < 0.012 && blocks[chunkIndex(lx, height + 2, lz)] === AIR) { const tall = 1 + Math.floor(hash2(x, z, this.seed + 15) * 3); for (let y = 1; y <= tall && height + y < HEIGHT; y += 1) blocks[chunkIndex(lx, height + y, lz)] = CACTUS; }
         else if (roll < 0.03) blocks[above] = DEAD_BUSH;

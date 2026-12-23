@@ -3,6 +3,7 @@
  * lighting, and a grid ray walk. Authority-neutral: no DOM, no Three.js.
  */
 import { AIR, BEDROCK, LOG, WATER, blockById, type BlockDefinition } from "./blocks.js";
+import { FULL_BOXES, NO_BOXES, collisionBoxes, fenceMask, selectionBoxes, type Box } from "./shapes.js";
 import { CHUNK, CHUNK_VOLUME, HEIGHT, SEA_LEVEL, TerrainGenerator, chunkIndex, chunkKey, type BiomeId } from "./terrain.js";
 
 export interface Vec3 { readonly x: number; readonly y: number; readonly z: number; }
@@ -156,6 +157,31 @@ export class World {
 
   isSolid(x: number, y: number, z: number): boolean {
     return blockById(this.get(x, y, z)).solid;
+  }
+
+  private readonly maskLookup = { x: 0, y: 0, z: 0 };
+  private readonly maskAt = (dx: number, dz: number): number => this.get(this.maskLookup.x + dx, this.maskLookup.y, this.maskLookup.z + dz);
+
+  /** Fence connection mask at a position (0 for every other shape). */
+  connectionMask(x: number, y: number, z: number, definition: BlockDefinition): number {
+    if (definition.shape !== "fence") return 0;
+    this.maskLookup.x = x; this.maskLookup.y = y; this.maskLookup.z = z;
+    return fenceMask(this.maskAt);
+  }
+
+  /** Block-local boxes bodies collide with at a position; empty for air, plants and liquids. */
+  collisionAt(x: number, y: number, z: number): readonly Box[] {
+    const definition = blockById(this.get(x, y, z));
+    if (!definition.solid) return NO_BOXES;
+    if (definition.shape === "cube") return FULL_BOXES;
+    return collisionBoxes(definition, this.connectionMask(x, y, z, definition));
+  }
+
+  /** Block-local boxes the crosshair can hit at a position. */
+  selectionAt(x: number, y: number, z: number): readonly Box[] {
+    const definition = blockById(this.get(x, y, z));
+    if (definition.shape === "cube") return FULL_BOXES;
+    return selectionBoxes(definition, this.connectionMask(x, y, z, definition));
   }
 
   isLiquid(x: number, y: number, z: number): boolean {
@@ -344,7 +370,10 @@ export class World {
     return best;
   }
 
-  /** Amanatides–Woo grid traversal. Liquids are transparent to the ray unless `hitLiquid` is set. */
+  /**
+   * Amanatides–Woo grid traversal; inside each occupied cell the ray is tested against the block's own boxes,
+   * so it slips past a fence post or over a slab. Liquids are transparent to the ray unless `hitLiquid` is set.
+   */
   raycast(origin: Vec3, direction: Vec3, maximumDistance: number, hitLiquid = false): BlockHit | null {
     let x = Math.floor(origin.x);
     let y = Math.floor(origin.y);
@@ -362,9 +391,16 @@ export class World {
     let distance = 0;
     for (let iteration = 0; iteration < 256; iteration += 1) {
       const id = this.get(x, y, z);
-      if (id !== AIR && iteration > 0 && y >= 0 && y < HEIGHT) {
+      if (id !== AIR && y >= 0 && y < HEIGHT) {
         const definition = blockById(id);
-        if (!definition.liquid || hitLiquid) return Object.freeze({ x, y, z, id, normal: Object.freeze(normal), distance });
+        if (!definition.liquid || hitLiquid) {
+          if (definition.shape === "cube" || definition.liquid) {
+            if (iteration > 0) return Object.freeze({ x, y, z, id, normal: Object.freeze(normal), distance });
+          } else {
+            const hit = this.raycastBoxes(origin, direction, x, y, z, this.selectionAt(x, y, z));
+            if (hit !== null && hit.distance <= maximumDistance) return Object.freeze({ x, y, z, id, normal: Object.freeze(hit.normal), distance: hit.distance });
+          }
+        }
       }
       if (maxX < maxY && maxX < maxZ) { distance = maxX; x += stepX; maxX += deltaX; normal = { x: -stepX, y: 0, z: 0 }; }
       else if (maxY < maxZ) { distance = maxY; y += stepY; maxY += deltaY; normal = { x: 0, y: -stepY, z: 0 }; }
@@ -373,6 +409,36 @@ export class World {
       if (y < 0 || y >= HEIGHT) return null;
     }
     return null;
+  }
+
+  /** Nearest entry of a ray into any of a block's boxes (slab test); a ray that starts inside a box does not hit it. */
+  private raycastBoxes(origin: Vec3, direction: Vec3, bx: number, by: number, bz: number, boxes: readonly Box[]): { distance: number; normal: Vec3 } | null {
+    let best: { distance: number; normal: Vec3 } | null = null;
+    for (const box of boxes) {
+      let enter = -Infinity;
+      let exit = Infinity;
+      let axis = 0;
+      let missed = false;
+      for (let index = 0; index < 3; index += 1) {
+        const o = index === 0 ? origin.x - bx : index === 1 ? origin.y - by : origin.z - bz;
+        const d = index === 0 ? direction.x : index === 1 ? direction.y : direction.z;
+        const lo = box[index]!;
+        const hi = box[index + 3]!;
+        if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { missed = true; break; } continue; }
+        let t0 = (lo - o) / d;
+        let t1 = (hi - o) / d;
+        if (t0 > t1) { const swap = t0; t0 = t1; t1 = swap; }
+        if (t0 > enter) { enter = t0; axis = index; }
+        if (t1 < exit) exit = t1;
+        if (enter > exit) { missed = true; break; }
+      }
+      if (missed || enter < 0 || enter > exit) continue;
+      if (best !== null && enter >= best.distance) continue;
+      const d = axis === 0 ? direction.x : axis === 1 ? direction.y : direction.z;
+      const sign = d > 0 ? -1 : 1;
+      best = { distance: enter, normal: { x: axis === 0 ? sign : 0, y: axis === 1 ? sign : 0, z: axis === 2 ? sign : 0 } };
+    }
+    return best;
   }
 
   // --- Lighting --------------------------------------------------------------------

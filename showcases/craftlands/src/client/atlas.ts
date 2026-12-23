@@ -479,8 +479,22 @@ const DRUMSTICK = [
   "................",
 ];
 
-function toolRows(type: "pickaxe" | "axe" | "shovel" | "sword"): readonly string[] {
+function toolRows(type: "pickaxe" | "axe" | "shovel" | "sword" | "hoe"): readonly string[] {
   switch (type) {
+    case "hoe": return [
+      "................",
+      ".........MMMM...",
+      "........MMMMMM..",
+      ".......HH...MM..",
+      "......HH....M...",
+      ".....HH.........",
+      "....HH..........",
+      "...HH...........",
+      "..HH............",
+      ".HH.............",
+      ".H..............",
+      "................",
+    ];
     case "pickaxe": return [
       "................",
       "..........MMM...",
@@ -543,9 +557,123 @@ function toolRows(type: "pickaxe" | "axe" | "shovel" | "sword"): readonly string
 const HANDLE = 0x7a5a32;
 const TOOL_MATERIAL = Object.freeze({ wooden: 0x9a7b4f, stone: 0x8a8a8a, iron: 0xdcdcdc, diamond: 0x4de3e3 });
 
-function tool(type: "pickaxe" | "axe" | "shovel" | "sword", material: keyof typeof TOOL_MATERIAL): Painter {
+function tool(type: "pickaxe" | "axe" | "shovel" | "sword" | "hoe", material: keyof typeof TOOL_MATERIAL): Painter {
   const M = TOOL_MATERIAL[material];
   return item(toolRows(type), { M, H: HANDLE, G: material === "wooden" ? 0x5f4527 : 0x6d6d6d });
+}
+
+// --- Homestead tiles ----------------------------------------------------------------------
+
+/** Door leaf: framed boards with a brace; the upper half carries a four-pane window you can see through. */
+function doorLeaf(upper: boolean): Painter {
+  return (px, py, noise) => {
+    const frame = px === 0 || px === 15 || (upper ? py === 0 : py === 15);
+    if (frame) return solid(0x6e4a2a, 0.95 + noise * 0.1);
+    if (px === 1 || px === 14 || (upper ? py === 1 : py === 14)) return solid(0xa9743f, 0.96 + noise * 0.08);
+    if (upper) {
+      if (px >= 4 && px <= 11 && py >= 3 && py <= 10) {
+        if (px === 4 || px === 11 || py === 3 || py === 10) return solid(0x6e4a2a);
+        if (px === 7 || px === 8 || py === 6 || py === 7) return solid(0x86582f);
+        return CLEAR;
+      }
+    } else {
+      // Latch near the top of the lower half, and a diagonal brace across the boards.
+      if (px >= 11 && px <= 12 && py >= 1 && py <= 2) return solid(px === 11 && py === 1 ? 0xffe2a0 : 0xe8a33a);
+      if (py >= 5 && py <= 12 && Math.abs((px - 3) - (py - 5) * 1.25) < 1.1) return solid(0x86582f, 0.95 + noise * 0.1);
+    }
+    const board = px % 4 === 1 ? 0.9 : 1;
+    return solid(0xc8955a, board * (0.97 + noise * 0.06));
+  };
+}
+
+const DOOR_ICON = sprite([
+  "................",
+  "....FFFFFFFF....",
+  "....FBBBBBBF....",
+  "....FBWWWWBF....",
+  "....FBWWWWBF....",
+  "....FBWWWWBF....",
+  "....FBBBBBBF....",
+  "....FBBBBBBF....",
+  "....FBBBBKBF....",
+  "....FBBBBBBF....",
+  "....FBDBBDBF....",
+  "....FBDBBDBF....",
+  "....FBDBBDBF....",
+  "....FBBBBBBF....",
+  "....FFFFFFFF....",
+  "................",
+], { F: 0x6e4a2a, B: 0xc8955a, W: 0x9fd8e6, K: 0xe8a33a, D: 0xa9743f }, { shade: 0.06 });
+
+function ladderTile(px: number, py: number, noise: number): Pixel {
+  const rail = px === 2 || px === 3 || px === 12 || px === 13;
+  const rung = py % 4 === 1 && px >= 2 && px <= 13;
+  if (!rail && !rung) return CLEAR;
+  if (rung && !rail) return solid(0xb07f47, 0.95 + noise * 0.1);
+  return solid(px === 2 || px === 12 ? 0xd3a468 : 0x9a6c3e, 0.96 + noise * 0.08);
+}
+
+/** Tilled soil seen from above: ridges and furrows running east to west, darker and cooler when watered. */
+function tilled(wet: boolean): Painter {
+  return (px, py, noise) => {
+    const row = py % 4;
+    const base = wet ? 0x6a3d30 : 0x9c5e44;
+    if (row === 0) return wash(base, px, py, noise, 951, 0.06, 0.05).map((value, index) => (index < 3 ? value * 1.14 : value)) as unknown as Pixel;
+    if (row === 2 || row === 3) return solid(wet ? 0x3f2420 : 0x6e3f2c, (row === 3 ? 0.9 : 1) * (0.95 + noise * 0.1) * (hash2(px, py, 952) < 0.12 ? 1.25 : 1));
+    return wash(base, px, py, noise, 953, 0.08, 0.05);
+  };
+}
+
+/** Sungrain at one of four stages: sprouts, green blades, tall stalks with pale heads, then heavy amber ears. */
+function sungrain(stage: number): Painter {
+  const columns: readonly (readonly [x: number, lean: number, trim: number])[] = [[1, 0.6, 1], [4, -0.5, 0], [6, 0.9, 2], [9, -0.8, 0], [11, 0.4, 1], [14, -0.6, 0]];
+  const heights = [4, 8, 12, 15];
+  const height = heights[stage] ?? 4;
+  const green = stage === 3 ? 0xc9a23c : stage === 2 ? 0x8fbf4a : 0x6fc04a;
+  const head = stage === 3 ? 0xf2c14e : 0xcfd77a;
+  return (px, py) => {
+    const up = 15 - py;
+    for (const [base, lean, trim] of columns) {
+      const tall = height - trim;
+      if (up >= tall) continue;
+      const t = up / tall;
+      const x = Math.round(base + lean * t * t * 2);
+      const ear = stage >= 2 && up >= tall - (stage === 3 ? 5 : 3);
+      if (ear && stage === 3 && (px === x - 1 || px === x + 1) && (up - tall) % 2 === 0 && px >= 0 && px <= 15) return solid(0xe8a33a);
+      if (px !== x) continue;
+      if (ear) return solid(head, up % 2 === 0 ? 1 : 0.88);
+      return solid(green, 0.72 + t * 0.34);
+    }
+    return CLEAR;
+  };
+}
+
+/** Dewberry bush: a dense leafy mound (tinted); ripe ones are studded with blue-violet berries that keep their own colour. */
+function dewberryBush(ripe: boolean): Painter {
+  const berries: readonly (readonly [number, number])[] = [[2, 3], [7, 2], [12, 4], [4, 8], [10, 9], [13, 12], [2, 12], [7, 13]];
+  return (px, py, noise) => {
+    if (ripe) for (const [bx, by] of berries) {
+      const dx = px - bx;
+      const dy = py - by;
+      if (dx >= 0 && dx <= 1 && dy >= 0 && dy <= 1) return solid(dx === 0 && dy === 0 ? 0xa9b6ff : dx === 1 && dy === 1 ? 0x3a3f9a : 0x5a6ee0, 1, UNTINTED_ALPHA);
+    }
+    const leaf = foliage(px, py, noise, 921);
+    if (leaf[3] !== 0) return leaf;
+    const value = (0.5 + (noise - 0.5) * 0.06) * 255;
+    return [value, value, value, 255];
+  };
+}
+
+/** Lantern: an iron cage around amber glass. Only the middle of the tile is sampled by the small box. */
+function lanternSide(px: number, py: number, noise: number): Pixel {
+  const glass = px >= 6 && px <= 9 && py >= 9 && py <= 14;
+  if (glass) { const glow = 1 - Math.hypot(px - 7.5, py - 11.5) / 5; return solid(glow > 0.72 ? 0xfff3c4 : glow > 0.45 ? 0xffd66b : 0xf2a93a); }
+  return solid(py === 8 || py === 15 ? 0x2c313b : 0x3f4652, 0.94 + noise * 0.12);
+}
+
+function lanternTop(px: number, py: number, noise: number): Pixel {
+  const ring = Math.max(Math.abs(px - 7.5), Math.abs(py - 7.5));
+  return solid(ring < 1 ? 0x6a7384 : ring < 2.6 ? 0x3f4652 : 0x2c313b, 0.94 + noise * 0.12);
 }
 
 // --- Block-level sprites ------------------------------------------------------------------
@@ -978,6 +1106,17 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.sapling]: SAPLING,
   [TILE.crack0]: cracks(0), [TILE.crack1]: cracks(1), [TILE.crack2]: cracks(2), [TILE.crack3]: cracks(3), [TILE.crack4]: cracks(4),
   [TILE.crack5]: cracks(5), [TILE.crack6]: cracks(6), [TILE.crack7]: cracks(7), [TILE.crack8]: cracks(8), [TILE.crack9]: cracks(9),
+  [TILE.doorUpper]: doorLeaf(true),
+  [TILE.doorLower]: doorLeaf(false),
+  [TILE.doorIcon]: DOOR_ICON,
+  [TILE.ladder]: ladderTile,
+  [TILE.tilledSoil]: tilled(false),
+  [TILE.tilledSoilWet]: tilled(true),
+  [TILE.sungrain0]: sungrain(0), [TILE.sungrain1]: sungrain(1), [TILE.sungrain2]: sungrain(2), [TILE.sungrain3]: sungrain(3),
+  [TILE.dewberryBush]: dewberryBush(false),
+  [TILE.dewberryBushRipe]: dewberryBush(true),
+  [TILE.lanternSide]: lanternSide,
+  [TILE.lanternTop]: lanternTop,
   [TILE.arm]: (_px, py, noise) => (py < 4 ? speckle(0xb3542e, noise, 0.1) : speckle(0xb07a52, noise, 0.06)),
 
   // Items
@@ -1079,20 +1218,39 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     "....DDDDDDDD....",
     "................",
   ], { B: 0xb0603f, D: 0x7a3f28 }),
-  [ITEM_TILE.wheat]: item([
+  [ITEM_TILE.sungrain]: item([
     "................",
-    ".......W........",
-    "......WWW.......",
-    ".....W.W.W......",
-    "......WWW.......",
-    ".....W.W.W......",
-    "......WWW.......",
-    ".......W........",
-    ".......G........",
-    ".......G........",
-    ".......G........",
+    "..........W.....",
+    ".....W...WWW....",
+    "....WWW.W.W.W...",
+    "...W.W.W.WWW....",
+    "....WWW.W.W.W...",
+    "...W.W.W.WG.....",
+    "....WWW...G.....",
+    ".....G...G......",
+    ".....GG.GG......",
+    "......TTT.......",
+    ".....GGGGG......",
+    "....G..G..G.....",
     "................",
-  ], { W: 0xd9b93a, G: 0x8a9a3a }),
+  ], { W: 0xf2c14e, G: 0xc9a23c, T: 0xb3542e }),
+  [ITEM_TILE.woodenHoe]: tool("hoe", "wooden"), [ITEM_TILE.stoneHoe]: tool("hoe", "stone"), [ITEM_TILE.ironHoe]: tool("hoe", "iron"), [ITEM_TILE.diamondHoe]: tool("hoe", "diamond"),
+  [ITEM_TILE.dewberries]: item([
+    "................",
+    "................",
+    ".........LL.....",
+    "........LLL.....",
+    ".......SL.......",
+    "....BB.S........",
+    "...BHBBS.BB.....",
+    "...BBBB.BHBB....",
+    "....BB..BBBB....",
+    "......BB.BB.....",
+    ".....BHBB.......",
+    ".....BBBB.......",
+    "......BB........",
+    "................",
+  ], { B: 0x5a6ee0, H: 0xa9b6ff, S: 0x6e4a2a, L: 0x4fa85a }),
   [ITEM_TILE.seeds]: item([
     "................",
     "................",

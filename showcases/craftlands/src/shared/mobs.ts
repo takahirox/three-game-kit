@@ -311,7 +311,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
       vy -= gravity * dt;
       if (vy < -TERMINAL) vy = -TERMINAL;
     }
-    const resolved = moveWithCollision(world, mob.position, definition.halfWidth, definition.height, vx * dt, vy * dt, vz * dt);
+    const resolved = moveWithCollision(world, mob.position, definition.halfWidth, definition.height, vx * dt, vy * dt, vz * dt, false, 0.6);
     mob.position = resolved.position;
     if (resolved.hitX) vx = 0;
     if (resolved.hitZ) vz = 0;

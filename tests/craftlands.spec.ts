@@ -178,7 +178,9 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   await page.evaluate(() => { game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1); });
   const lit = await page.evaluate(() => ({ target: game().snapshot().target, events: game().events().map(({ kind, subject }) => `${kind}:${subject ?? ""}`), renderer: game().inspectRenderer(), tris: game().inspectRenderer()!.triangles }));
   expect(lit.events).toContain("block-placed:torch");
-  expect(lit.target).toMatchObject({ blockKey: "torch" });
+  // The crosshair picks a torch by its slim shape, so the ray may still rest on the stone beside it.
+  expect(["torch", "stone"]).toContain(lit.target?.blockKey);
+  expect((await page.evaluate(() => game().inspectInventory()))?.torch).toBeUndefined();
   expect(lit.renderer!.dirtyChunks).toBe(0);
   await page.screenshot({ path: testInfo.outputPath("craftlands-torch.png") });
 
@@ -269,6 +271,73 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   const leaks = await page.evaluate(() => ({ leaks: game().inspectLeaks(), renderer: game().inspectRenderer() }));
   expect(leaks.leaks).toMatchObject({ hostListeners: 0, rafActive: false, pointerLocked: false, hostDisposed: true, game: { activeListeners: 0, activeFeatures: 0, disposed: true } });
   expect(leaks.renderer).toMatchObject({ disposed: true, chunks: 0 });
+});
+
+test("Craftlands homesteads: shaped blocks, doors, ladders and farming", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const base = await page.evaluate(() => { game().loadScenario("homestead"); game().advance(0.2); const p = game().snapshot().player.position; return { x: p.x, y: p.y, z: p.z }; });
+  const at = (dx: number, dy: number, dz: number, yaw: number, pitch: number) => page.evaluate(([x, y, z, yaw, pitch]) => { game().setMove(0, 0); game().command(`/tp ${x} ${y} ${z}`); game().setLook(yaw!, pitch!); game().advance(0.1); }, [base.x + dx, base.y + dy, base.z + dz, yaw, pitch]);
+  const use = () => page.evaluate(() => { game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1); });
+  const select = (key: string) => page.evaluate((key) => { const slot = game().snapshot().inventory.findIndex((x) => x?.key === key); game().press(`select-${slot + 1}` as never); game().advance(0.05); }, key);
+  const walk = (seconds: number) => page.evaluate((seconds) => { game().setMove(0, -1); game().advance(seconds); game().setMove(0, 0); game().advance(0.05); return game().snapshot().player.position; }, seconds);
+  const events = () => page.evaluate(() => game().events().map(({ kind, subject }) => `${kind}:${subject ?? ""}`));
+
+  // --- Step-up: a stair and a slab are climbed by walking, without a jump ---
+  await at(-2, 0, 0, 0, 0);
+  const climbed = await walk(0.55);
+  expect(climbed.y).toBeGreaterThan(base.y + 0.45);
+  expect(await events()).not.toContain("jumped:wayfarer");
+
+  // --- Door: a closed leaf blocks the way, opening it lets the wayfarer through ---
+  await at(0, 0, -2, 0, 0.05);
+  expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockName: "Oak Door" });
+  const blockedAt = await walk(1);
+  expect(blockedAt.z).toBeGreaterThan(base.z - 3.5);
+  await use();
+  expect(await events()).toContain("door:opened");
+  expect((await page.evaluate(() => game().snapshot().target))?.blockKey ?? "").not.toBe("oak_door");
+  const through = await walk(1.2);
+  expect(through.z).toBeLessThan(base.z - 4.5);
+
+  // --- Ladder: pushing into the rungs climbs the tower ---
+  await at(2, 0, 0, -Math.PI / 2, 0);
+  const up = await walk(1.6);
+  expect(up.y).toBeGreaterThan(base.y + 2);
+
+  // --- Farming: reap ripe sungrain, till turf with a hoe and sow the seeds ---
+  await at(-3, 0, -3, 0, -0.7);
+  expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "sungrain_crop_3", blockName: "Sungrain" });
+  await use();
+  expect(await events()).toContain("harvested:sungrain");
+  expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "sungrain_crop" });
+  await walk(0.35);
+  await page.evaluate(() => game().advance(1.5));
+  expect(await page.evaluate(() => game().inspectInventory())).toMatchObject({ sungrain: expect.any(Number) });
+  await page.evaluate(() => { game().give("wooden_hoe", 1); game().give("sungrain_seeds", 2); game().give("oak_slab", 2); game().advance(0.05); });
+  await at(4, 0, 1, Math.PI, -1.1);
+  expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "grass_block" });
+  await select("wooden_hoe");
+  await use();
+  expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "tilled_soil" });
+  await select("sungrain_seeds");
+  await use();
+  expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "sungrain_crop" });
+  expect((await page.evaluate(() => game().snapshot().milestones))).toEqual(expect.arrayContaining(["tilled", "harvest"]));
+
+  // --- Slabs: one slab is half a block, a second laid on it closes into planks ---
+  await at(0, 0, 1, Math.PI, -1.1);
+  await select("oak_slab");
+  await use();
+  expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "oak_slab" });
+  await use();
+  expect((await page.evaluate(() => game().snapshot().target))).toMatchObject({ blockKey: "planks" });
+  expect(pageErrors).toEqual([]);
 });
 
 test.describe("touch", () => {

@@ -18,13 +18,14 @@ import { createDebugDevToolsRuntime, type DebugSnapshot } from "@three-game-kit/
 import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from "@three-game-kit/shared/gameplay";
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
-import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DIAMOND_ORE, FURNACE, FURNACE_LIT, IRON_ORE, LAVA, LOG, OBSIDIAN, STONE, TORCH, WATER, blockById, blockByKey, canHarvest, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
+import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LAVA, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, blockById, blockByKey, canHarvest, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, clickSlot, sameItem, stack, transferStack, wearTool, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
-import { bodyInLiquid, boxIntersectsBlock, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
+import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
 import { matchRecipe, smeltingFor } from "./shared/recipes.js";
+import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
 import {
   AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, formatClock, xpForLevel,
   type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot,
@@ -48,7 +49,7 @@ const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
 });
 const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
-export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string }>[] = Object.freeze([
+export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string; icon?: string }>[] = Object.freeze([
   { id: "wood", title: "First Timber", description: "Bring down a tree and pocket the log", item: "oak_log" },
   { id: "planks", title: "A Place to Work", description: "Saw planks and build a workbench", item: "crafting_table" },
   { id: "pickaxe", title: "Break Ground", description: "Lash planks and sticks into a pickaxe", item: "wooden_pickaxe" },
@@ -57,8 +58,11 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "iron-pickaxe", title: "Harder Edge", description: "Forge an iron pickaxe", item: "iron_pickaxe" },
   { id: "diamond", title: "Deep Sparkle", description: "Pry a diamond out of the deep rock", item: "diamond" },
   { id: "torch", title: "Hold Back the Dusk", description: "Make a torch", item: "torch" },
-  { id: "food", title: "Square Meal", description: "Eat something", item: "*ate" },
-  { id: "monster", title: "Night Watch", description: "Drive off a creature of the dusk", item: "*kill" },
+  { id: "food", title: "Square Meal", description: "Eat something", item: "*ate", icon: "apple" },
+  { id: "monster", title: "Night Watch", description: "Drive off a creature of the dusk", item: "*kill", icon: "iron_sword" },
+  { id: "tilled", title: "Turned Earth", description: "Till a patch of soil with a hoe", item: "*tilled", icon: "wooden_hoe" },
+  { id: "harvest", title: "First Harvest", description: "Reap ripe sungrain", item: "*harvest", icon: "sungrain" },
+  { id: "door", title: "A Door of One's Own", description: "Hang a door", item: "*door", icon: "oak_door" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 
@@ -712,7 +716,8 @@ class Game implements CraftlandsGame {
     let vx = player.velocity.x;
     let vy = player.velocity.y;
     let vz = player.velocity.z;
-    const control = player.grounded || inWater || player.flying ? 1 : TUNING.airControl;
+    const onLadder = !player.flying && this.world.definition(Math.floor(player.position.x), Math.floor(player.position.y + 0.2), Math.floor(player.position.z)).shape === "ladder";
+    const control = player.grounded || inWater || player.flying || onLadder ? 1 : TUNING.airControl;
     vx += (wishX - vx) * Math.min(1, control * 0.5);
     vz += (wishZ - vz) * Math.min(1, control * 0.5);
     const jump = this.pressed.has("jump") && !uiOpen;
@@ -734,9 +739,17 @@ class Game implements CraftlandsGame {
       const terminal = inWater ? TUNING.waterTerminalSpeed : TUNING.terminalSpeed;
       if (vy < -terminal) vy = -terminal;
       if (inWater && vy > TUNING.swimSpeed) vy = TUNING.swimSpeed;
+      if (onLadder) {
+        // On a ladder: slide slowly, hold still while sneaking, climb while holding jump or pushing into the wall.
+        if (vy < -TUNING.ladderSpeed) vy = -TUNING.ladderSpeed;
+        if (sneaking && vy < 0) vy = 0;
+        if (holdingJump || this.pushingWall) vy = TUNING.ladderSpeed;
+      }
     }
     const height = sneaking ? TUNING.sneakHeight : TUNING.height;
-    const resolved = moveWithCollision(this.world, player.position, TUNING.halfWidth, height, vx * DT, vy * DT, vz * DT, sneaking && player.grounded);
+    const resolved = moveWithCollision(this.world, player.position, TUNING.halfWidth, height, vx * DT, vy * DT, vz * DT, sneaking && player.grounded, player.flying ? 0 : TUNING.stepHeight);
+    this.pushingWall = onLadder && (resolved.hitX || resolved.hitZ) && (Math.abs(wishX) > 0.1 || Math.abs(wishZ) > 0.1);
+    this.stepLift = resolved.stepped > 0 ? Math.min(0.7, this.stepLift + resolved.stepped) : this.stepLift < 0.004 ? 0 : this.stepLift * 0.82;
     const moved = Math.hypot(resolved.position.x - player.position.x, resolved.position.z - player.position.z);
     player.walkPhase += moved * 4;
     if (player.grounded && !inWater && !player.flying) {
@@ -767,7 +780,7 @@ class Game implements CraftlandsGame {
       if (onFloor) vy = 0;
       if (vy > 0 || inWater || player.flying) player.fallStart = player.position.y;
     }
-    if (player.grounded) player.fallStart = player.position.y;
+    if (player.grounded || onLadder) player.fallStart = player.position.y;
     player.velocity = vec3(vx, vy, vz);
     if (player.position.y < -12) this.hurt(100, "void", 0);
     // Cactus contact.
@@ -780,6 +793,7 @@ class Game implements CraftlandsGame {
   }
 
   private wasInWater = false;
+  private pushingWall = false;
 
   /** Sound family of the block under any corner of the player's footprint (edges count as the block still under a foot). */
   private groundSound(): BlockDefinition["sound"] {
@@ -838,7 +852,9 @@ class Game implements CraftlandsGame {
   // --- Targeting, mining, using ---------------------------------------------------------
 
   private eyeHeight(): number { return this.player.sneaking ? TUNING.sneakEyeHeight : TUNING.eyeHeight; }
-  private eyePosition(): Vec3 { const p = this.player; return vec3(p.position.x, p.position.y + this.eyeHeight(), p.position.z); }
+  /** Height the view still has to catch up after climbing a ledge, so steps and slabs glide instead of popping. */
+  private stepLift = 0;
+  private eyePosition(): Vec3 { const p = this.player; return vec3(p.position.x, p.position.y + this.eyeHeight() - this.stepLift, p.position.z); }
   private viewDirection(): Vec3 { const p = this.player; const c = Math.cos(p.pitch); return vec3(-Math.sin(p.yaw) * c, Math.sin(p.pitch), -Math.cos(p.yaw) * c); }
 
   private updateTarget(): void {
@@ -927,6 +943,7 @@ class Game implements CraftlandsGame {
       contents.forEach((slot, index) => { if (slot !== null) this.spawnItem(slot.key, slot.count, slot.damage, vec3(x + 0.5, y + 0.5, z + 0.5), hash3(index, tick, 3, 4) * Math.PI * 2, 0.6); });
     }
     this.world.set(x, y, z, AIR);
+    if (definition.shape === "door") { const other = definition.upper ? y - 1 : y + 1; if (this.world.definition(x, other, z).shape === "door") this.world.set(x, other, z, AIR); }
     this.stats.mined += 1;
     this.stats.minedByKey[definition.key] = (this.stats.minedByKey[definition.key] ?? 0) + 1;
     this.dirtySinceSave = true;
@@ -939,11 +956,13 @@ class Game implements CraftlandsGame {
         if (xp > 0) this.spawnOrbs(xp, vec3(x + 0.5, y + 0.5, z + 0.5), tick);
       }
       if (definition.bonus !== null && hash3(x, y, z, 13) < definition.bonus.chance) this.spawnItem(definition.bonus.key, 1, 0, vec3(x + 0.5, y + 0.3, z + 0.5), 0, 0.5);
+      if (definition.shape === "crop" && definition.stage === 3) this.reap(x, y, z);
+      if (definition.id === DEWBERRY_BUSH_RIPE) this.spawnItem("dewberries", 1 + Math.floor(hash3(x, y, z, this.tick + 5) * 3), 0, vec3(x + 0.5, y + 0.5, z + 0.5), hash3(x, y, z, 9) * Math.PI * 2, 0.6);
       if (tool.type !== "none" && (definition.tool === tool.type || definition.hardness > 0)) this.inventory.set(this.selectedSlot, wearTool(this.heldStack()));
     }
     // Torches and plants above lose their support.
     const above = blockById(this.world.get(x, y + 1, z));
-    if (above.shape === "cross" || above.shape === "torch") { this.world.set(x, y + 1, z, AIR); if (above.drop !== null && this.mode === "survival") this.spawnItem(above.drop.key, 1, 0, vec3(x + 0.5, y + 1.2, z + 0.5), 0, 0.3); }
+    if (above.shape === "cross" || above.shape === "torch" || above.shape === "crop") { this.world.set(x, y + 1, z, AIR); if (above.drop !== null && this.mode === "survival") this.spawnItem(above.drop.key, 1, 0, vec3(x + 0.5, y + 1.2, z + 0.5), 0, 0.3); }
     this.renderer?.emitDebris(vec3(x + 0.5, y + 0.5, z + 0.5), definition.color, 24, tick);
     this.emit("block-mined", definition.key, this.stats.mined);
   }
@@ -960,6 +979,32 @@ class Game implements CraftlandsGame {
       if (!this.player.sneaking) {
         if (blockId === CRAFTING_TABLE) { this.openScreen("crafting"); this.emit("use", "crafting_table"); return; }
         if (blockId === BED) { this.trySleep(target); return; }
+        const targeted = blockByKey(target.blockKey);
+        if (targeted?.shape === "door") { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
+        if (blockId === DEWBERRY_BUSH_RIPE) {
+          this.world.set(target.x, target.y, target.z, DEWBERRY_BUSH);
+          this.spawnItem("dewberries", 1 + Math.floor(hash3(target.x, target.y, target.z, tick) * 3), 0, vec3(target.x + 0.5, target.y + 0.6, target.z + 0.5), this.player.yaw + Math.PI, 0.5);
+          this.swing = 1; this.dirtySinceSave = true; this.emit("harvested", "dewberries"); return;
+        }
+        if (targeted?.shape === "crop" && targeted.stage === 3) {
+          this.world.set(target.x, target.y, target.z, SUNGRAIN);
+          this.reap(target.x, target.y, target.z);
+          this.swing = 1; this.dirtySinceSave = true; return;
+        }
+        if (item?.tool?.type === "hoe" && (blockId === GRASS || blockId === DIRT) && target.normal.y === 1) {
+          const over = this.world.definition(target.x, target.y + 1, target.z);
+          if (over.id === AIR || over.replaceable && !over.liquid) {
+            if (over.id !== AIR) this.world.set(target.x, target.y + 1, target.z, AIR);
+            this.world.set(target.x, target.y, target.z, TILLED_SOIL);
+            if (this.mode === "survival") this.inventory.set(this.selectedSlot, wearTool(this.heldStack()));
+            this.swing = 1; this.dirtySinceSave = true;
+            this.renderer?.emitDebris(vec3(target.x + 0.5, target.y + 1, target.z + 0.5), 0x9a5a3c, 8, tick);
+            this.pendingObtained.add("*tilled");
+            this.emit("tilled", "tilled_soil");
+            this.updateTarget();
+            return;
+          }
+        }
         if (blockId === CHEST) { const key = `${target.x},${target.y},${target.z}`; if (!isChestState(this.world.blockEntities.get(key))) this.world.blockEntities.set(key, { kind: "chest", slots: new Array<null>(27).fill(null) }); this.openScreen("chest", vec3(target.x, target.y, target.z)); this.emit("use", "chest"); return; }
         if (blockId === FURNACE || blockId === FURNACE_LIT) { const key = `${target.x},${target.y},${target.z}`; if (!this.world.blockEntities.has(key)) this.world.blockEntities.set(key, { input: null, fuel: null, output: null, burn: 0, burnTotal: 0, progress: 0 }); this.openScreen("furnace", vec3(target.x, target.y, target.z)); this.emit("use", "furnace"); return; }
       }
@@ -983,32 +1028,84 @@ class Game implements CraftlandsGame {
 
   private day(): number { return Math.floor(this.playTicks / DAY_TICKS) + 1; }
 
-  private placeBlock(target: TargetSnapshot, definition: BlockDefinition, tick: number): void {
+  /** Ripe sungrain gives a sheaf or two and usually a few seeds to replant. */
+  private reap(x: number, y: number, z: number): void {
+    const origin = vec3(x + 0.5, y + 0.4, z + 0.5);
+    this.spawnItem("sungrain", 1 + Math.floor(hash3(x, y, z, this.tick + 1) * 2), 0, origin, hash3(x, y, z, this.tick + 2) * Math.PI * 2, 0.5);
+    const seeds = Math.floor(hash3(x, y, z, this.tick + 3) * 3);
+    if (seeds > 0) this.spawnItem("sungrain_seeds", seeds, 0, origin, hash3(x, y, z, this.tick + 4) * Math.PI * 2, 0.5);
+    this.pendingObtained.add("*harvest");
+    this.emit("harvested", "sungrain");
+  }
+
+  private toggleDoor(x: number, y: number, z: number, definition: BlockDefinition): void {
+    const otherY = definition.upper ? y - 1 : y + 1;
+    const other = this.world.definition(x, otherY, z);
+    const flip = definition.open ? -4 : 4;
+    this.world.set(x, y, z, definition.id + flip);
+    if (other.shape === "door" && other.open === definition.open) this.world.set(x, otherY, z, other.id + flip);
+    this.swing = 1;
+    this.dirtySinceSave = true;
+    this.emit("door", definition.open ? "closed" : "opened");
+    this.updateTarget();
+  }
+
+  private placeBlock(target: TargetSnapshot, base: BlockDefinition, tick: number): void {
     const targetDefinition = blockByKey(target.blockKey);
     let x = target.x + target.normal.x;
     let y = target.y + target.normal.y;
     let z = target.z + target.normal.z;
     if (targetDefinition?.replaceable) { x = target.x; y = target.y; z = target.z; }
+    const stackable = base.shape === "slab" && base.doubled !== null;
+    // A second slab laid onto the open face of a matching slab closes it into a full block.
+    if (stackable && targetDefinition !== undefined && targetDefinition.item === base.key && ((target.normal.y === 1 && !targetDefinition.upper) || (target.normal.y === -1 && targetDefinition.upper))) { x = target.x; y = target.y; z = target.z; }
     if (y < 0 || y >= HEIGHT || !this.world.isLoaded(x, z)) return;
     const existing = blockById(this.world.get(x, y, z));
-    if (!existing.replaceable) return;
-    if (definition.shape === "torch" || definition.shape === "cross") {
-      const below = blockById(this.world.get(x, y - 1, z));
-      if (!below.solid && definition.shape === "cross") { this.emit("place-blocked", definition.key); return; }
-      if (definition.shape === "torch" && !below.solid && !(target.normal.y === 0 && blockById(this.world.get(target.x, target.y, target.z)).solid)) { this.emit("place-blocked", definition.key); return; }
+    let definition = base;
+    const merging = stackable && existing.item === base.key;
+    if (merging) definition = blockByKey(base.doubled!) ?? base;
+    else if (!existing.replaceable) return;
+    const below = blockById(this.world.get(x, y - 1, z));
+    const blocked = (): void => { this.emit("place-blocked", base.key); };
+    if (!merging) switch (base.shape) {
+      case "slab": {
+        if (!stackable) break;
+        const eye = this.eyePosition();
+        const hitY = eye.y + this.viewDirection().y * target.distance - target.y;
+        if (target.normal.y === -1 || (target.normal.y === 0 && hitY > 0.5 && !(targetDefinition?.replaceable ?? false))) definition = blockById(base.id + 1);
+        break;
+      }
+      case "stairs": definition = blockById(base.id + facingFromYaw(this.player.yaw)); break;
+      case "ladder": {
+        if (target.normal.y !== 0 || targetDefinition === undefined || !isFullCube(targetDefinition) || (targetDefinition.replaceable)) { blocked(); return; }
+        definition = blockById(base.id + (target.normal.z === 1 ? 0 : target.normal.x === -1 ? 1 : target.normal.z === -1 ? 2 : 3));
+        break;
+      }
+      case "door": {
+        if (!below.solid || y + 1 >= HEIGHT || !blockById(this.world.get(x, y + 1, z)).replaceable) { blocked(); return; }
+        definition = blockById(base.id + facingFromYaw(this.player.yaw));
+        break;
+      }
+      case "crop": if (below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
+      case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
+      case "lantern": if (!below.solid) { blocked(); return; } break;
+      case "torch": if (!isFullCube(below) && !(target.normal.y === 0 && targetDefinition !== undefined && isFullCube(targetDefinition))) { blocked(); return; } break;
+      default: break;
     }
     if (definition.solid) {
+      const boxes = collisionBoxes(definition, this.world.connectionMask(x, y, z, definition));
       const player = this.player;
-      if (boxIntersectsBlock(player.position, TUNING.halfWidth, TUNING.height, x, y, z)) { this.emit("place-blocked", definition.key); return; }
-      for (const mob of this.mobs) if (boxIntersectsBlock(mob.position, MOB_DEFINITIONS[mob.kind].halfWidth, MOB_DEFINITIONS[mob.kind].height, x, y, z)) { this.emit("place-blocked", definition.key); return; }
+      if (boxIntersectsBoxes(player.position, TUNING.halfWidth, TUNING.height, x, y, z, boxes)) { blocked(); return; }
+      for (const mob of this.mobs) if (boxIntersectsBoxes(mob.position, MOB_DEFINITIONS[mob.kind].halfWidth, MOB_DEFINITIONS[mob.kind].height, x, y, z, boxes)) { blocked(); return; }
     }
-    if (this.mode === "survival" && this.inventory.take(this.selectedSlot, 1 as number) <= 0) { this.emit("place-rejected", definition.key); return; }
+    if (this.mode === "survival" && this.inventory.take(this.selectedSlot, 1 as number) <= 0) { this.emit("place-rejected", base.key); return; }
     this.world.set(x, y, z, definition.id);
+    if (definition.shape === "door") { this.world.set(x, y + 1, z, definition.id + 8); this.pendingObtained.add("*door"); }
     this.stats.placed += 1;
     this.dirtySinceSave = true;
     this.swing = 1;
     this.renderer?.emitDebris(vec3(x + 0.5, y + 0.5, z + 0.5), definition.color, 6, tick);
-    this.emit("block-placed", definition.key, this.stats.placed);
+    this.emit("block-placed", base.key, this.stats.placed);
     this.updateTarget();
   }
 
@@ -1222,7 +1319,7 @@ class Game implements CraftlandsGame {
         : obtained.has(milestone.item) || (scan && this.inventory.count(milestone.item) > 0);
       if (!done) continue;
       this.unlocked.add(milestone.id);
-      this.toastQueue.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.item === "*ate" ? "apple" : milestone.item === "*kill" ? "iron_sword" : milestone.item }));
+      this.toastQueue.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.icon ?? milestone.item }));
       this.emit("milestone", milestone.id);
     }
   }
@@ -1251,6 +1348,8 @@ class Game implements CraftlandsGame {
       const ry = this.world.heightAt(rx, rz);
       if (ry < 0) continue;
       const id = this.world.get(rx, ry, rz);
+      // Growing things further down the column (under a roof, behind a fence) tick too.
+      for (let y = ry; y >= Math.max(1, ry - 24); y -= 1) this.growAt(rx, y, rz, tick, sample);
       if (id === blockByKey("sapling")!.id && hash3(tick, rx, rz, this.world.seed + 9) < 0.35) this.growTree(rx, ry, rz, tick);
       else if (id === blockByKey("dirt")!.id && this.world.get(rx, ry + 1, rz) === AIR && this.world.skyLight(rx, ry + 1, rz) >= 9 && hash3(tick, rx, rz, this.world.seed + 10) < 0.2) {
         // Dirt next to grass grows grass.
@@ -1259,10 +1358,50 @@ class Game implements CraftlandsGame {
     }
   }
 
+  /** Random-tick growth: sungrain ripens (faster on watered soil), soil soaks or dries, dewberries swell. */
+  private growAt(x: number, y: number, z: number, tick: number, salt: number): void {
+    const id = this.world.get(x, y, z);
+    if (id === AIR) return;
+    const roll = hash3(tick, x * 31 + z, y, this.world.seed + 40 + salt);
+    if (id >= SUNGRAIN && id < SUNGRAIN + 3) {
+      const lit = Math.max(this.world.skyLight(x, y, z), this.world.blockLight(x, y, z)) >= 9;
+      const watered = this.world.get(x, y - 1, z) === TILLED_SOIL_WET;
+      if (lit && roll < (watered ? TUNING.cropGrowthWet : TUNING.cropGrowthDry)) { this.world.set(x, y, z, id + 1); this.dirtySinceSave = true; this.emit("crop-grew", "sungrain", id + 1 - SUNGRAIN); }
+      return;
+    }
+    if (id === DEWBERRY_BUSH) { if (roll < TUNING.bushGrowth) { this.world.set(x, y, z, DEWBERRY_BUSH_RIPE); this.dirtySinceSave = true; } return; }
+    if (id === TILLED_SOIL || id === TILLED_SOIL_WET) {
+      let watered = false;
+      for (let dx = -4; dx <= 4 && !watered; dx += 1) for (let dz = -4; dz <= 4; dz += 1) if (this.world.get(x + dx, y, z + dz) === WATER) { watered = true; break; }
+      const planted = this.world.definition(x, y + 1, z).shape === "crop";
+      if (watered !== (id === TILLED_SOIL_WET)) { this.world.set(x, y, z, watered ? TILLED_SOIL_WET : TILLED_SOIL); this.dirtySinceSave = true; }
+      else if (!watered && !planted && roll < 0.2) { this.world.set(x, y, z, DIRT); this.dirtySinceSave = true; }
+    }
+  }
+
+  /** Removes a block that lost its footing, leaving its item behind in survival. */
+  private pop(x: number, y: number, z: number, definition: BlockDefinition, drop = true): void {
+    this.world.set(x, y, z, AIR);
+    if (drop && definition.drop !== null && this.mode === "survival") this.spawnItem(definition.drop.key, 1, 0, vec3(x + 0.5, y + 0.2, z + 0.5), 0, 0.3);
+  }
+
   private updateBlock(x: number, y: number, z: number): void {
     const id = this.world.get(x, y, z);
     if (id === AIR) return;
     const definition = blockById(id);
+    switch (definition.shape) {
+      case "crop": { const soil = this.world.get(x, y - 1, z); if (soil !== TILLED_SOIL && soil !== TILLED_SOIL_WET) this.pop(x, y, z, definition); return; }
+      case "door": {
+        const other = this.world.definition(x, definition.upper ? y - 1 : y + 1, z);
+        if (other.shape !== "door" || other.upper === definition.upper) { this.pop(x, y, z, definition, false); return; }
+        if (!definition.upper && !this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition);
+        return;
+      }
+      case "ladder": { const [dx, dz] = FACING_OFFSET[definition.facing]!; if (!isFullCube(this.world.definition(x + dx, y, z + dz))) this.pop(x, y, z, definition); return; }
+      case "bush": case "lantern": if (!this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition); return;
+      default: break;
+    }
+    if ((id === TILLED_SOIL || id === TILLED_SOIL_WET) && isFullCube(this.world.definition(x, y + 1, z))) { this.world.set(x, y, z, DIRT); return; }
     if (definition.key === "sand" || definition.key === "gravel") {
       const below = blockById(this.world.get(x, y - 1, z));
       if (y > 0 && (!below.solid || below.replaceable) && !below.solid) {
@@ -1736,6 +1875,42 @@ class Game implements CraftlandsGame {
       case "crafting": { placeInFront(CRAFTING_TABLE); this.give("oak_log", 8); this.give("cobblestone", 16); this.give("coal", 4); break; }
       case "furnace": { placeInFront(FURNACE); this.give("iron_ore", 4); this.give("coal", 4); this.give("cobblestone", 8); break; }
       case "chest": { placeInFront(CHEST); this.give("cobblestone", 8); break; }
+      case "homestead": {
+        // A flat yard south of camp with one of everything a homestead is built from, for QA and tests.
+        const ox = Math.floor(this.spawn.x);
+        const oz = Math.floor(this.spawn.z);
+        const ground = this.world.topSolid(ox, oz);
+        for (let dx = -6; dx <= 6; dx += 1) for (let dz = -10; dz <= 2; dz += 1) {
+          for (let dy = 1; dy <= 6; dy += 1) if (this.world.get(ox + dx, ground + dy, oz + dz) !== AIR) this.world.set(ox + dx, ground + dy, oz + dz, AIR);
+          this.world.set(ox + dx, ground, oz + dz, GRASS);
+          if (!this.world.isSolid(ox + dx, ground - 1, oz + dz)) this.world.set(ox + dx, ground - 1, oz + dz, DIRT);
+        }
+        const y = ground + 1;
+        // Field: a water channel with two tilled rows either side, sungrain at every stage.
+        for (let dz = -8; dz <= -5; dz += 1) {
+          this.world.set(ox - 4, ground, oz + dz, WATER);
+          for (const dx of [-6, -5, -3, -2]) { this.world.set(ox + dx, ground, oz + dz, TILLED_SOIL_WET); this.world.set(ox + dx, y, oz + dz, SUNGRAIN + ((dz + 8) & 3)); }
+        }
+        // Pen: a fence ring with a gap.
+        for (let dx = 2; dx <= 5; dx += 1) for (let dz = -8; dz <= -5; dz += 1) if ((dx === 2 || dx === 5 || dz === -8 || dz === -5) && !(dx === 2 && dz === -6)) this.world.set(ox + dx, y, oz + dz, OAK_FENCE);
+        // Porch: plank wall with a door, a lantern, a slab step, stairs up to a ladder tower.
+        for (let dx = -1; dx <= 1; dx += 1) for (let dy = 0; dy <= 2; dy += 1) this.world.set(ox + dx, y + dy, oz - 4, PLANKS);
+        this.world.set(ox, y, oz - 4, OAK_DOOR + 0);
+        this.world.set(ox, y + 1, oz - 4, OAK_DOOR + 8);
+        this.world.set(ox + 1, y, oz - 3, LANTERN);
+        this.world.set(ox - 2, y, oz - 3, OAK_SLAB);
+        this.world.set(ox - 2, y, oz - 2, OAK_STAIRS + 0);
+        this.world.set(ox + 3, y, oz - 2, OAK_STAIRS + 1);
+        this.world.set(ox + 4, y, oz - 2, PLANKS);
+        this.world.set(ox + 4, y + 1, oz - 2, OAK_SLAB + 1);
+        for (let dy = 0; dy <= 3; dy += 1) { this.world.set(ox + 3, y + dy, oz, STONE); this.world.set(ox + 2, y + dy, oz, LADDER + 1); }
+        this.world.set(ox - 3, y, oz - 2, DEWBERRY_BUSH_RIPE);
+        this.world.set(ox - 4, y, oz - 2, DEWBERRY_BUSH);
+        player.position = vec3(ox + 0.5, y, oz + 0.5);
+        player.yaw = 0; player.pitch = -0.12;
+        player.velocity = vec3(0, 0, 0);
+        break;
+      }
       case "mobs": { player.position = this.spawn; player.yaw = 0; player.pitch = 0; const x = Math.floor(this.spawn.x); const z = Math.floor(this.spawn.z) - 4; this.mobs.push(createMob(this.nextEntityId++, "snuffler", vec3(x + 0.5, this.world.topSolid(x, z) + 1, z + 0.5))); this.mobs.push(createMob(this.nextEntityId++, "gloomkin", vec3(x + 2.5, this.world.topSolid(x + 2, z) + 1, z + 0.5))); break; }
     }
     this.miningProgress = 0;

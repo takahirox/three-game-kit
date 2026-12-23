@@ -46,6 +46,27 @@ export const SAPLING = 40;
 export const CHEST = 41;
 export const BED = 42;
 export const SNOW_LAYER = 43;
+// Shaped building blocks keep one id per orientation so a chunk stays a plain Uint8 array.
+export const OAK_SLAB = 44;
+export const COBBLESTONE_SLAB = 46;
+export const STONE_BRICK_SLAB = 48;
+export const SANDSTONE_SLAB = 50;
+/** Stairs: base id + facing (0 north, 1 east, 2 south, 3 west); the tall half lies toward the facing. */
+export const OAK_STAIRS = 52;
+export const COBBLESTONE_STAIRS = 56;
+export const STONE_BRICK_STAIRS = 60;
+/** Doors: base id + facing + 4 when open + 8 for the upper half. */
+export const OAK_DOOR = 64;
+export const OAK_FENCE = 80;
+/** Ladders: base id + facing, where the facing points at the wall the ladder hangs on. */
+export const LADDER = 81;
+export const TILLED_SOIL = 85;
+export const TILLED_SOIL_WET = 86;
+/** Sungrain: base id + growth stage 0–3. */
+export const SUNGRAIN = 87;
+export const DEWBERRY_BUSH = 91;
+export const DEWBERRY_BUSH_RIPE = 92;
+export const LANTERN = 93;
 
 /** Atlas tile indices: a 16 × 16 grid of 16 px tiles (256 × 256 px), row-major. Rows 0–3 are blocks, 4–7 items, 8–11 mob skins. */
 export const TILE = Object.freeze({
@@ -53,11 +74,15 @@ export const TILE = Object.freeze({
   leaves: 16, glass: 17, diamondOre: 18, craftingTop: 19, craftingSide: 20, craftingFront: 21, furnaceSide: 22, furnaceFront: 23, furnaceFrontLit: 24, furnaceTop: 25, torch: 26, snow: 27, grassSideSnow: 28, sandstoneTop: 29, sandstoneSide: 30, bricks: 31,
   stoneBricks: 32, obsidian: 33, tallGrass: 34, dandelion: 35, poppy: 36, wool: 37, mossyCobblestone: 38, cactusSide: 39, cactusTop: 40, deadBush: 41, birchLogSide: 42, birchLogTop: 43, birchLeaves: 44, glowstone: 45, bookshelf: 46, ice: 47,
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
+  doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205,
   clay: 48, sapling: 49, crack0: 50, crack1: 51, crack2: 52, crack3: 53, crack4: 54, crack5: 55, crack6: 56, crack7: 57, crack8: 58, crack9: 59, sun: 60, moon: 61, cloud: 62, arm: 63,
 });
 
-export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "none";
-export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab";
+export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "none";
+export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern";
+/** 0 north (−z), 1 east (+x), 2 south (+z), 3 west (−x). */
+export type Facing = 0 | 1 | 2 | 3;
+export const FACING_OFFSET: readonly (readonly [number, number])[] = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
 export type Tint = "none" | "grass" | "foliage" | "amber";
 
 export interface BlockDefinition {
@@ -89,6 +114,18 @@ export interface BlockDefinition {
   /** Height of slab-shaped blocks in block units. */
   readonly slabHeight: number;
   readonly sound: "stone" | "grass" | "gravel" | "sand" | "wood" | "cloth" | "glass" | "snow" | "none";
+  /** Key of the item that places this block; orientation and growth variants share their base block's item. */
+  readonly item: string;
+  readonly facing: Facing;
+  /** Upper slab, or the upper half of a door. */
+  readonly upper: boolean;
+  readonly open: boolean;
+  /** Growth stage of crops (0 sprout – 3 ripe). */
+  readonly stage: number;
+  /** Full cube this slab becomes when a second slab is laid on it. */
+  readonly doubled: string | null;
+  /** Flat icon tile for blocks that are not drawn as a box in the pack. */
+  readonly icon: number;
 }
 
 interface BlockOptions {
@@ -114,11 +151,18 @@ interface BlockOptions {
   readonly replaceable?: boolean;
   readonly slabHeight?: number;
   readonly sound?: BlockDefinition["sound"];
+  readonly item?: string;
+  readonly facing?: Facing;
+  readonly upper?: boolean;
+  readonly open?: boolean;
+  readonly stage?: number;
+  readonly doubled?: string;
+  readonly icon?: number;
 }
 
 function block(id: number, key: string, name: string, options: BlockOptions): BlockDefinition {
   const opaque = options.opaque ?? true;
-  const dropKey = options.drop === undefined ? key : options.drop;
+  const dropKey = options.drop === undefined ? options.item ?? key : options.drop;
   const [min, max] = options.dropCount ?? [1, 1];
   const side = options.side ?? options.top;
   return Object.freeze({
@@ -143,8 +187,38 @@ function block(id: number, key: string, name: string, options: BlockOptions): Bl
     replaceable: options.replaceable ?? false,
     slabHeight: options.slabHeight ?? 0.5,
     sound: options.sound ?? "stone",
+    item: options.item ?? key,
+    facing: options.facing ?? 0,
+    upper: options.upper ?? false,
+    open: options.open ?? false,
+    stage: options.stage ?? 0,
+    doubled: options.doubled ?? null,
+    icon: options.icon ?? side,
   });
 }
+
+const FACING_NAME = ["north", "east", "south", "west"] as const;
+
+function slabPair(id: number, key: string, name: string, doubled: string, options: BlockOptions): BlockDefinition[] {
+  const shared: BlockOptions = { ...options, opaque: false, shape: "slab", lightFilter: 0, doubled };
+  return [block(id, key, name, shared), block(id + 1, `${key}_top`, name, { ...shared, item: key, upper: true })];
+}
+
+function stairSet(id: number, key: string, name: string, options: BlockOptions): BlockDefinition[] {
+  return FACING_NAME.map((facing, index) => block(id + index, index === 0 ? key : `${key}_${facing}`, name, { ...options, opaque: false, shape: "stairs", lightFilter: 0, item: key, facing: index as Facing }));
+}
+
+function doorSet(id: number, key: string, name: string, options: BlockOptions): BlockDefinition[] {
+  const result: BlockDefinition[] = [];
+  for (let variant = 0; variant < 16; variant += 1) {
+    const facing = (variant & 3) as Facing;
+    const open = (variant & 4) !== 0;
+    const upper = (variant & 8) !== 0;
+    result.push(block(id + variant, variant === 0 ? key : `${key}_${FACING_NAME[facing]}${open ? "_open" : ""}${upper ? "_upper" : ""}`, name, { ...options, opaque: false, shape: "door", lightFilter: 0, item: key, facing, open, upper, top: upper ? TILE.doorUpper : TILE.doorLower, icon: TILE.doorIcon }));
+  }
+  return result;
+}
+
 
 const DEFINITIONS: readonly BlockDefinition[] = [
   block(AIR, "air", "Air", { solid: false, opaque: false, hardness: Infinity, drop: null, top: 0, color: 0x000000, replaceable: true, sound: "none" }),
@@ -174,7 +248,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(BRICKS, "bricks", "Bricks", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.bricks, color: 0x976654 }),
   block(STONE_BRICKS, "stone_bricks", "Stone Bricks", { hardness: 1.5, tool: "pickaxe", tier: 1, top: TILE.stoneBricks, color: 0x7a7a7a }),
   block(OBSIDIAN, "obsidian", "Obsidian", { hardness: 50, tool: "pickaxe", tier: 4, top: TILE.obsidian, color: 0x14121e }),
-  block(TALL_GRASS, "short_grass", "Grass", { solid: false, opaque: false, shape: "cross", hardness: 0, drop: null, top: TILE.tallGrass, tint: "grass", color: 0x6faa3a, replaceable: true, sound: "grass" }),
+  block(TALL_GRASS, "short_grass", "Grass", { solid: false, opaque: false, shape: "cross", hardness: 0, drop: null, bonus: { key: "sungrain_seeds", chance: 0.14 }, top: TILE.tallGrass, tint: "grass", color: 0x6faa3a, replaceable: true, sound: "grass" }),
   block(DANDELION, "dandelion", "Dandelion", { solid: false, opaque: false, shape: "cross", hardness: 0, top: TILE.dandelion, color: 0xffec4f, sound: "grass" }),
   block(POPPY, "poppy", "Poppy", { solid: false, opaque: false, shape: "cross", hardness: 0, top: TILE.poppy, color: 0xe03030, sound: "grass" }),
   block(WOOL, "white_wool", "White Wool", { hardness: 0.8, top: TILE.wool, color: 0xe9ecec, sound: "cloth" }),
@@ -190,6 +264,22 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(SAPLING, "sapling", "Oak Sapling", { solid: false, opaque: false, shape: "cross", hardness: 0, top: TILE.sapling, color: 0x4f8a2a, sound: "grass" }),
   block(BED, "bed", "Bed", { opaque: false, shape: "slab", hardness: 0.2, top: TILE.bedTop, side: TILE.bedSide, bottom: TILE.planks, color: 0xb02e26, sound: "wood" }),
   block(SNOW_LAYER, "snow", "Snow", { solid: false, opaque: false, shape: "slab", slabHeight: 0.125, hardness: 0.1, tool: "shovel", drop: "snowball", top: TILE.snow, color: 0xf4fbfb, replaceable: true, sound: "snow" }),
+  ...slabPair(OAK_SLAB, "oak_slab", "Oak Slab", "planks", { hardness: 2, tool: "axe", top: TILE.planks, color: 0xc8955a, sound: "wood" }),
+  ...slabPair(COBBLESTONE_SLAB, "cobblestone_slab", "Cobblestone Slab", "cobblestone", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.cobblestone, color: 0x7a7a7a }),
+  ...slabPair(STONE_BRICK_SLAB, "stone_brick_slab", "Stone Brick Slab", "stone_bricks", { hardness: 1.5, tool: "pickaxe", tier: 1, top: TILE.stoneBricks, color: 0x7a7a7a }),
+  ...slabPair(SANDSTONE_SLAB, "sandstone_slab", "Sandstone Slab", "sandstone", { hardness: 0.8, tool: "pickaxe", tier: 1, top: TILE.sandstoneTop, side: TILE.sandstoneSide, bottom: TILE.sandstoneTop, color: 0xd9cfa0 }),
+  ...stairSet(OAK_STAIRS, "oak_stairs", "Oak Stairs", { hardness: 2, tool: "axe", top: TILE.planks, color: 0xc8955a, sound: "wood" }),
+  ...stairSet(COBBLESTONE_STAIRS, "cobblestone_stairs", "Cobblestone Stairs", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.cobblestone, color: 0x7a7a7a }),
+  ...stairSet(STONE_BRICK_STAIRS, "stone_brick_stairs", "Stone Brick Stairs", { hardness: 1.5, tool: "pickaxe", tier: 1, top: TILE.stoneBricks, color: 0x7a7a7a }),
+  ...doorSet(OAK_DOOR, "oak_door", "Oak Door", { hardness: 3, tool: "axe", top: TILE.doorLower, color: 0xc8955a, sound: "wood" }),
+  block(OAK_FENCE, "oak_fence", "Oak Fence", { opaque: false, shape: "fence", lightFilter: 0, hardness: 2, tool: "axe", top: TILE.planks, color: 0xc8955a, sound: "wood" }),
+  ...FACING_NAME.map((facing, index) => block(LADDER + index, index === 0 ? "ladder" : `ladder_${facing}`, "Ladder", { solid: false, opaque: false, shape: "ladder", hardness: 0.4, tool: "axe", top: TILE.ladder, color: 0xc8955a, sound: "wood", item: "ladder", facing: index as Facing })),
+  block(TILLED_SOIL, "tilled_soil", "Tilled Soil", { opaque: false, shape: "slab", slabHeight: 15 / 16, lightFilter: 15, hardness: 0.6, tool: "shovel", drop: "dirt", top: TILE.tilledSoil, side: TILE.dirt, bottom: TILE.dirt, color: 0x9a5a3c, sound: "gravel" }),
+  block(TILLED_SOIL_WET, "tilled_soil_wet", "Tilled Soil", { opaque: false, shape: "slab", slabHeight: 15 / 16, lightFilter: 15, hardness: 0.6, tool: "shovel", drop: "dirt", top: TILE.tilledSoilWet, side: TILE.dirt, bottom: TILE.dirt, color: 0x6e3f2c, sound: "gravel", item: "tilled_soil" }),
+  ...[TILE.sungrain0, TILE.sungrain1, TILE.sungrain2, TILE.sungrain3].map((tile, stage) => block(SUNGRAIN + stage, stage === 0 ? "sungrain_crop" : `sungrain_crop_${stage}`, "Sungrain", { solid: false, opaque: false, shape: "crop", hardness: 0, drop: "sungrain_seeds", top: tile, color: 0xe8b84a, sound: "grass", item: "sungrain_seeds", stage })),
+  block(DEWBERRY_BUSH, "dewberry_bush", "Dewberry Bush", { opaque: false, shape: "bush", lightFilter: 1, hardness: 0.3, top: TILE.dewberryBush, tint: "foliage", color: 0x3f9a5a, sound: "grass" }),
+  block(DEWBERRY_BUSH_RIPE, "dewberry_bush_ripe", "Dewberry Bush", { opaque: false, shape: "bush", lightFilter: 1, hardness: 0.3, top: TILE.dewberryBushRipe, tint: "foliage", color: 0x3f9a5a, sound: "grass", item: "dewberry_bush" }),
+  block(LANTERN, "lantern", "Lantern", { opaque: false, shape: "lantern", lightFilter: 0, light: 15, hardness: 0.5, top: TILE.lanternTop, side: TILE.lanternSide, color: 0xf2b84a, sound: "glass" }),
   block(CHEST, "chest", "Chest", { opaque: false, hardness: 2.5, tool: "axe", top: TILE.chestTop, side: TILE.chestSide, bottom: TILE.chestTop, front: TILE.chestFront, color: 0x9a6e34, sound: "wood" }),
 ];
 
@@ -208,6 +298,11 @@ export function blockById(id: number): BlockDefinition {
 
 export function blockByKey(key: string): BlockDefinition | undefined {
   return BY_KEY.get(key);
+}
+
+/** True for solid blocks that fill their whole cell: the only ones plants, torches and ladders can lean on. */
+export function isFullCube(definition: BlockDefinition): boolean {
+  return definition.solid && definition.shape === "cube";
 }
 
 export function isOpaqueId(id: number): boolean {

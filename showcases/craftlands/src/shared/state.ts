@@ -10,7 +10,7 @@ export type Action =
   | "jump" | "jump-end" | "attack-start" | "attack-end" | "use-start" | "use-end" | "sprint-start" | "sprint-end" | "sneak-start" | "sneak-end"
   | "select-1" | "select-2" | "select-3" | "select-4" | "select-5" | "select-6" | "select-7" | "select-8" | "select-9"
   | "next-slot" | "previous-slot" | "drop" | "inventory" | "escape" | "start" | "continue" | "respawn" | "save" | "quit" | "toggle-perspective" | "toggle-debug" | "toggle-hud" | "chat" | "fly-toggle";
-export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs";
+export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs" | "homestead";
 
 export interface HeldInput { readonly attack: boolean; readonly use: boolean; readonly sprint: boolean; readonly sneak: boolean; readonly jump: boolean; }
 export interface MoveInput { readonly x: number; readonly z: number; }
@@ -136,6 +136,13 @@ export const TUNING = Object.freeze({
   height: 1.8,
   sneakHeight: 1.5,
   eyeHeight: 1.62,
+  /** Ledges up to this height are climbed without jumping (slabs, stairs, tilled soil). */
+  stepHeight: 0.6,
+  ladderSpeed: 2.4,
+  /** Chance per random tick that sungrain advances a stage, on watered and on dry soil. */
+  cropGrowthWet: 0.22,
+  cropGrowthDry: 0.08,
+  bushGrowth: 0.1,
   sneakEyeHeight: 1.27,
   walkSpeed: 4.317,
   sprintSpeed: 5.612,

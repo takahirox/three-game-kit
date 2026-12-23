@@ -9,7 +9,8 @@ import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
 import { TUNING } from "../shared/state.js";
 import type { Vec3, World } from "../shared/world.js";
 import { ATLAS_SIZE, paintAtlas, tileUv } from "./atlas.js";
-import { meshChunk, type ChunkGeometry } from "./mesher.js";
+import { meshChunk, type ChunkGeometry, hasModel, meshBlockModel } from "./mesher.js";
+import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
 import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
@@ -106,6 +107,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly handCamera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.05, 10);
   private readonly handBlock: THREE.Mesh;
   private readonly handBlockGeometry: THREE.BoxGeometry;
+  private handModel: THREE.BufferGeometry | null = null;
   private readonly handItem: THREE.Mesh;
   private readonly handItemGeometry: THREE.PlaneGeometry;
   private readonly handArm: THREE.Mesh;
@@ -295,6 +297,19 @@ class Renderer implements CraftlandsRenderer {
     attribute.needsUpdate = true;
   }
 
+  /** A block's own shape (slab, stairs, fence, lantern …) as a small prop mesh, `size` blocks across. */
+  private modelGeometry(block: BlockDefinition, size: number): THREE.BufferGeometry {
+    const tint: readonly [number, number, number] = block.tint === "grass" ? [0.61, 0.82, 0.35] : block.tint === "foliage" ? [0.44, 0.75, 0.29] : block.tint === "amber" ? [0.93, 0.6, 0.22] : [1, 1, 1];
+    const data = meshBlockModel(block, tileUv, tint);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
+    geometry.setAttribute("uv", new THREE.BufferAttribute(data.uvs, 2));
+    geometry.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
+    geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
+    geometry.scale(size, size, size);
+    return geometry;
+  }
+
   /** Tiles and per-face shading for a block-shaped prop; turf and leaves pick up a representative tint. */
   private paintBlockGeometry(geometry: THREE.BoxGeometry, block: BlockDefinition): void {
     const t = block.tiles;
@@ -422,12 +437,18 @@ class Renderer implements CraftlandsRenderer {
     this.handBlock.visible = false;
     this.handItem.visible = false;
     this.handArm.visible = false;
-    if (block !== undefined && block.id !== AIR && (block.shape === "cube" || block.shape === "slab")) {
+    if (this.handModel !== null) { this.handModel.dispose(); this.handModel = null; }
+    if (block !== undefined && block.id !== AIR && block.shape === "cube" && item?.block === block) {
       this.paintBlockGeometry(this.handBlockGeometry, block);
+      this.handBlock.geometry = this.handBlockGeometry;
       this.handBlock.visible = true;
-    } else if (block !== undefined && block.id !== AIR) {
-      // Plants and torches are held as flat sprites of their own tile.
-      this.setPlaneTile(this.handItemGeometry, block.tiles.top);
+    } else if (block !== undefined && block.id !== AIR && hasModel(block) && item?.block === block) {
+      this.handModel = this.modelGeometry(block, 0.4);
+      this.handBlock.geometry = this.handModel;
+      this.handBlock.visible = true;
+    } else if (block !== undefined && block.id !== AIR && item?.block === block) {
+      // Plants, torches, doors and ladders are held as flat sprites of their own tile.
+      this.setPlaneTile(this.handItemGeometry, block.shape === "door" ? block.icon : block.tiles.top);
       const tint = block.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1];
       this.paintGeometry(this.handItemGeometry, tint[0]!, tint[1]!, tint[2]!);
       this.handItem.visible = true;
@@ -467,8 +488,12 @@ class Renderer implements CraftlandsRenderer {
     const playing = snapshot.phase === "playing" && snapshot.screen === "none";
     this.highlight.visible = target !== null && snapshot.phase === "playing";
     if (target !== null) {
-      this.highlight.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5);
+      // The outline and the crack overlay hug the block's own shape: half height on a slab, a slim post on a fence.
+      const bounds = this.world === null ? ([0, 0, 0, 1, 1, 1] as const) : boundsOf(this.world.selectionAt(target.x, target.y, target.z));
+      this.highlight.position.set(target.x + (bounds[0] + bounds[3]) / 2, target.y + (bounds[1] + bounds[4]) / 2, target.z + (bounds[2] + bounds[5]) / 2);
+      this.highlight.scale.set(bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]);
       this.crack.position.copy(this.highlight.position);
+      this.crack.scale.copy(this.highlight.scale);
     }
     const progress = snapshot.mining.progress;
     this.crack.visible = progress > 0 && target !== null;
@@ -518,13 +543,15 @@ class Renderer implements CraftlandsRenderer {
         const definition = itemByKey(item.key);
         const group = new THREE.Group();
         let geometry: THREE.BufferGeometry;
-        if (block !== undefined && (block.shape === "cube" || block.shape === "slab")) {
+        if (block !== undefined && block.shape === "cube" && definition?.block === block) {
           const box = new THREE.BoxGeometry(0.25, 0.25, 0.25);
           this.paintBlockGeometry(box, block);
           geometry = box;
+        } else if (block !== undefined && hasModel(block) && definition?.block === block) {
+          geometry = this.modelGeometry(block, 0.25);
         } else {
           const plane = new THREE.PlaneGeometry(0.3, 0.3);
-          this.setPlaneTile(plane, definition?.tile ?? block?.tiles.top ?? 0);
+          this.setPlaneTile(plane, block !== undefined && block.shape !== "door" && definition?.block === block ? block.tiles.top : definition?.tile ?? 0);
           const tint = block?.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1];
           this.paintGeometry(plane, tint[0]!, tint[1]!, tint[2]!);
           geometry = plane;
