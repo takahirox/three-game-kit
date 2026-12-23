@@ -2179,3 +2179,48 @@ test("Craftlands hearth and shears: a cookfire cooks four things at once without
   expect(lifted.shorn).toEqual({ gone: true, leaves: 1 });
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands mending: two worn tools of a kind laid on the grid make one, keeping the better edge", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // Two stone picks (131 uses new): one with 31 left and a Keen edge, one with 41 left. Together with a twentieth of a new one: 78 left.
+  const mended = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    game().give("stone_pickaxe", 1, (2 << 16) | 100); game().give("stone_pickaxe", 1, 90); game().give("stone_pickaxe", 1); game().give("stone_axe", 1, 50); game().advance(0.1);
+    game().press("inventory"); game().advance(0.2);
+    const slot = (damage: number, key = "stone_pickaxe") => game().snapshot().inventory.findIndex((stack) => stack?.key === key && stack.damage === damage);
+    const lay = (from: number, cell: number) => { game().clickSlot("inventory", from, "left"); game().clickSlot("craft", cell, "left"); game().advance(0.05); };
+    const lift = (cell: number) => { game().clickSlot("craft", cell, "left", true); game().advance(0.05); };
+    // A worn pick beside a worn axe is nothing; so is a single pick.
+    lay(slot((2 << 16) | 100), 0);
+    const alone = game().snapshot().craftResult;
+    lay(slot(50, "stone_axe"), 1);
+    const mixed = game().snapshot().craftResult;
+    lift(1);
+    lay(slot(90), 1);
+    const offered = game().snapshot().craftResult;
+    game().clickSlot("craft-result", 0, "left", true); game().advance(0.1);
+    const picks = game().snapshot().inventory.filter((stack) => stack?.key === "stone_pickaxe").map((stack) => stack!.damage).sort((a, b) => a - b);
+    const left = game().snapshot().craftResult;
+    // Two whole ones are left alone.
+    game().give("stone_pickaxe", 1); game().advance(0.05);
+    const whole = game().snapshot().inventory.map((stack, index) => (stack?.key === "stone_pickaxe" && stack.damage === 0 ? index : -1)).filter((index) => index >= 0);
+    lay(whole[0]!, 0); lay(whole[1]!, 1);
+    const unworn = game().snapshot().craftResult;
+    return { alone, mixed, offered, picks, left, unworn, events: game().events().filter((event) => event.kind === "mended").map((event) => `${event.subject}:${event.value}`), milestone: game().snapshot().milestones.includes("mended") };
+  });
+  expect(mended.alone).toBeNull();
+  expect(mended.mixed).toBeNull();
+  expect(mended.offered).toEqual({ key: "stone_pickaxe", count: 1, damage: (2 << 16) | 53 });
+  expect(mended.picks).toEqual([0, (2 << 16) | 53]);
+  expect(mended.left).toBeNull();
+  expect(mended.unworn).toBeNull();
+  expect(mended.events).toEqual(["stone_pickaxe:53"]);
+  expect(mended.milestone).toBe(true);
+  expect(pageErrors).toEqual([]);
+});

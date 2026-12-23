@@ -43,7 +43,7 @@ export interface CraftlandsHandle {
   writeSign(text: string): boolean;
   trade(index: number, all?: boolean): boolean;
   command(text: string): void;
-  give(key: string, count: number): void;
+  give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
   setOption(key: "distance" | "fov" | "sensitivity" | "volume", value: number): void;
   advance(seconds: number): number;
@@ -904,6 +904,7 @@ function wireSounds(target: CraftlandsGame): void {
       case "xp": playSound("orb", 0.5, pitch(tick, 0.25)); break;
       case "level-up": playSound("levelup", 0.8, 1); break;
       case "crafted": playSound("click", 0.6, 1); break;
+      case "mended": playSound("hit.stone", 0.5, 1.6); playSound("click", 0.6, 1.2); break;
       case "attack": playSound("punch", 0.9, pitch(tick, 0.1)); break;
       case "mob-hurt": playSound(`mob.${event.subject ?? "snuffler"}`, 0.9, 0.8, mobAt(event.value)); break;
       case "mob-killed": playSound(`mob.${event.subject ?? "snuffler"}`, 0.9, 0.6); break;
@@ -1159,7 +1160,7 @@ const handle: CraftlandsHandle = Object.freeze({
   writeSign(text: string) { const done = game?.writeSign(text) ?? false; stepTestFrame(); return done; },
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   command(text: string) { game?.command(text); },
-  give(key: string, count: number) { game?.give(key, count); },
+  give(key: string, count: number, damage?: number) { game?.give(key, count, damage); },
   setMode(next: GameMode) { game?.setMode(next); },
   setOption(key: keyof Options, value: number) { options[key] = value; applyOptions(); stepTestFrame(); },
   advance(seconds: number) { padControls?.poll(seconds); const steps = game?.advance(seconds) ?? 0; renderNow(); return steps; },

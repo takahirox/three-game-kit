@@ -25,7 +25,7 @@ import { planAmberwork } from "./shared/amberwork.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
-import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
+import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
@@ -84,6 +84,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "stonefall", title: "Stonefall", description: "Bring a stonewake down and take its heart", item: "wakeheart" },
   { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
   { id: "sign", title: "Wayside Words", description: "Plant a signpost and write on it", item: "*sign", icon: "signpost" },
+  { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
@@ -120,7 +121,8 @@ export interface CraftlandsGame {
   /** Makes one of the open peddler's swaps (as many times as the pack covers with `all`); false if it cannot be made. */
   trade(index: number, all?: boolean): boolean;
   command(text: string): void;
-  give(key: string, count: number): void;
+  /** Puts things in the pack; `damage` is a tool's packed wear and edge, for setting up worn or honed ones. */
+  give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
   setSimulationDistance(chunks: number): void;
   loadScenario(id: Scenario): void;
@@ -327,6 +329,8 @@ class Game implements CraftlandsGame {
   private readonly craft = new Container(9);
   private craftSize = 2;
   private craftResult: SlotValue = null;
+  /** True while the result on offer is two worn tools made into one, not a recipe. */
+  private craftMends = false;
   private furnacePos: Vec3 | null = null;
   private items: ItemEntity[] = [];
   private quills: Quill[] = [];
@@ -2869,7 +2873,25 @@ class Game implements CraftlandsGame {
     const grid: (string | null)[] = [];
     for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) grid.push(this.craft.get(y * 3 + x)?.key ?? null);
     const recipe = matchRecipe(grid, size);
-    this.craftResult = recipe === null ? null : stack(recipe.result.key, recipe.result.count);
+    this.craftResult = recipe === null ? this.mendResult() : stack(recipe.result.key, recipe.result.count);
+    this.craftMends = recipe === null && this.craftResult !== null;
+  }
+
+  /**
+   * Two worn tools (or pieces of armour) of one kind laid on the grid make one: what use is left in each is
+   * added together with a twentieth of a new one's, and the better of their two edges is kept.
+   */
+  private mendResult(): SlotValue {
+    const laid: NonNullable<SlotValue>[] = [];
+    for (let index = 0; index < 9; index += 1) { const slot = this.craft.get(index); if (slot !== null) laid.push(slot); }
+    const [first, second] = laid;
+    if (laid.length !== 2 || first === undefined || second === undefined || first.key !== second.key || first.count !== 1 || second.count !== 1) return null;
+    const tool = itemByKey(first.key)?.tool;
+    if (tool === null || tool === undefined || tool.durability <= 0) return null;
+    // Two whole ones would only lose one of them.
+    if (wearOf(first.damage) === 0 && wearOf(second.damage) === 0) return null;
+    const left = (tool.durability - wearOf(first.damage)) + (tool.durability - wearOf(second.damage)) + Math.floor(tool.durability / 20);
+    return stack(first.key, 1, withGrade(Math.max(0, tool.durability - left), Math.max(gradeOf(first.damage), gradeOf(second.damage))));
   }
 
   private consumeCraftGrid(): void {
@@ -3027,13 +3049,15 @@ class Game implements CraftlandsGame {
       if (this.craftResult === null) return;
       const craftOnce = (): boolean => {
         if (this.craftResult === null) return false;
-        if (shift) { const leftover = this.inventory.add(this.craftResult.key, this.craftResult.count, HOTBAR); if (leftover > 0) return false; }
+        const mended = this.craftMends;
+        if (shift) { const leftover = this.inventory.add(this.craftResult.key, this.craftResult.count, HOTBAR, this.craftResult.damage); if (leftover > 0) return false; }
         else if (this.cursor === null) this.cursor = this.craftResult;
         else if (sameItem(this.cursor, this.craftResult) && this.cursor.count + this.craftResult.count <= (itemByKey(this.cursor.key)?.maxStack ?? 64)) this.cursor = stack(this.cursor.key, this.cursor.count + this.craftResult.count);
         else return false;
         this.consumeCraftGrid();
         this.stats.crafted += 1;
-        this.emit("crafted", this.craftResult.key, this.craftResult.count);
+        if (mended) { this.pendingObtained.add("*mended"); this.emit("mended", this.craftResult.key, wearOf(this.craftResult.damage)); }
+        else this.emit("crafted", this.craftResult.key, this.craftResult.count);
         this.updateCraftResult();
         return true;
       };
@@ -3154,9 +3178,9 @@ class Game implements CraftlandsGame {
     if (this.screen === "chat") this.closeScreen();
   }
 
-  give(key: string, count: number): void {
+  give(key: string, count: number, damage = 0): void {
     if (this.isDisposed || itemByKey(key) === undefined) return;
-    const leftover = this.inventory.add(key, count, HOTBAR);
+    const leftover = this.inventory.add(key, count, HOTBAR, Number.isSafeInteger(damage) && damage > 0 ? damage : 0);
     if (leftover > 0) this.spawnItem(key, leftover, 0, this.eyePosition(), this.player.yaw, 1);
     this.dirtySinceSave = true;
     this.emit("gave", key, count - leftover);
