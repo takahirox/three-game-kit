@@ -69,6 +69,8 @@ export interface MobSnapshot {
   readonly young: boolean;
   /** A tuftram clipped of its fleece, until it grows back. */
   readonly shorn: boolean;
+  /** A loper wearing a riding pad. */
+  readonly saddled: boolean;
   /** Fed and looking for another of its kind. */
   readonly fond: boolean;
 }
@@ -127,6 +129,8 @@ export interface CraftlandsSnapshot {
   readonly skiffs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly yaw: number }>[];
   /** Id of the skiff the wayfarer is sitting in, if any. */
   readonly riding: number | null;
+  /** Id of the loper the wayfarer is riding, if any. */
+  readonly mount: number | null;
   readonly quills: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly velocity: Vec3; readonly stuck: boolean }>[];
   readonly mobs: readonly MobSnapshot[];
   readonly eating: number;

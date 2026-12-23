@@ -1212,6 +1212,8 @@ class Renderer implements CraftlandsRenderer {
           this.camera.rotation.set(-this.pitch, this.yaw + Math.PI, 0);
         }
       }
+      // The sky is a small box drawn round the camera itself: left at the wayfarer's eye, a third-person or title camera would stand outside it.
+      this.skyDome.position.copy(this.camera.position);
       this.handBlock.position.set(0.56 + bobX, -0.52 + bobY - swingAngle * 0.35 - eat, -0.9 - swingAngle * 0.1);
       this.handBlock.rotation.set(0.1 - swingAngle * 0.9, -0.6 - swingAngle * 0.4, 0.05);
       // A drawn bow comes up toward the eye line and tips upright.
@@ -1233,7 +1235,7 @@ class Renderer implements CraftlandsRenderer {
           this.flames.emit(1, { position: { x: torch.x, y: torch.y, z: torch.z }, color: (this.frameCount % 6 === 0) ? 0xffd14a : 0x555555, seed: (this.frameCount * 7 + Math.floor(torch.x) * 13 + Math.floor(torch.z) * 31) >>> 0 });
         }
       }
-      this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks, seatYaw: snapshot.riding === null ? null : snapshot.skiffs.find((skiff) => skiff.id === snapshot.riding)?.yaw ?? null, armor: snapshot.armor.map((slot) => armorOf(slot?.key)?.material ?? null) } : null);
+      this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks, seatYaw: snapshot.mount !== null ? snapshot.mobs.find((mob) => mob.id === snapshot.mount)?.yaw ?? null : snapshot.riding === null ? null : snapshot.skiffs.find((skiff) => skiff.id === snapshot.riding)?.yaw ?? null, astride: snapshot.mount !== null, armor: snapshot.armor.map((slot) => armorOf(slot?.key)?.material ?? null) } : null);
       this.highlight.visible = this.highlight.visible && snapshot.phase === "playing";
     }
     this.renderShadows();

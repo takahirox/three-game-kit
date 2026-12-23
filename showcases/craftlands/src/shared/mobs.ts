@@ -8,7 +8,7 @@ import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
 import { HEIGHT } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -52,6 +52,7 @@ export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.
   snuffler: define("snuffler", "Snuffler", { halfWidth: 0.35, height: 0.8, eyeHeight: 0.6, maxHealth: 8, speed: 1.9, hostile: false, drops: [{ key: "raw_shank", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "dewberries" }),
   tuftram: define("tuftram", "Tuftram", { halfWidth: 0.45, height: 1.35, eyeHeight: 1.15, maxHealth: 10, speed: 1.5, hostile: false, drops: [{ key: "raw_rib", min: 1, max: 2 }, { key: "white_wool", min: 1, max: 1 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "sungrain" }),
   pipwing: define("pipwing", "Pipwing", { halfWidth: 0.2, height: 0.8, eyeHeight: 0.7, maxHealth: 4, speed: 1.7, hostile: false, drops: [{ key: "raw_fowl", min: 1, max: 1 }, { key: "feather", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "seeds" }),
+  loper: define("loper", "Loper", { halfWidth: 0.42, height: 1.6, eyeHeight: 1.5, maxHealth: 24, speed: 1.8, hostile: false, drops: [{ key: "hide", min: 0, max: 2 }], xp: 3, attackDamage: 0, attackReach: 0, favourite: "apple" }),
   peddler: define("peddler", "Peddler", { halfWidth: 0.3, height: 1.7, eyeHeight: 1.45, maxHealth: 20, speed: 0.9, hostile: false, drops: [], xp: 0, attackDamage: 0, attackReach: 0, favourite: null, steadfast: true }),
   finlet: define("finlet", "Finlet", { halfWidth: 0.2, height: 0.3, eyeHeight: 0.15, maxHealth: 3, speed: 1.5, hostile: false, drops: [{ key: "raw_finlet", min: 1, max: 1 }], xp: 1, attackDamage: 0, attackReach: 0, favourite: null, aquatic: true }),
   gloomkin: define("gloomkin", "Gloomkin", { halfWidth: 0.35, height: 1.7, eyeHeight: 1.35, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "amber_shard", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6, favourite: null }),
@@ -98,6 +99,8 @@ export interface Mob {
   panicTicks: number;
   /** Fed or born under the wayfarer's care: never thins out with distance. */
   kept: boolean;
+  /** A loper wearing a riding pad will carry the wayfarer. */
+  saddled: boolean;
   /** Counts down while a shorn tuftram's fleece grows back; 0 when it is in full fleece. */
   shornTicks: number;
   /** Ticks until a grown pipwing next leaves an egg. */
@@ -143,7 +146,15 @@ export interface MobWorldContext {
   readonly player: PlayerView;
   /** Deterministic 0–1 roll for this tick and salt. */
   rng(salt: number): number;
+  /** The wayfarer in the saddle, if they are riding: which creature, where they face, and what they ask of it. */
+  readonly rider?: Readonly<{ readonly mobId: number; readonly yaw: number; readonly forward: number; readonly strafe: number; readonly jump: boolean }> | null;
 }
+
+/** A ridden loper's pace flat out, sideways and backing up, and the spring in its leap (a block and a half and a bit). */
+export const RIDE_SPEED = 8.2;
+const RIDE_SIDE_SPEED = 2.6;
+const RIDE_BACK_SPEED = 2.2;
+const RIDE_JUMP_SPEED = 10.4;
 
 export type MobRng = (tick: number, salt: number) => number;
 
@@ -165,6 +176,7 @@ export const SLAM_WINDUP = 36;
 export const SLAM_RADIUS = 5.5;
 const PASSIVE_CAP = 12;
 const AQUATIC_CAP = 8;
+const LOPER_CAP = 2;
 const HOSTILE_CAP = 10;
 
 export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
@@ -197,6 +209,7 @@ export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
     panicTicks: 0,
     kept: false,
     shornTicks: 0,
+    saddled: false,
     layTicks: 7200 + (id * 2654435761 >>> 0) % 7200,
     drift: 0,
     home: null,
@@ -323,7 +336,18 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     let wishZ = 0;
     let exploded = false;
     const chasing = definition.hostile && player.alive && !player.creative && distance <= (definition.boss ? BOSS_CHASE_RANGE : CHASE_RANGE);
-    if (chasing) {
+    const rider = context.rider !== undefined && context.rider !== null && context.rider.mobId === mob.id ? context.rider : null;
+    if (rider !== null) {
+      // Under the saddle it goes where it is pointed: no wandering, no bolting, no balking at edges.
+      mob.panicTicks = 0; mob.fondTicks = 0;
+      mob.yaw = rider.yaw; mob.wanderYaw = rider.yaw; mob.headYaw = rider.yaw; mob.headPitch = 0;
+      const ahead = rider.forward >= 0 ? rider.forward * RIDE_SPEED : rider.forward * RIDE_BACK_SPEED;
+      const across = rider.strafe * RIDE_SIDE_SPEED;
+      wishX = -Math.sin(mob.yaw) * ahead + Math.cos(mob.yaw) * across;
+      wishZ = -Math.cos(mob.yaw) * ahead - Math.sin(mob.yaw) * across;
+      mob.moving = Math.hypot(wishX, wishZ) > 0.05;
+      mob.wanderTicks = 60;
+    } else if (chasing) {
       mob.yaw = Math.atan2(-dx, -dz);
       mob.headYaw = mob.yaw;
       mob.headPitch = Math.max(-0.8, Math.min(0.8, Math.atan2(player.eye.y - (mob.position.y + definition.eyeHeight), Math.max(0.01, horizontal))));
@@ -537,7 +561,9 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       vy -= gravity * dt;
       if (vy < -TERMINAL) vy = -TERMINAL;
     }
-    const resolved = moveWithCollision(world, mob.position, definition.halfWidth, definition.height, vx * dt, vy * dt, vz * dt, false, 0.6);
+    if (rider !== null && rider.jump && mob.grounded && !mob.inWater) { vy = RIDE_JUMP_SPEED; mob.grounded = false; }
+    // A ridden loper takes a full block in its stride.
+    const resolved = moveWithCollision(world, mob.position, definition.halfWidth, definition.height, vx * dt, vy * dt, vz * dt, false, rider !== null ? 1.05 : 0.6);
     mob.position = resolved.position;
     if (resolved.hitX) vx = 0;
     if (resolved.hitZ) vz = 0;
@@ -584,7 +610,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         x: mob.position.x,
         y: mob.position.y,
         z: mob.position.z,
-        drops: mob.age < 0 ? Object.freeze([]) : rollDrops(definition, roll).filter((drop) => mob.shornTicks === 0 || drop.key !== "white_wool"),
+        drops: mob.age < 0 ? Object.freeze([]) : Object.freeze([...rollDrops(definition, roll).filter((drop) => mob.shornTicks === 0 || drop.key !== "white_wool"), ...(mob.saddled ? [Object.freeze({ key: "riding_pad", count: 1 })] : [])]),
         xp: mob.age < 0 ? 0 : definition.xp,
       }));
     }
@@ -616,7 +642,7 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   let passive = 0;
   let hostile = 0;
   let aquatic = 0;
-  for (const mob of mobs) if (mob.deadTicks === 0) { if (MOB_DEFINITIONS[mob.kind].boss) continue; if (MOB_DEFINITIONS[mob.kind].hostile) hostile += 1; else if (MOB_DEFINITIONS[mob.kind].aquatic) aquatic += 1; else if (!mob.kept) passive += 1; }
+  for (const mob of mobs) if (mob.deadTicks === 0) { if (MOB_DEFINITIONS[mob.kind].boss) continue; if (MOB_DEFINITIONS[mob.kind].hostile) hostile += 1; else if (MOB_DEFINITIONS[mob.kind].aquatic) aquatic += 1; else if (!mob.kept && mob.kind !== "loper") passive += 1; }
   const px = player.position.x;
   const pz = player.position.z;
   const spawn = (kind: MobKind, x: number, y: number, z: number, yaw: number): void => {
@@ -647,6 +673,29 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
       if (world.get(ox, oy - 1, oz) === AIR || !standable(world, ox, oy, oz)) continue;
       spawn(kind, ox, oy, oz, context.rng(salt + 6 + member) * Math.PI * 2);
       passive += 1;
+    }
+  }
+
+  // Lopers keep to open grass in ones and twos, and are counted apart from the herds.
+  if (context.tick % 600 === 300 && context.rng(5000) < 0.5 && mobs.filter((mob) => mob.kind === "loper" && mob.deadTicks === 0).length < LOPER_CAP) {
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const salt = 5010 + attempt * 10;
+      const angle = context.rng(salt) * Math.PI * 2;
+      const radius = 26 + context.rng(salt + 1) * 22;
+      const x = Math.floor(px + Math.cos(angle) * radius);
+      const z = Math.floor(pz + Math.sin(angle) * radius);
+      if (!world.isLoaded(x, z)) continue;
+      const top = world.heightAt(x, z);
+      if (top < 0 || world.get(x, top, z) !== GRASS || world.skyLight(x, top + 1, z) < 13 || !standable(world, x, top + 1, z) || world.isSolid(x, top + 3, z)) continue;
+      const pair = 1 + Math.floor(context.rng(salt + 2) * 2);
+      for (let member = 0; member < pair; member += 1) {
+        const ox = x + member * 2;
+        if (!world.isLoaded(ox, z)) continue;
+        const oy = world.heightAt(ox, z) + 1;
+        if (world.get(ox, oy - 1, z) !== GRASS || !standable(world, ox, oy, z) || world.isSolid(ox, oy + 2, z)) continue;
+        spawn("loper", ox, oy, z, context.rng(salt + 3 + member) * Math.PI * 2);
+      }
+      break;
     }
   }
 
@@ -694,10 +743,10 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   return events;
 }
 
-export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean; readonly shorn?: number; readonly home?: readonly [number, number] }>;
+export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean; readonly shorn?: number; readonly saddled?: boolean; readonly home?: readonly [number, number] }>;
 
 export function serializeMobs(mobs: readonly Mob[]): readonly SerializedMob[] {
-  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}), ...(mob.shornTicks > 0 ? { shorn: mob.shornTicks } : {}), ...(mob.home !== null ? { home: [mob.home.x, mob.home.z] as const } : {}) }));
+  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}), ...(mob.shornTicks > 0 ? { shorn: mob.shornTicks } : {}), ...(mob.saddled ? { saddled: true } : {}), ...(mob.home !== null ? { home: [mob.home.x, mob.home.z] as const } : {}) }));
 }
 
 function isMobKind(value: unknown): value is MobKind {
@@ -724,6 +773,7 @@ export function deserializeMobs(data: unknown): Mob[] {
     if (typeof age === "number" && Number.isFinite(age)) mob.age = Math.max(-YOUNG_TICKS, Math.min(0, Math.floor(age)));
     if (typeof rest === "number" && Number.isFinite(rest)) mob.restTicks = Math.max(0, Math.min(REST_TICKS, Math.floor(rest)));
     mob.kept = kept === true;
+    mob.saddled = record["saddled"] === true && kind === "loper";
     if (typeof record["shorn"] === "number" && Number.isFinite(record["shorn"])) mob.shornTicks = Math.max(0, Math.min(SHORN_TICKS, Math.floor(record["shorn"])));
     result.push(mob);
   }

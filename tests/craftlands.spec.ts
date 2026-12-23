@@ -15,6 +15,9 @@ declare global {
   function pack(): (string | null)[];
   // The forestry test's helper.
   function crown(): number;
+  // The loper test's helpers.
+  function loper(): { id: number; position: { x: number; y: number; z: number }; saddled: boolean };
+  function approach(): void;
   // The hearth test's helpers: put a kind of thing in hand, and pick up what the fire threw out.
   function hold(key: string): void;
   function gather(): void;
@@ -2222,5 +2225,119 @@ test("Craftlands mending: two worn tools of a kind laid on the grid make one, ke
   expect(mended.unworn).toBeNull();
   expect(mended.events).toEqual(["stone_pickaxe:53"]);
   expect(mended.milestone).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands lopers: an apple wins one, a riding pad saddles it, and it carries the wayfarer at a run", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    const game = () => window.__CRAFTLANDS__!;
+    const loper = () => game().snapshot().mobs.find((mob) => mob.kind === "loper")!;
+    Object.assign(window, {
+      game, loper,
+      use: () => { game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.1); },
+      hold: (key: string) => { const slot = game().snapshot().hotbar.findIndex((stack) => stack?.key === key); game().press(`select-${(slot < 0 ? game().snapshot().hotbar.findIndex((stack) => stack === null) : slot) + 1}` as never); game().advance(0.05); },
+      // Stand a couple of steps off the loper's flank and look at its shoulder.
+      approach: () => {
+        const mob = loper();
+        game().command(`/tp ${(mob.position.x + 1.6).toFixed(2)} ${Math.ceil(mob.position.y)} ${(mob.position.z + 1.9).toFixed(2)}`); game().advance(0.05);
+        const at = game().snapshot().player.position; const now = loper();
+        const dx = now.position.x - at.x; const dz = now.position.z - at.z;
+        game().setLook(Math.atan2(-dx, -dz), Math.atan2(now.position.y + 1.0 - (at.y + 1.62), Math.hypot(dx, dz))); game().advance(0.05);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const known = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return matchRecipe(["hide", "white_wool", "hide", "hide", null, "hide", null, null, null], 3)?.result ?? null;
+  });
+  expect(known).toEqual({ key: "riding_pad", count: 1 });
+
+  // A wild loper shies from the pad; an apple wins it, and then it takes the pad.
+  const won = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    game().setLook(0, -0.1); game().command("/spawn loper"); game().advance(0.3);
+    game().give("riding_pad", 1); game().give("apple", 2); game().advance(0.1);
+    approach(); hold("riding_pad");
+    const shy = game().snapshot().prompt?.text;
+    use();
+    const refused = { saddled: loper().saddled, pads: game().inspectInventory()["riding_pad"] ?? 0 };
+    approach(); hold("apple"); use();
+    const fed = game().events().filter((event) => event.kind === "mob-fed").length;
+    approach(); hold("riding_pad");
+    const willing = game().snapshot().prompt?.text;
+    use();
+    return { shy, refused, fed, willing, saddled: loper().saddled, pads: game().inspectInventory()["riding_pad"] ?? 0 };
+  });
+  expect(won.shy).toBe("It shies from the pad: win it with an apple first");
+  expect(won.refused).toEqual({ saddled: false, pads: 1 });
+  expect(won.fed).toBe(1);
+  expect(won.willing).toBe("Saddle the loper");
+  expect(won.saddled).toBe(true);
+  expect(won.pads).toBe(0);
+
+  // Up into the saddle: the wayfarer sits over its back, it goes where they face at nearly twice a walking pace, and leaps well over a block.
+  const ridden = await page.evaluate(() => {
+    approach(); hold("nothing-at-all");
+    const offer = game().snapshot().prompt?.text;
+    use();
+    const id = game().snapshot().mount;
+    const seat = game().snapshot().player.position.y - loper().position.y;
+    const prompt = game().snapshot().prompt?.text;
+    game().setLook(Math.PI / 2, 0); game().advance(0.3);
+    const at = () => game().snapshot().player.position;
+    const from = at();
+    game().setMove(0, -1); game().advance(1);
+    const to = at();
+    game().setMove(0, 0); game().advance(0.6);
+    let top = 0; const floor = at().y;
+    game().setHeld({ jump: true });
+    for (let step = 0; step < 70; step += 1) { game().advance(1 / 60); top = Math.max(top, at().y - floor); if (step === 3) game().setHeld({ jump: false }); }
+    // A block in its path is taken in stride, without a leap.
+    const here = at();
+    game().command(`/setblock ${Math.floor(here.x) - 4} 66 ${Math.floor(here.z)} stone`); game().command(`/setblock ${Math.floor(here.x) - 5} 66 ${Math.floor(here.z)} stone`);
+    game().setMove(0, -1); game().advance(0.75); game().setMove(0, 0); game().advance(0.4);
+    const stepped = at().y - floor;
+    return { offer, mounted: id === loper().id, seat, prompt, west: from.x - to.x, drift: Math.abs(from.z - to.z), top, stepped, hooves: game().events().filter((event) => event.kind === "hoofbeat").length, milestone: game().snapshot().milestones.includes("rode"), health: game().snapshot().player.health };
+  });
+  expect(ridden.offer).toBe("Ride the loper");
+  expect(ridden.mounted).toBe(true);
+  expect(ridden.seat).toBeCloseTo(0.55, 2);
+  expect(ridden.prompt).toBe("Sneak to dismount");
+  expect(ridden.west).toBeGreaterThan(7);
+  expect(ridden.west).toBeLessThan(8.5);
+  expect(ridden.drift).toBeLessThan(0.1);
+  expect(ridden.top).toBeGreaterThan(1.4);
+  expect(ridden.top).toBeLessThan(2);
+  expect(ridden.stepped).toBeCloseTo(1, 1);
+  expect(ridden.hooves).toBeGreaterThanOrEqual(3);
+  expect(ridden.milestone).toBe(true);
+  expect(ridden.health).toBe(20);
+
+  // Sneak to get down beside it; the pad stays on, comes off to a sneaking bare hand, and the loper keeps its trust.
+  const down = await page.evaluate(() => {
+    game().setHeld({ sneak: true }); game().advance(0.1); game().setHeld({ sneak: false }); game().advance(0.5);
+    const off = { mount: game().snapshot().mount, beside: Math.hypot(game().snapshot().player.position.x - loper().position.x, game().snapshot().player.position.z - loper().position.z), saddled: loper().saddled };
+    approach(); hold("nothing-at-all");
+    game().setHeld({ sneak: true }); game().advance(0.05);
+    const prompt = game().snapshot().prompt?.text;
+    game().setHeld({ sneak: true, use: true }); game().advance(0.1); game().setHeld({ sneak: false, use: false }); game().advance(0.1);
+    const bare = { saddled: loper().saddled, mount: game().snapshot().mount, events: game().events().filter((event) => event.kind === "unsaddled").length };
+    // Without the pad, use no longer mounts.
+    approach(); use();
+    return { off, prompt, bare, after: game().snapshot().mount };
+  });
+  expect(down.off.mount).toBeNull();
+  expect(down.off.beside).toBeLessThan(2.5);
+  expect(down.off.saddled).toBe(true);
+  expect(down.prompt).toBe("Take the pad off");
+  expect(down.bare).toEqual({ saddled: false, mount: null, events: 1 });
+  expect(down.after).toBeNull();
   expect(pageErrors).toEqual([]);
 });

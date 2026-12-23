@@ -895,6 +895,11 @@ function wireSounds(target: CraftlandsGame): void {
       case "leaf-fell": if (tick % 3 === 0) playSound("dig.grass", 0.18, 1.5 * pitch(tick, 0.3)); break;
       case "mulched": playSound("dig.grass", 0.6, 0.8); playSound("pop", 0.3, 1.4); break;
       case "sheared": playSound("click", 0.7, 1.5); playSound("dig.cloth", 0.8, 1.2); break;
+      case "saddled": playSound("dig.cloth", 0.8, 0.9); playSound("click", 0.5, 0.8); break;
+      case "unsaddled": playSound("dig.cloth", 0.7, 1.1); break;
+      case "mounted": playSound("dig.cloth", 0.6, 0.8); playSound("step.grass", 0.6, 0.7); break;
+      case "dismounted": playSound(`step.${family(event.subject)}`, 0.8, 0.8); break;
+      case "hoofbeat": playSound(`step.${family(event.subject)}`, 0.75, 0.72 * pitch(tick, 0.08)); playSound("hit.wood", 0.12, 0.6); break;
       case "cookfire-laid": playSound("splash", 0.3, 2.2); playSound("dig.wood", 0.3, 1.4); break;
       case "cookfire-cleared": playSound("pop", 0.5, 1); break;
       case "fire-cooked": playSound("splash", 0.4, 2.4); playSound("pop", 0.6, 1.2); break;

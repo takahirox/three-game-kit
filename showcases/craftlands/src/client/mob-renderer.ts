@@ -28,6 +28,7 @@ export interface MobView {
   readonly health: number;
   readonly young?: boolean;
   readonly shorn?: boolean;
+  readonly saddled?: boolean;
 }
 
 export interface PlayerModelView {
@@ -40,6 +41,8 @@ export interface PlayerModelView {
   readonly hurtTicks: number;
   /** Heading of the seat the wayfarer is sitting in, or null when on foot. */
   readonly seatYaw: number | null;
+  /** Seated astride a mount, legs down either side, instead of on a deck with legs out in front. */
+  readonly astride?: boolean;
   /** Material of the piece worn on the head, body, legs and feet, or null where nothing is worn. */
   readonly armor: readonly (string | null)[];
 }
@@ -115,6 +118,21 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
     part("head", null, [0, 0.38, -0.5], [0.3, 0.28, 0.34], [0, 0, -0.14], withFront(T.mossbackFace, T.mossbackSkin)),
     part("tail", "body", [0, 0.16, 0.5], [0.1, 0.1, 0.2], [0, 0, 0.08], uniform(T.mossbackSkin), [0.4, 0, 0]),
     ...fourLegs(null, 0.3, 0.36, 0.22, 0.22, 0.22, T.mossbackSkin),
+  ],
+  // Loper: all leg and neck. A narrow body carried high, a long face with a pale blaze, swept ears, a dark mane and a switch of a tail.
+  loper: [
+    part("body", null, [0, 0.8, 0], [0.5, 0.4, 1.1], [0, 0.2, 0], uniform(T.loperCoat)),
+    part("neck", "body", [0, 0.3, -0.46], [0.22, 0.56, 0.24], [0, 0.24, 0], uniform(T.loperCoat), [-0.42, 0, 0]),
+    part("mane", "neck", [0, 0.02, 0.14], [0.07, 0.56, 0.08], [0, 0.26, 0], uniform(T.loperMane)),
+    part("head", null, [0, 1.58, -0.7], [0.26, 0.26, 0.48], [0, 0.03, -0.13], withFront(T.loperFace, T.loperCoat)),
+    part("earL", "head", [0.09, 0.15, 0.06], [0.07, 0.2, 0.06], [0, 0.09, 0], uniform(T.loperMane), [0.4, 0, -0.22]),
+    part("earR", "head", [-0.09, 0.15, 0.06], [0.07, 0.2, 0.06], [0, 0.09, 0], uniform(T.loperMane), [0.4, 0, 0.22]),
+    part("tail", "body", [0, 0.34, 0.55], [0.1, 0.52, 0.1], [0, -0.24, 0.02], uniform(T.loperMane), [0.3, 0, 0]),
+    // The riding pad and its flaps: shown only once it has been put on.
+    part("pad", "body", [0, 0.4, 0.02], [0.56, 0.07, 0.52], [0, 0.035, 0], uniform(T.loperPad)),
+    part("padL", "pad", [0.27, 0.03, 0], [0.04, 0.26, 0.4], [0, -0.13, 0], uniform(T.loperPad)),
+    part("padR", "pad", [-0.27, 0.03, 0], [0.04, 0.26, 0.4], [0, -0.13, 0], uniform(T.loperPad)),
+    ...fourLegs(null, 0.17, 0.42, 0.82, 0.14, 0.82, T.loperLeg),
   ],
   // Snuffler: a slim striped body, a long drooping snout, upright ears and a flag tail.
   snuffler: [
@@ -380,6 +398,8 @@ class Renderer implements MobRenderer {
       const young = view.young === true;
       model.root.scale.setScalar(young ? 0.55 : 1);
       model.parts.get("head")?.scale.setScalar(young ? 1.35 : 1);
+      const pad = model.parts.get("pad");
+      if (pad !== undefined) pad.visible = view.saddled === true;
       const clipped = model.parts.get("clipped");
       if (clipped !== undefined) { const shorn = view.shorn === true; clipped.visible = shorn; const body = model.parts.get("body"); if (body !== undefined) body.visible = !shorn; }
       this.animateLimbs(model, view.deadTicks > 0 ? 0 : view.walkPhase, view.kind === "gloomkin" ? 0.45 : view.kind === "stonewake" ? 0.35 : 1);
@@ -419,8 +439,9 @@ class Renderer implements MobRenderer {
     if (seated) model.root.position.y -= 0.08;
     this.animateLimbs(model, seated ? 0 : view.walkPhase, 1);
     // Seated: legs out along the deck, hands forward on the oars.
-    for (const role of ["legL", "legR"]) { const leg = model.parts.get(role); if (leg !== undefined && seated) leg.rotation.x = 1.45; }
-    for (const role of ["armL", "armR"]) { const arm = model.parts.get(role); if (arm !== undefined && seated) arm.rotation.x = -0.7; }
+    const astride = seated && view.astride === true;
+    for (const role of ["legL", "legR"]) { const leg = model.parts.get(role); if (leg === undefined) continue; if (seated) leg.rotation.x = astride ? 0.3 : 1.45; leg.rotation.z = astride ? (role === "legL" ? 0.5 : -0.5) : 0; }
+    for (const role of ["armL", "armR"]) { const arm = model.parts.get(role); if (arm !== undefined && seated) arm.rotation.x = astride ? -0.55 : -0.7; }
     // Worn pieces show over the tunic: only the plates of the material in each slot.
     ARMOR_PIECES.forEach((roles, slot) => { for (const material of ARMOR_MATERIALS) for (const role of roles) { const plate = model.parts.get(`${role}:${material}`); if (plate !== undefined) plate.visible = view.armor[slot] === material; } });
     const upper = model.parts.get("upper");

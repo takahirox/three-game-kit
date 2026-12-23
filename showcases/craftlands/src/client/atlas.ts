@@ -955,6 +955,25 @@ const SNUFFLER_FACE = [
   "................",
 ];
 
+const LOPER_FACE = [
+  "................",
+  "......BBBB......",
+  "......BBBB......",
+  ".KK...BBBB...KK.",
+  ".KW...BBBB...WK.",
+  ".KK...BBBB...KK.",
+  "......BBBB......",
+  "......BBBB......",
+  ".....BBBBBB.....",
+  "....MMMMMMMM....",
+  "...MMMMMMMMMM...",
+  "...MMNMMMMNMM...",
+  "...MMNMMMMNMM...",
+  "...MMMMMMMMMM...",
+  "....MMDDDDMM....",
+  "................",
+];
+
 const TUFTRAM_FACE = [
   "FFFFFFFFFFFFFFFF",
   "FFFFFFFFFFFFFFFF",
@@ -1727,6 +1746,24 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     "..SS............",
     "................",
   ], { W: 0xf2f2f2, S: 0xb0b0b0 }),
+  [ITEM_TILE.ridingPad]: item([
+    "................",
+    "................",
+    "....BBBBBBBB....",
+    "...BTTTTTTTTB...",
+    "..BTAAAAAAAATB..",
+    "..BTTTTTTTTTTB..",
+    "..BTAAAAAAAATB..",
+    "..BTTTTTTTTTTB..",
+    "...BTTTTTTTTB...",
+    "...SBBBBBBBBS...",
+    "...S........S...",
+    "...S........S...",
+    "..SIS......SIS..",
+    "..SSS......SSS..",
+    "................",
+    "................",
+  ], { B: 0x6e4a30, T: 0x2f6d70, A: 0xe8a33a, S: 0x8a5a36, I: 0xc9ced6 }),
   [ITEM_TILE.hide]: item([
     "................",
     "................",
@@ -2093,6 +2130,17 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     // Long hanging locks: wavy vertical strands in two cream tones.
     const strand = Math.floor((px + Math.sin(py * 0.9 + px) * 0.8) / 2);
     return speckle(strand % 3 === 0 ? 0xcdbb98 : 0xe9dcc0, noise, 0.08);
+  },
+  // Loper: a russet coat dappled paler over the back, dark stockings, a dark mane, and a cream blaze down a long face.
+  [MOB_TILE.loperCoat]: (px, py, noise) => speckle(hash2(Math.floor(px / 3), Math.floor(py / 3), 41) > 0.72 ? 0xc99a66 : 0xa8683a, noise, 0.07),
+  [MOB_TILE.loperLeg]: (_px, py, noise) => speckle(py >= 9 ? 0x3f2c22 : py === 8 ? 0x6e4a30 : 0xa8683a, noise, 0.07),
+  [MOB_TILE.loperMane]: (px, _py, noise) => speckle(px % 3 === 0 ? 0x2c1e18 : 0x46302a, noise, 0.08),
+  [MOB_TILE.loperFace]: mobFace((_px, _py, noise) => speckle(0xa8683a, noise, 0.07), LOPER_FACE, { B: 0xf0e2c4, K: 0x15171c, W: 0xf7f3e8, M: 0x5a3d2e, N: 0x1d1512, D: 0x3a2620 }),
+  // The riding pad on its back: a teal blanket banded in amber, bound at the edges.
+  [MOB_TILE.loperPad]: (px, py, noise) => {
+    if (px === 0 || px === 15 || py === 0 || py === 15) return solid(0x6e4a30, 0.95 + noise * 0.1);
+    const band = py % 6 === 2 || py % 6 === 3;
+    return solid(band ? 0xe8a33a : 0x2f6d70, 0.95 + noise * 0.1);
   },
   // Clipped close: the slate hide shows through short cream stubble, with the odd tuft the shears missed.
   [MOB_TILE.tuftramShorn]: (px, py, noise) => speckle((px * 3 + py * 5) % 7 === 0 ? 0xe9dcc0 : noise > 0.7 ? 0xa9a595 : 0x6d7a96, noise, 0.06),

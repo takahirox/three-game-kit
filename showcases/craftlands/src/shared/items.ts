@@ -7,7 +7,7 @@ export const ITEM_TILE = Object.freeze({
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
   woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124, emberStew: 125, rawFinlet: 126, cookedFinlet: 127,
-  hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260,
+  hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -152,6 +152,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("bowl", "Bowl", ITEM_TILE.bowl, 0x9a7b4f, { fuel: 5 }),
   material("amber_shard", "Amber Shard", ITEM_TILE.amberShard, 0xf2a93a),
   material("feather", "Feather", ITEM_TILE.feather, 0xf2f2f2),
+  material("riding_pad", "Riding Pad", ITEM_TILE.ridingPad, 0x2f6d70, { maxStack: 1 }),
   material("flint", "Flint", ITEM_TILE.flint, 0x4a4a4a),
   Object.freeze({ key: "angling_rod", name: "Angling Rod", kind: "tool", maxStack: 1, block: null, tool: Object.freeze({ type: "rod", tier: 1, durability: 64, attackDamage: 1 }), food: null, tile: ITEM_TILE.anglingRod, color: 0x9a7b4f, fuel: 0 }) as ItemDefinition,
   Object.freeze({ key: "shears", name: "Shears", kind: "tool", maxStack: 1, block: null, tool: Object.freeze({ type: "shears", tier: 2, durability: 238, attackDamage: 1 }), food: null, tile: ITEM_TILE.shears, color: 0xd8d8d8, fuel: 0 }) as ItemDefinition,

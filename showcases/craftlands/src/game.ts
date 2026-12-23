@@ -84,6 +84,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "stonefall", title: "Stonefall", description: "Bring a stonewake down and take its heart", item: "wakeheart" },
   { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
   { id: "sign", title: "Wayside Words", description: "Plant a signpost and write on it", item: "*sign", icon: "signpost" },
+  { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
@@ -194,6 +195,8 @@ const LEAF_REACH = 5;
 /** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
 const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "dead_bush"].map((key) => blockByKey(key)?.id ?? -1).filter((id) => id >= 0)]);
 /** How many things a cookfire takes at once, how far from the wayfarer one is still drawn, and how much slower than a furnace it cooks. */
+/** How far above a loper's feet the rider's own feet hang. */
+const MOUNT_SEAT = 0.55;
 const COOKFIRE_SLOTS = 4;
 const COOKFIRE_VIEW_RANGE = 64;
 const COOKFIRE_PACE = 1.5;
@@ -361,6 +364,9 @@ class Game implements CraftlandsGame {
   private barterMob: number | null = null;
   /** Id of the skiff the wayfarer is sitting in, if any. */
   private riding: number | null = null;
+  /** Id of the saddled loper the wayfarer is riding, if any. */
+  private mounted: number | null = null;
+  private hoofTravel = 0;
   private orbs: XpOrb[] = [];
   private mobs: Mob[] = [];
   private nextEntityId = 1;
@@ -575,7 +581,7 @@ class Game implements CraftlandsGame {
     for (let slot = 0; slot < 4; slot += 1) if (armorOf(this.armor.get(slot)?.key)?.slot !== slot) this.armor.set(slot, null);
     this.mobs = deserializeMobs(data.mobs);
     this.nextEntityId = this.mobs.reduce((max, mob) => Math.max(max, mob.id + 1), 1);
-    this.riding = null;
+    this.riding = null; this.mounted = null;
     this.bobber = null;
     this.kegs = [];
     this.skiffs = [];
@@ -669,7 +675,7 @@ class Game implements CraftlandsGame {
     this.items = [];
     this.quills = [];
     this.skiffs = [];
-    this.riding = null;
+    this.riding = null; this.mounted = null;
     this.bobber = null;
     this.kegs = [];
     this.boulders = [];
@@ -730,7 +736,7 @@ class Game implements CraftlandsGame {
   }
 
   private die(cause: string): void {
-    this.riding = null;
+    this.riding = null; this.mounted = null;
     this.effects.clear();
     this.stats.deaths += 1;
     this.held = NEUTRAL_HELD;
@@ -1062,9 +1068,9 @@ class Game implements CraftlandsGame {
   private rideSkiff(): boolean {
     const skiff = this.skiffs.find((candidate) => candidate.id === this.riding);
     const player = this.player;
-    if (skiff === undefined) { this.riding = null; return false; }
+    if (skiff === undefined) { this.riding = null; this.mounted = null; return false; }
     if (this.held.sneak && this.screen === "none") {
-      this.riding = null;
+      this.riding = null; this.mounted = null;
       // Step out onto dry footing if any lies within a stride; otherwise over the side.
       let landing: Vec3 | null = null;
       const bx = Math.floor(skiff.position.x); const by = Math.floor(skiff.position.y + 0.5); const bz = Math.floor(skiff.position.z);
@@ -1099,8 +1105,80 @@ class Game implements CraftlandsGame {
     return true;
   }
 
+  /** Keeps the wayfarer in the saddle of the loper they ride. Returns false once they are off it. */
+  private rideMount(tick: number): boolean {
+    const mob = this.mobs.find((candidate) => candidate.id === this.mounted && candidate.deadTicks === 0);
+    const player = this.player;
+    if (mob === undefined || !mob.saddled) { this.mounted = null; return false; }
+    const height = MOB_DEFINITIONS[mob.kind].height;
+    if (this.held.sneak && this.screen === "none" && tick - this.boardedTick > 12) {
+      this.mounted = null;
+      // Down on the near side if there is room, then the off side, else straight off the top.
+      const clear = (spot: Vec3): boolean => !overlapsSolid(this.world, spot.x - TUNING.halfWidth, spot.y, spot.z - TUNING.halfWidth, spot.x + TUNING.halfWidth, spot.y + TUNING.height, spot.z + TUNING.halfWidth);
+      const near = vec3(mob.position.x - Math.cos(mob.yaw) * 1.05, mob.position.y + 0.05, mob.position.z + Math.sin(mob.yaw) * 1.05);
+      const off = vec3(mob.position.x + Math.cos(mob.yaw) * 1.05, mob.position.y + 0.05, mob.position.z - Math.sin(mob.yaw) * 1.05);
+      player.position = clear(near) ? near : clear(off) ? off : vec3(mob.position.x, mob.position.y + height + 0.05, mob.position.z);
+      player.velocity = vec3(0, 0, 0);
+      player.fallStart = player.position.y;
+      this.emit("dismounted", mob.kind, mob.id);
+      return false;
+    }
+    const seat = mob.position.y + MOUNT_SEAT;
+    // A block taken in stride lifts the saddle at once; the view follows it up smoothly.
+    const rise = seat - player.position.y;
+    this.stepLift = rise > 0.3 && rise < 1.3 ? Math.min(1.2, this.stepLift + rise) : this.stepLift < 0.004 ? 0 : this.stepLift * 0.82;
+    player.position = vec3(mob.position.x, seat, mob.position.z);
+    player.velocity = vec3(0, 0, 0);
+    player.grounded = true;
+    player.fallStart = player.position.y;
+    player.inWater = false; player.eyeInWater = false; player.inLava = false;
+    player.sprinting = false; player.sneaking = false; player.flying = false;
+    player.walkPhase = 0;
+    // Hoofbeats on whatever is underfoot.
+    this.hoofTravel += Math.hypot(mob.velocity.x, mob.velocity.z) * DT;
+    if (mob.grounded && this.hoofTravel > 1.9) {
+      this.hoofTravel = 0;
+      const sound = this.world.definition(Math.floor(mob.position.x), Math.floor(mob.position.y - 0.05), Math.floor(mob.position.z)).sound;
+      if (sound !== "none") this.emit("hoofbeat", sound);
+    }
+    return true;
+  }
+
+  /** What use does to a grown loper under the crosshair: pad it, climb on, or (sneaking, bare-handed) take the pad off. */
+  private handleLoper(tick: number): boolean {
+    if (this.mounted !== null || this.riding !== null) return false;
+    const slot = this.heldStack();
+    const mob = this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : 3.5, (candidate) => candidate.kind === "loper" && candidate.age >= 0);
+    if (mob === null) return false;
+    if (!mob.saddled) {
+      if (slot?.key !== "riding_pad") return false;
+      // A wild one will not stand for it.
+      if (!mob.kept && this.mode !== "creative") { mob.panicTicks = 60; this.emit("mob-refused", mob.kind, mob.id); return true; }
+      mob.saddled = true; mob.kept = true;
+      if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+      this.swing = 1; this.dirtySinceSave = true;
+      this.emit("saddled", mob.kind, mob.id);
+      return true;
+    }
+    if (this.held.sneak) {
+      if (slot !== null) return false;
+      mob.saddled = false;
+      this.spawnItem("riding_pad", 1, 0, vec3(mob.position.x, mob.position.y + 1.2, mob.position.z), this.player.yaw + Math.PI, 1);
+      this.swing = 1; this.dirtySinceSave = true;
+      this.emit("unsaddled", mob.kind, mob.id);
+      return true;
+    }
+    // Its treat still goes to its mouth, not its back.
+    if (slot?.key === MOB_DEFINITIONS[mob.kind].favourite) return false;
+    this.mounted = mob.id; this.boardedTick = tick; this.drawTicks = 0; this.swing = 1; this.hoofTravel = 0;
+    this.pendingObtained.add("*rode");
+    this.emit("mounted", mob.kind, mob.id);
+    return true;
+  }
+
   private stepMovement(tick: number): void {
     if (this.riding !== null && this.rideSkiff()) return;
+    if (this.mounted !== null && this.rideMount(tick)) return;
     const player = this.player;
     const uiOpen = this.screen !== "none";
     const move = uiOpen ? NEUTRAL_MOVE : this.move;
@@ -1511,7 +1589,7 @@ class Game implements CraftlandsGame {
     let best: Mob | null = null;
     let bestDistance = reach;
     for (const mob of this.mobs) {
-      if (mob.deadTicks > 0 || (accept !== undefined && !accept(mob))) continue;
+      if (mob.deadTicks > 0 || mob.id === this.mounted || (accept !== undefined && !accept(mob))) continue;
       const definition = MOB_DEFINITIONS[mob.kind];
       const minX = mob.position.x - definition.halfWidth; const maxX = mob.position.x + definition.halfWidth;
       const minY = mob.position.y; const maxY = mob.position.y + definition.height;
@@ -1649,6 +1727,7 @@ class Game implements CraftlandsGame {
       if (found !== null) { this.riding = found.skiff.id; this.boardedTick = tick; this.drawTicks = 0; this.swing = 1; this.pendingObtained.add("*rowed"); this.emit("skiff-boarded", PLAYER_ID); return; }
     }
     if (pressedUse && item?.key === "skiff" && this.launchSkiff()) return;
+    if (pressedUse && this.handleLoper(tick)) return;
     // A peddler under the crosshair lays out their wares.
     if (pressedUse) {
       const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
@@ -2042,7 +2121,7 @@ class Game implements CraftlandsGame {
 
   private stepMobs(tick: number): void {
     const daylight = this.daylight();
-    const context = { world: this.world, tick, dt: DT, daylight, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt) };
+    const context = { world: this.world, tick, dt: DT, daylight, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump } };
     const events = [...stepMobs(this.mobs, context, () => this.nextEntityId++), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
       if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit(mob.kind === "stonewake" ? "wake-rears" : "sporecap-swell", mob.kind, mob.id); }
@@ -2118,7 +2197,7 @@ class Game implements CraftlandsGame {
         quill.stuck = true; quill.velocity = vec3(0, 0, 0); this.emit("quill-hit", "block"); return true;
       }
       for (const mob of this.mobs) {
-        if (mob.deadTicks > 0) continue;
+        if (mob.deadTicks > 0 || mob.id === this.mounted) continue;
         const definition = MOB_DEFINITIONS[mob.kind];
         const reach = definition.halfWidth + 0.12;
         if (Math.abs(next.x - mob.position.x) > reach || Math.abs(next.z - mob.position.z) > reach || next.y < mob.position.y - 0.1 || next.y > mob.position.y + definition.height + 0.1) continue;
@@ -2177,6 +2256,11 @@ class Game implements CraftlandsGame {
     if (this.riding === null && this.skiffUnderCrosshair(4) !== null) return say("Board the skiff");
     const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
     if (peddler !== null) return say(`Barter with ${peddlerName(peddler.home?.x ?? peddler.position.x, peddler.home?.z ?? peddler.position.z, this.world.seed)}`);
+    if (this.mounted === null && this.riding === null) {
+      const loper = this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : 3.5, (mob) => mob.kind === "loper" && mob.age >= 0);
+      if (loper !== null && !loper.saddled && item?.key === "riding_pad") return say(loper.kept || this.mode === "creative" ? "Saddle the loper" : "It shies from the pad: win it with an apple first");
+      if (loper !== null && loper.saddled && item?.key !== "apple") return say(this.held.sneak && slot === null ? "Take the pad off" : "Ride the loper");
+    }
     if (item?.tool?.type === "shears" && this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : 3.5, (mob) => mob.kind === "tuftram" && mob.age >= 0 && mob.shornTicks === 0) !== null) return say("Clip the fleece");
     if (item !== undefined && this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : TUNING.reach, (mob) => MOB_DEFINITIONS[mob.kind].favourite === item.key && mob.deadTicks === 0) !== null) return say(`Offer ${item.name}`);
     if (item?.key === "angling_rod" && this.bobber !== null) return this.bobber.bite > 0 ? say("Pull!", true) : say(this.bobber.state === "floating" ? "Waiting for a bite" : this.bobber.state === "snagged" ? "Reel in" : "");
@@ -2208,6 +2292,7 @@ class Game implements CraftlandsGame {
       }
     }
     if (this.riding !== null && tick - this.boardedTick < 420) return say("Sneak to step out");
+    if (this.mounted !== null && tick - this.boardedTick < 420) return say("Sneak to dismount");
     return null;
   }
 
@@ -2407,7 +2492,7 @@ class Game implements CraftlandsGame {
   private hearthReturn(tick: number): void {
     if (this.hearthTicks > 0) { this.emit("hearth-cold", "hearthstone", Math.ceil(this.hearthTicks / 60)); this.chat(`The hearthstone is still cold (${Math.ceil(this.hearthTicks / 60)}s)`); return; }
     const from = this.player.position;
-    this.riding = null;
+    this.riding = null; this.mounted = null;
     this.bobber = null;
     this.player.position = this.spawn;
     this.player.velocity = vec3(0, 0, 0);
@@ -3160,7 +3245,7 @@ class Game implements CraftlandsGame {
       case "xp": { const levels = Math.max(0, Math.min(100, Math.floor(Number(args[0] ?? 1)) || 0)); this.player.level += levels; this.chat(`Gave ${levels} level${levels === 1 ? "" : "s"}`); break; }
       case "gamemode": { const mode = args[0] === "creative" || args[0] === "1" || args[0] === "c" ? "creative" : "survival"; this.setMode(mode); this.chat(`Set own game mode to ${mode}`); break; }
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
-      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
+      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.mounted = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
       case "weather": {
         const kind = args[0] === "rain" ? "rain" : args[0] === "clear" ? "clear" : null;
         if (kind === null) { this.chat("Usage: /weather <clear|rain>"); break; }
@@ -3281,7 +3366,7 @@ class Game implements CraftlandsGame {
       progressFraction: furnace.input === null ? 0 : furnace.progress / ((smeltingFor(furnace.input.key)?.seconds ?? 10) * 60),
     });
     const items: ItemEntitySnapshot[] = this.items.map((item) => Object.freeze({ id: item.id, key: item.key, count: item.count, position: item.position, age: item.age }));
-    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health, young: mob.age < 0, shorn: mob.shornTicks > 0, fond: mob.fondTicks > 0 }));
+    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health, young: mob.age < 0, shorn: mob.shornTicks > 0, saddled: mob.saddled, fond: mob.fondTicks > 0 }));
     const inventory = this.inventory.snapshot();
     return Object.freeze({
       tick: this.tick,
@@ -3311,6 +3396,7 @@ class Game implements CraftlandsGame {
       orbs: Object.freeze(this.orbs.map((orb) => Object.freeze({ id: orb.id, position: orb.position, value: orb.value }))),
       skiffs: Object.freeze(this.skiffs.map((skiff) => Object.freeze({ id: skiff.id, position: skiff.position, yaw: skiff.yaw }))),
       riding: this.riding,
+      mount: this.mounted,
       prompt: this.prompt !== null && this.prompt.text !== "" ? this.prompt : null,
       kegs: Object.freeze(this.kegs.map((keg) => Object.freeze({ id: keg.id, position: keg.position, fuse: keg.fuse }))),
       boulders: Object.freeze(this.boulders.map((boulder) => Object.freeze({ id: boulder.id, position: boulder.position }))),
@@ -3429,7 +3515,7 @@ class Game implements CraftlandsGame {
     if (this.phase === "dead") this.respawn();
     if (this.phase === "paused") this.transition("playing", "qa-scenario");
     if (this.screen !== "none") this.closeScreen();
-    this.riding = null;
+    this.riding = null; this.mounted = null;
     this.bobber = null;
     const player = this.player;
     player.velocity = vec3(0, 0, 0);
