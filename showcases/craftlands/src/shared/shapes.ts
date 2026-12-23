@@ -48,6 +48,33 @@ function fenceBoxes(mask: number, collision: boolean): Box[] {
   return boxes;
 }
 
+/** A box turned a quarter: what ran east–west now runs north–south. */
+const turned = (box: Box): Box => [box[2], box[1], box[0], box[5], box[4], box[3]];
+
+/** A gate in a fence line. Shut, its bar spans the cell and stands as tall as a fence to anything walking; open, its two leaves swing aside. */
+function gateBoxes(definition: BlockDefinition, purpose: "render" | "select" | "collide"): Box[] {
+  let boxes: Box[];
+  if (purpose === "collide") boxes = [[0, 0, 6 * P, 1, 1.5, 10 * P]];
+  else if (purpose === "select") boxes = [[0, 0, 6 * P, 1, 1, 10 * P]];
+  else {
+    boxes = [[0, 5 * P, 7 * P, 2 * P, 1, 9 * P], [14 * P, 5 * P, 7 * P, 1, 1, 9 * P]];
+    if (definition.open) boxes.push([0, 6 * P, 9 * P, 2 * P, 9 * P, 1], [0, 12 * P, 9 * P, 2 * P, 15 * P, 1], [14 * P, 6 * P, 9 * P, 1, 9 * P, 1], [14 * P, 12 * P, 9 * P, 1, 15 * P, 1]);
+    else boxes.push([2 * P, 6 * P, 7 * P, 14 * P, 9 * P, 9 * P], [2 * P, 12 * P, 7 * P, 14 * P, 15 * P, 9 * P], [7 * P, 9 * P, 7 * P, 9 * P, 12 * P, 9 * P]);
+  }
+  return definition.facing === 1 ? boxes.map(turned) : boxes;
+}
+
+/** A pane: a thin sheet reaching toward each neighbour it joins, or a plain cross where it stands alone. */
+function paneBoxes(mask: number): Box[] {
+  if (mask === 0) return [[7 * P, 0, 0, 9 * P, 1, 1], [0, 0, 7 * P, 1, 1, 9 * P]];
+  const boxes: Box[] = [[7 * P, 0, 7 * P, 9 * P, 1, 9 * P]];
+  if ((mask & 1) !== 0) boxes.push([7 * P, 0, 0, 9 * P, 1, 7 * P]);
+  if ((mask & 2) !== 0) boxes.push([9 * P, 0, 7 * P, 1, 1, 9 * P]);
+  if ((mask & 4) !== 0) boxes.push([7 * P, 0, 9 * P, 9 * P, 1, 1]);
+  if ((mask & 8) !== 0) boxes.push([0, 0, 7 * P, 7 * P, 1, 9 * P]);
+  return boxes;
+}
+
 function doorPanel(definition: BlockDefinition): Box {
   // Closed, the leaf sits on the edge nearest whoever hung it; open, it swings to the edge on their left.
   const edge = ((definition.facing + (definition.open ? 3 : 2)) % 4) as Facing;
@@ -69,6 +96,10 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
       if (purpose !== "render") return freeze([definition.facing === 0 ? [P, 0, 6 * P, 15 * P, 1, 10 * P] : [6 * P, 0, P, 10 * P, 1, 15 * P]]);
       return freeze([[7 * P, 0, 7 * P, 9 * P, 8 * P, 9 * P], board]);
     }
+    case "gate": return freeze(gateBoxes(definition, purpose));
+    // A hatch lies flat in the floor or the top of its cell; open, the leaf stands against its hinge edge.
+    case "hatch": return freeze([definition.open ? edgePanel(definition.facing, 3 * P) : definition.upper ? [0, 13 * P, 0, 1, 1, 1] : [0, 0, 0, 1, 3 * P, 1]]);
+    case "pane": return freeze(paneBoxes(mask));
     case "bush": return freeze([[2 * P, 0, 2 * P, 14 * P, 12 * P, 14 * P]]);
     case "lantern": return purpose === "render" ? freeze([[5 * P, 0, 5 * P, 11 * P, 8 * P, 11 * P], [7 * P, 8 * P, 7 * P, 9 * P, 10 * P, 9 * P]]) : freeze([[5 * P, 0, 5 * P, 11 * P, 10 * P, 11 * P]]);
     case "crop": return freeze([[0, 0, 0, 1, (4 + definition.stage * 3) * P, 1]]);
@@ -80,7 +111,7 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
 const CACHE = new Map<number, readonly Box[]>();
 
 function cached(definition: BlockDefinition, mask: number, purpose: "render" | "select" | "collide"): readonly Box[] {
-  const key = (definition.id * 16 + (definition.shape === "fence" ? mask : 0)) * 3 + (purpose === "render" ? 0 : purpose === "select" ? 1 : 2);
+  const key = (definition.id * 16 + (definition.shape === "fence" || definition.shape === "pane" ? mask : 0)) * 3 + (purpose === "render" ? 0 : purpose === "select" ? 1 : 2);
   let boxes = CACHE.get(key);
   if (boxes === undefined) { boxes = build(definition, mask, purpose); CACHE.set(key, boxes); }
   return boxes;
@@ -95,7 +126,19 @@ export function collisionBoxes(definition: BlockDefinition, mask = 0): readonly 
 
 /** Whether a fence reaches toward a neighbouring block: other fences, and anything that fills its cell. */
 export function fenceConnects(neighbour: BlockDefinition): boolean {
-  return neighbour.shape === "fence" || (neighbour.solid && neighbour.shape === "cube" && neighbour.opaque);
+  return neighbour.shape === "fence" || neighbour.shape === "gate" || (neighbour.solid && neighbour.shape === "cube" && neighbour.opaque);
+}
+
+/** Whether a pane reaches toward a neighbouring block: other panes, glass, and anything that fills its cell. */
+export function paneConnects(neighbour: BlockDefinition): boolean {
+  return neighbour.shape === "pane" || neighbour.key === "glass" || (neighbour.solid && neighbour.shape === "cube" && neighbour.opaque);
+}
+
+/** Connection mask for a block that joins its neighbours (fences and panes), given a lookup of the block id at a horizontal offset; 0 for anything else. */
+export function linkMask(definition: BlockDefinition, idAt: (dx: number, dz: number) => number): number {
+  if (definition.shape === "fence") return fenceMask(idAt);
+  if (definition.shape !== "pane") return 0;
+  return (paneConnects(blockById(idAt(0, -1))) ? 1 : 0) | (paneConnects(blockById(idAt(1, 0))) ? 2 : 0) | (paneConnects(blockById(idAt(0, 1))) ? 4 : 0) | (paneConnects(blockById(idAt(-1, 0))) ? 8 : 0);
 }
 
 /** Connection mask for a fence given a lookup of the block id at a horizontal offset. */

@@ -8,7 +8,7 @@
  */
 import { AIR, BEDROCK, GRASS, TILE, blockById, fluidHeight, type BlockDefinition, type Fluid } from "../shared/blocks.js";
 import { hash3 } from "../shared/noise.js";
-import { fenceMask, renderBoxes, type Box } from "../shared/shapes.js";
+import { linkMask, renderBoxes, type Box } from "../shared/shapes.js";
 import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, CHUNK, HEIGHT, chunkIndex } from "../shared/terrain.js";
 import type { Chunk, World } from "../shared/world.js";
 
@@ -382,9 +382,9 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
     }
     if (definition.shape !== "cube" && definition.shape !== "liquid") {
       // Box-built shapes: every box face is drawn unless it lies flush against a cell-filling neighbour.
-      const boxes = renderBoxes(definition, definition.shape === "fence" ? fenceMask((dx, dz) => world.get(x + dx, y, z + dz)) : 0);
+      const boxes = renderBoxes(definition, linkMask(definition, (dx, dz) => world.get(x + dx, y, z + dz)));
       const own = blockLightSample(world, x, y, z);
-      const builder = definition.shape === "slab" && definition.doubled !== null || definition.shape === "stairs" || definition.shape === "fence" ? opaque : cutout;
+      const builder = definition.shape === "slab" && definition.doubled !== null || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" ? opaque : cutout;
       const squash = definition.shape === "slab" && definition.doubled === null;
       for (const box of boxes) for (const face of FACES) {
         const axis = face.normal[0] !== 0 ? 0 : face.normal[1] !== 0 ? 1 : 2;
@@ -457,7 +457,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
 
 /** Blocks shown as a small 3D model in the hand, as drops and in the pack; everything else is a flat sprite. */
 export function hasModel(definition: BlockDefinition): boolean {
-  return definition.shape === "cube" || definition.shape === "slab" || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "bush" || definition.shape === "lantern";
+  return definition.shape === "cube" || definition.shape === "slab" || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "bush" || definition.shape === "lantern";
 }
 
 /** Fence posts are shown with one rail either side wherever they stand alone (hand, drops, icons). */

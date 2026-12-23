@@ -1244,6 +1244,14 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.dirt]: (px, py, noise) => soil(px, py, noise),
   [TILE.cobblestone]: (px, py, noise) => cobble(px, py, noise),
   [TILE.planks]: (px, py, noise) => planks(px, py, noise),
+  // A hatch: upright boards in a darker frame, held by two battens, with an iron pull.
+  [TILE.hatch]: (px, py, noise) => {
+    if (px === 0 || py === 0 || px === 15 || py === 15) return solid(0x86582f, 0.9 + noise * 0.1);
+    if (px >= 11 && px <= 12 && py >= 7 && py <= 8) return solid(0x4a4f57, py === 7 ? 1.15 : 0.9);
+    if (py === 3 || py === 4 || py === 11 || py === 12) return solid(0xa9773f, (py === 3 || py === 11 ? 1.06 : 0.92) + (noise - 0.5) * 0.06);
+    if (px % 5 === 0) return solid(0x86582f, 1 + noise * 0.1);
+    return solid(0xc8955a, (px % 5 === 1 ? 1.07 : 1) + (noise - 0.5) * 0.05);
+  },
   [TILE.bedrock]: (px, py, noise) => rock(px, py, noise, 0x2c2f3a, 31),
   [TILE.water]: water,
   [TILE.lava]: lava,

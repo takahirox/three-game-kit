@@ -94,6 +94,13 @@ export const GLOWLAMP_LIT = 130;
 export const WAKE_IDOL = 131;
 /** Signposts: base id + 1 when the board runs north–south (read from east and west) rather than east–west. */
 export const SIGNPOST = 132;
+/** Gates: base id + 1 when the bar runs north–south + 2 when open. */
+export const OAK_GATE = 134;
+/** Hatches: base id + facing (the edge the leaf is hinged on) + 4 when open + 8 when set in the top of the cell. */
+export const OAK_HATCH = 138;
+/** Rugs: white, then one per dye in the order of DYES. */
+export const RUG = 154;
+export const GLASS_PANE = 163;
 /** The role a block plays in amberwork. */
 export type AmberPart = "thread" | "lever" | "plate" | "lamp";
 /** Dyed wool: eight block ids from here, in the order of `DYES`. */
@@ -110,7 +117,7 @@ export const TILE = Object.freeze({
   leaves: 16, glass: 17, diamondOre: 18, craftingTop: 19, craftingSide: 20, craftingFront: 21, furnaceSide: 22, furnaceFront: 23, furnaceFrontLit: 24, furnaceTop: 25, torch: 26, snow: 27, grassSideSnow: 28, sandstoneTop: 29, sandstoneSide: 30, bricks: 31,
   stoneBricks: 32, obsidian: 33, tallGrass: 34, dandelion: 35, poppy: 36, wool: 37, mossyCobblestone: 38, cactusSide: 39, cactusTop: 40, deadBush: 41, birchLogSide: 42, birchLogTop: 43, birchLeaves: 44, glowstone: 45, bookshelf: 46, ice: 47,
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
-  signpost: 173,
+  signpost: 173, hatch: 175,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -118,7 +125,7 @@ export const TILE = Object.freeze({
 });
 
 export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "bow" | "rod" | "armor" | "none";
-export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "sign";
+export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "sign" | "gate" | "hatch" | "pane";
 /** 0 north (−z), 1 east (+x), 2 south (+z), 3 west (−x). */
 export type Facing = 0 | 1 | 2 | 3;
 export const FACING_OFFSET: readonly (readonly [number, number])[] = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
@@ -175,6 +182,8 @@ export interface BlockDefinition {
   readonly amber: AmberPart | null;
   /** Whether an amberwork part is carrying or giving a signal: a glowing thread, a thrown lever, a trodden plate, a shining lamp. */
   readonly lit: boolean;
+  /** Laid on a floor, and taken up when the floor goes. */
+  readonly rug: boolean;
 }
 
 interface BlockOptions {
@@ -211,6 +220,7 @@ interface BlockOptions {
   readonly level?: number;
   readonly amber?: AmberPart;
   readonly lit?: boolean;
+  readonly rug?: boolean;
 }
 
 function block(id: number, key: string, name: string, options: BlockOptions): BlockDefinition {
@@ -251,6 +261,7 @@ function block(id: number, key: string, name: string, options: BlockOptions): Bl
     level: options.level ?? 0,
     amber: options.amber ?? null,
     lit: options.lit ?? false,
+    rug: options.rug ?? false,
   });
 }
 
@@ -328,6 +339,11 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(GLOWLAMP, "glowlamp", "Glowlamp", { hardness: 0.6, top: TILE.glowlamp, color: 0x6b5a3a, sound: "glass", amber: "lamp" }),
   block(GLOWLAMP_LIT, "glowlamp_lit", "Glowlamp", { hardness: 0.6, light: 15, top: TILE.glowlampLit, color: 0xffd98a, sound: "glass", item: "glowlamp", amber: "lamp", lit: true }),
   ...[0, 1].map((turn) => block(SIGNPOST + turn, turn === 0 ? "signpost" : "signpost_east", "Signpost", { solid: false, opaque: false, shape: "sign", hardness: 0.6, tool: "axe", top: TILE.signpost, color: 0xd9ad72, sound: "wood", item: "signpost", facing: turn as Facing })),
+  ...[0, 1, 2, 3].map((variant) => block(OAK_GATE + variant, `oak_gate${(variant & 1) !== 0 ? "_east" : ""}${(variant & 2) !== 0 ? "_open" : ""}`, "Oak Gate", { solid: (variant & 2) === 0, opaque: false, shape: "gate", lightFilter: 0, hardness: 2, tool: "axe", top: TILE.planks, color: 0xc8955a, sound: "wood", item: "oak_gate", facing: (variant & 1) as Facing, open: (variant & 2) !== 0 })),
+  ...Array.from({ length: 16 }, (_, variant) => block(OAK_HATCH + variant, variant === 0 ? "oak_hatch" : `oak_hatch_${FACING_NAME[variant & 3]}${(variant & 4) !== 0 ? "_open" : ""}${(variant & 8) !== 0 ? "_upper" : ""}`, "Oak Hatch", { opaque: false, shape: "hatch", lightFilter: 0, hardness: 2, tool: "axe", top: TILE.hatch, color: 0xc8955a, sound: "wood", item: "oak_hatch", facing: (variant & 3) as Facing, open: (variant & 4) !== 0, upper: (variant & 8) !== 0 })),
+  block(RUG, "white_rug", "White Rug", { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0.1, top: TILE.wool, color: 0xe9ecec, sound: "cloth", rug: true }),
+  ...DYES.map((dye, index) => block(RUG + 1 + index, `${dye.key}_rug`, `${dye.name} Rug`, { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0.1, top: TILE.dyedWool + index, color: dye.color, sound: "cloth", rug: true })),
+  block(GLASS_PANE, "glass_pane", "Glass Pane", { opaque: false, shape: "pane", lightFilter: 0, hardness: 0.3, drop: null, top: TILE.glass, color: 0xc0f0ff, sound: "glass" }),
   block(WAKE_IDOL, "wake_idol", "Wake Idol", { hardness: 3, tool: "pickaxe", light: 3, top: TILE.wakeIdolTop, side: TILE.wakeIdol, color: 0x3a3d4a }),
   block(THATCH, "thatch", "Thatch", { hardness: 0.5, top: TILE.thatch, color: 0xd9b25a, sound: "grass" }),
   block(SPOREKEG, "sporekeg", "Sporekeg", { hardness: 0.6, tool: "axe", top: TILE.sporekegTop, side: TILE.sporekegSide, color: 0x9a7fc0, sound: "wood" }),

@@ -824,6 +824,31 @@ test("Craftlands gamepad: sticks walk and look, buttons act, and a cursor works 
   expect(pack.opened.over).toMatch(/^inventory:\d+$/);
   expect(pack).toMatchObject({ corner: "inventory:0", taken: "bucket", beside: "inventory:1", set: { cursor: null, slot: "bucket" }, closed: "none", inMenu: false });
 
+  // A hop below the belt goes nowhere rather than leaping to another panel; in the recipe list, a hop past the last row in view rolls the list.
+  const rolled = await page.evaluate(() => {
+    tap(3); game().advance(0.1);
+    for (let hops = 0; hops < 6; hops += 1) tap(13);
+    const belt = over();
+    for (let hops = 0; hops < 3; hops += 1) tap(13);
+    const still = over();
+    for (let hops = 0; hops < 12; hops += 1) tap(15);
+    const grid = document.querySelector<HTMLElement>("#recipe-grid")!;
+    const cursor = () => { const mark = document.querySelector<HTMLElement>("#pad-cursor")!; return document.elementFromPoint(parseFloat(mark.style.left), parseFloat(mark.style.top))?.closest<HTMLElement>(".slot.recipe")?.dataset["key"] ?? null; };
+    const first = cursor();
+    for (let hops = 0; hops < 5; hops += 1) tap(13);
+    const scrolled = grid.scrollTop;
+    const later = cursor();
+    tap(1); game().advance(0.1);
+    return { belt, still, first, scrolled, later, closed: game().snapshot().screen };
+  });
+  expect(rolled.belt).toMatch(/^inventory:[0-8]$/);
+  expect(rolled.still).toBe(rolled.belt);
+  expect(rolled.first).not.toBeNull();
+  expect(rolled.scrolled).toBeGreaterThan(40);
+  expect(rolled.later).not.toBeNull();
+  expect(rolled.later).not.toBe(rolled.first);
+  expect(rolled.closed).toBe("none");
+
   // Start pauses with the cursor on the way back, and Start again returns to the world.
   const paused = await page.evaluate(() => {
     tap(9); game().advance(0.1);
@@ -1287,6 +1312,149 @@ test("Craftlands forestry: a felled trunk sheds its leaves, and mulch brings on 
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands builder's parts: gates and hatches swing by hand and on a signal, rugs lie on floors, panes join their neighbours", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    const game = () => window.__CRAFTLANDS__!;
+    Object.assign(window, {
+      game,
+      use: () => { game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.1); },
+      // Walk north for a while from a spot and say how far north the wayfarer got.
+      walk: () => { game().setLook(0, 0); game().setMove(0, -1); game().advance(1.5); game().setMove(0, 0); game().advance(0.1); return game().snapshot().player.position.z; },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const known = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    const shapes = await import("/showcases/craftlands/src/shared/shapes.ts" as string) as { fenceConnects: (block: unknown) => boolean; linkMask: (block: unknown, idAt: (dx: number, dz: number) => number) => number; collisionBoxes: (block: unknown, mask?: number) => readonly (readonly number[])[] };
+    const blocks = await import("/showcases/craftlands/src/shared/blocks.ts" as string) as { blockByKey: (key: string) => { id: number } | undefined };
+    const made = (grid: (string | null)[], size: number) => matchRecipe(grid, size)?.result ?? null;
+    const id = (key: string) => blocks.blockByKey(key)!.id;
+    const pane = blocks.blockByKey("glass_pane");
+    return {
+      gate: made(["stick", "planks", "stick", "stick", "planks", "stick", null, null, null], 3),
+      hatch: made(["planks", "planks", "planks", "planks", "planks", "planks", null, null, null], 3),
+      panes: made(["glass", "glass", "glass", "glass", "glass", "glass", null, null, null], 3),
+      rug: made(["teal_wool", "teal_wool", null, null], 2),
+      fenceMeetsGate: shapes.fenceConnects(blocks.blockByKey("oak_gate")),
+      // A pane with glass to the north, stone to the east, another pane to the south and air to the west.
+      joined: shapes.linkMask(pane, (dx, dz) => dz === -1 ? id("glass") : dx === 1 ? id("stone") : dz === 1 ? id("glass_pane") : id("air")),
+      alone: shapes.collisionBoxes(pane, 0).length,
+      shutGate: shapes.collisionBoxes(blocks.blockByKey("oak_gate"))[0],
+      openGate: shapes.collisionBoxes(blocks.blockByKey("oak_gate_open")).length,
+    };
+  });
+  expect(known.gate).toEqual({ key: "oak_gate", count: 1 });
+  expect(known.hatch).toEqual({ key: "oak_hatch", count: 2 });
+  expect(known.panes).toEqual({ key: "glass_pane", count: 16 });
+  expect(known.rug).toEqual({ key: "teal_rug", count: 3 });
+  expect(known.fenceMeetsGate).toBe(true);
+  expect(known.joined).toBe(0b0111);
+  expect(known.alone).toBe(2);
+  // Shut, a gate stands a fence's height to anything walking; open, nothing is in the way.
+  expect(known.shutGate![4]).toBe(1.5);
+  expect(known.openGate).toBe(0);
+
+  // A gate set in a fence line bars the way until it is opened by hand.
+  const gate = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    for (const x of [38, 39, 41, 42]) game().command(`/setblock ${x} 66 -172 oak_fence`);
+    game().give("oak_gate", 1); game().advance(0.05);
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "oak_gate") + 1}` as never);
+    game().command("/tp 40.5 66 -170.2"); game().setLook(0, -0.75); game().advance(0.2);
+    use();
+    const set = game().blockAt(40, 66, -172);
+    game().press("select-9" as never); game().setLook(0, -0.55); game().advance(0.1);
+    const prompt = game().snapshot().prompt?.text;
+    const barred = walk();
+    game().command("/tp 40.5 66 -170.2"); game().setLook(0, -0.55); game().advance(0.1);
+    use();
+    const opened = game().blockAt(40, 66, -172);
+    const promptOpen = game().snapshot().prompt?.text;
+    const through = walk();
+    return { set, prompt, barred, opened, promptOpen, through, events: game().events().filter((event) => event.kind === "gate").map((event) => event.subject) };
+  });
+  expect(gate.set).toBe("oak_gate");
+  expect(gate.prompt).toBe("Open the gate");
+  expect(gate.barred).toBeGreaterThan(-171.5);
+  expect(gate.opened).toBe("oak_gate_open");
+  expect(gate.promptOpen).toBe("Close the gate");
+  expect(gate.through).toBeLessThan(-173);
+  expect(gate.events).toEqual(["opened"]);
+
+  // A hatch set against the upper half of a wall sits in the top of its cell; one over a pit is a floor until it is opened.
+  const hatch = await page.evaluate(() => {
+    game().command("/tp 40.5 66 -167.5"); game().advance(0.2);
+    game().command("/setblock 40 66 -170 stone_bricks"); game().command("/setblock 40 67 -170 stone_bricks");
+    game().give("oak_hatch", 2); game().advance(0.05);
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "oak_hatch") + 1}` as never);
+    game().setLook(0, 0.1); game().advance(0.1);
+    use();
+    const high = game().blockAt(40, 67, -169);
+    // Aimed at the lower half of the wall's foot, the next one goes in the floor of its cell.
+    game().setLook(0, -0.71); game().advance(0.1);
+    use();
+    const low = game().blockAt(40, 66, -169);
+    // A pit one cell wide and two deep, lidded with a hatch in the top of its mouth.
+    game().command("/setblock 44 65 -168 air"); game().command("/setblock 44 64 -168 air"); game().command("/setblock 44 65 -168 oak_hatch_north_upper");
+    game().command("/tp 44.5 66 -167.5"); game().advance(0.5);
+    const stood = game().snapshot().player.position.y;
+    game().press("select-9" as never); game().setLook(0, -1.5); game().advance(0.1);
+    const prompt = game().snapshot().prompt?.text;
+    use(); game().advance(1);
+    return { high, low, stood, prompt, lid: game().blockAt(44, 65, -168), fell: game().snapshot().player.position.y };
+  });
+  expect(hatch.high).toBe("oak_hatch_north_upper");
+  expect(hatch.low).toBe("oak_hatch");
+  expect(hatch.stood).toBe(66);
+  expect(hatch.prompt).toBe("Open the hatch");
+  expect(hatch.lid).toBe("oak_hatch_north_open_upper");
+  expect(hatch.fell).toBe(64);
+
+  // A lever beside a gate and under a hatch works both, there and back.
+  const signalled = await page.evaluate(() => {
+    game().command("/tp 36.5 66 -167.5"); game().advance(0.2);
+    game().command("/setblock 36 66 -170 lever"); game().command("/setblock 37 66 -170 oak_gate_east"); game().command("/setblock 36 67 -170 oak_hatch");
+    game().setLook(0, -0.55); game().advance(0.2);
+    const target = game().snapshot().target?.blockKey;
+    use(); game().advance(0.3);
+    const on = [game().blockAt(37, 66, -170), game().blockAt(36, 67, -170)];
+    game().advance(0.2);
+    use(); game().advance(0.3);
+    return { target, on, off: [game().blockAt(37, 66, -170), game().blockAt(36, 67, -170)] };
+  });
+  expect(signalled.target).toBe("lever");
+  expect(signalled.on).toEqual(["oak_gate_east_open", "oak_hatch_north_open"]);
+  expect(signalled.off).toEqual(["oak_gate_east", "oak_hatch"]);
+
+  // A rug lies on a floor, lets the wayfarer walk over it, and comes up as an item when the floor goes.
+  const rug = await page.evaluate(() => {
+    game().command("/tp 42.5 66 -167.5"); game().advance(0.2);
+    game().give("teal_rug", 2); game().advance(0.05);
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "teal_rug") + 1}` as never);
+    game().setLook(0, -0.6); game().advance(0.1);
+    use();
+    const laid = game().blockAt(42, 66, -170);
+    // No rug on a rug.
+    use();
+    const stacked = game().blockAt(42, 67, -170);
+    const over = walk();
+    game().command("/setblock 42 65 -170 air"); game().advance(1);
+    return { laid, stacked, over, gone: game().blockAt(42, 66, -170), dropped: game().snapshot().items.some((item) => item.key === "teal_rug") || (game().inspectInventory()!["teal_rug"] ?? 0) >= 2 };
+  });
+  expect(rug.laid).toBe("teal_rug");
+  expect(rug.stacked).toBe("air");
+  expect(rug.over).toBeLessThan(-170.5);
+  expect(rug.gone).toBe("air");
+  expect(rug.dropped).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands husbandry: creatures follow a treat, pair off and raise young", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
@@ -1680,7 +1848,7 @@ test("Craftlands honing: a whetstone trades levels and amber for a finer edge", 
   await page.keyboard.type("red e");
   const narrowed = await page.evaluate(() => ({ shown: [...document.querySelectorAll<HTMLElement>("#recipe-grid .slot:not([hidden])")].map((slot) => slot.dataset["key"]), screen: game().snapshot().screen }));
   expect(narrowed.screen).toBe("inventory");
-  expect(narrowed.shown.sort()).toEqual(["red_dye", "red_wool"]);
+  expect(narrowed.shown.sort()).toEqual(["red_dye", "red_rug", "red_wool"]);
   await page.keyboard.press("Escape");
   await page.evaluate(() => { game().advance(0.1); game().command("/gamemode creative"); game().advance(0.1); game().press("inventory"); game().advance(0.2); });
   await page.locator("#store-search").click();

@@ -92,6 +92,12 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
     }
     if (id === SPOREKEG) { if (signalAt(cx, cy, cz, false) && !signalAt(cx, cy, cz, true)) kegs.push([cx, cy, cz]); continue; }
     const definition = blockById(id);
+    // A gate or a hatch is one leaf in one cell.
+    if (definition.shape === "gate" || definition.shape === "hatch") {
+      const now = signalAt(cx, cy, cz, false);
+      if (now !== signalAt(cx, cy, cz, true)) doors.push([cx, cy, cz, now]);
+      continue;
+    }
     if (definition.shape !== "door") continue;
     // A door answers as one leaf: a signal at either half moves both.
     const baseY = definition.upper ? cy - 1 : cy;

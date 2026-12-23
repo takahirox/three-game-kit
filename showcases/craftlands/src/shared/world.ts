@@ -4,7 +4,7 @@
  */
 import { AIR, BEDROCK, LOG, WATER, blockById, fluidHeight, type BlockDefinition } from "./blocks.js";
 import type { LootStack, Structure, StructureKind } from "./structures.js";
-import { FULL_BOXES, NO_BOXES, collisionBoxes, fenceMask, selectionBoxes, type Box } from "./shapes.js";
+import { FULL_BOXES, NO_BOXES, collisionBoxes, linkMask, selectionBoxes, type Box } from "./shapes.js";
 import { CHUNK, CHUNK_VOLUME, HEIGHT, SEA_LEVEL, TerrainGenerator, chunkIndex, chunkKey, type BiomeId } from "./terrain.js";
 
 export interface Vec3 { readonly x: number; readonly y: number; readonly z: number; }
@@ -195,9 +195,9 @@ export class World {
 
   /** Fence connection mask at a position (0 for every other shape). */
   connectionMask(x: number, y: number, z: number, definition: BlockDefinition): number {
-    if (definition.shape !== "fence") return 0;
+    if (definition.shape !== "fence" && definition.shape !== "pane") return 0;
     this.maskLookup.x = x; this.maskLookup.y = y; this.maskLookup.z = z;
-    return fenceMask(this.maskAt);
+    return linkMask(definition, this.maskAt);
   }
 
   /** Block-local boxes bodies collide with at a position; empty for air, plants and liquids. */

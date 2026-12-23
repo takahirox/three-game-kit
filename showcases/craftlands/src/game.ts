@@ -176,6 +176,8 @@ const CATCHES: readonly (readonly [number, string, number, number])[] = [
 /** A lit sporekeg, loose in the world until its fuse runs out. `position` is the middle of its underside. */
 interface Keg { id: number; position: Vec3; velocity: Vec3; fuse: number; }
 const KEG_FUSE_TICKS = 80;
+/** Doors, gates and hatches all swing open and shut, by hand or on an amber signal. */
+const swings = (definition: BlockDefinition): boolean => definition.shape === "door" || definition.shape === "gate" || definition.shape === "hatch";
 /** Trunks hold leaves up: foliage further than this many steps through other foliage from any log withers. */
 const LOGS: ReadonlySet<number> = new Set(["oak_log", "birch_log", "pine_log"].map((key) => blockByKey(key)!.id));
 const FOLIAGE: ReadonlySet<number> = new Set(["oak_leaves", "birch_leaves", "pine_leaves"].map((key) => blockByKey(key)!.id));
@@ -1563,7 +1565,7 @@ class Game implements CraftlandsGame {
         if (blockId === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) { this.swing = 1; this.prime(target.x, target.y, target.z, KEG_FUSE_TICKS); return; }
         if (blockId === BED) { this.trySleep(target); return; }
         const targeted = blockByKey(target.blockKey);
-        if (targeted?.shape === "door") { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
+        if (targeted !== undefined && swings(targeted)) { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
         if (targeted?.amber === "lever") { this.throwLever(target.x, target.y, target.z, targeted); return; }
         if (targeted?.shape === "sign") { this.openSign(target.x, target.y, target.z); return; }
         if (blockId === DEWBERRY_BUSH_RIPE) {
@@ -1756,7 +1758,7 @@ class Game implements CraftlandsGame {
     for (const [x, y, z] of pending.slice(0, 24)) {
       const plan = planAmberwork(get, x, y, z, this.amberWas);
       for (const [sx, sy, sz, id] of plan.sets) this.world.set(sx, sy, sz, id);
-      for (const [dx, dy, dz, open] of plan.doors) { const door = this.world.definition(dx, dy, dz); if (door.shape === "door" && door.open !== open) this.toggleDoor(dx, dy, dz, door, false); }
+      for (const [dx, dy, dz, open] of plan.doors) { const door = this.world.definition(dx, dy, dz); if (swings(door) && door.open !== open) this.toggleDoor(dx, dy, dz, door, false); }
       for (const [kx, ky, kz] of plan.kegs) this.prime(kx, ky, kz, KEG_FUSE_TICKS);
       if (plan.sets.length > 0) this.dirtySinceSave = true;
       if (plan.sets.some(([, , , id]) => id === GLOWLAMP_LIT)) this.pendingObtained.add("*lamp");
@@ -1765,15 +1767,19 @@ class Game implements CraftlandsGame {
     this.amberWas.clear();
   }
 
+  /** Swings a door, a gate or a hatch. A door answers as one leaf: its other half goes with it. */
   private toggleDoor(x: number, y: number, z: number, definition: BlockDefinition, byHand = true): void {
-    const otherY = definition.upper ? y - 1 : y + 1;
-    const other = this.world.definition(x, otherY, z);
-    const flip = definition.open ? -4 : 4;
+    const step = definition.shape === "gate" ? 2 : 4;
+    const flip = definition.open ? -step : step;
     this.world.set(x, y, z, definition.id + flip);
-    if (other.shape === "door" && other.open === definition.open) this.world.set(x, otherY, z, other.id + flip);
+    if (definition.shape === "door") {
+      const otherY = definition.upper ? y - 1 : y + 1;
+      const other = this.world.definition(x, otherY, z);
+      if (other.shape === "door" && other.open === definition.open) this.world.set(x, otherY, z, other.id + flip);
+    }
     if (byHand) this.swing = 1;
     this.dirtySinceSave = true;
-    this.emit("door", definition.open ? "closed" : "opened");
+    this.emit(definition.shape, definition.open ? "closed" : "opened");
     this.updateTarget();
   }
 
@@ -1796,7 +1802,7 @@ class Game implements CraftlandsGame {
     const blocked = (): void => { this.emit("place-blocked", base.key); };
     if (!merging) switch (base.shape) {
       case "slab": {
-        if (base.amber !== null && !isFullCube(below)) { blocked(); return; }
+        if ((base.amber !== null || base.rug) && !isFullCube(below)) { blocked(); return; }
         if (!stackable) break;
         const eye = this.eyePosition();
         const hitY = eye.y + this.viewDirection().y * target.distance - target.y;
@@ -1817,6 +1823,14 @@ class Game implements CraftlandsGame {
       case "crop": if (below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
       case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK))) { blocked(); return; } break;
       case "lantern": if (!below.solid) { blocked(); return; } break;
+      // A gate bars the way of whoever sets it; a hatch hinges on the far edge, in the floor or the top of the cell.
+      case "gate": definition = blockById(base.id + (facingFromYaw(this.player.yaw) % 2)); break;
+      case "hatch": {
+        const hitY = this.eyePosition().y + this.viewDirection().y * target.distance - target.y;
+        const high = target.normal.y === -1 || (target.normal.y === 0 && hitY > 0.5 && !(targetDefinition?.replaceable ?? false));
+        definition = blockById(base.id + facingFromYaw(this.player.yaw) + (high ? 8 : 0));
+        break;
+      }
       // A signpost's board faces whoever plants it.
       case "sign": { if (!isFullCube(below)) { blocked(); return; } definition = blockById(base.id + (facingFromYaw(this.player.yaw) % 2)); break; }
       case "torch": if (!isFullCube(below) && !(target.normal.y === 0 && targetDefinition !== undefined && isFullCube(targetDefinition))) { blocked(); return; } break;
@@ -2003,7 +2017,7 @@ class Game implements CraftlandsGame {
     const target = this.target;
     if (target === null || this.player.sneaking) return false;
     const definition = blockByKey(target.blockKey);
-    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || definition.shape === "door" || definition.shape === "sign" || definition.amber === "lever");
+    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || swings(definition) || definition.shape === "sign" || definition.amber === "lever");
   }
 
   /** Looses the drawn quill: the longer the draw, the faster and harder it flies. */
@@ -2047,7 +2061,7 @@ class Game implements CraftlandsGame {
       if (block.id === CHEST) return say("Open the chest");
       if (block.id === FURNACE || block.id === FURNACE_LIT) return say("Tend the furnace");
       if (block.id === BED) return say("Rest");
-      if (block.shape === "door") return say(block.open ? "Close the door" : "Open the door");
+      if (swings(block)) return say(`${block.open ? "Close" : "Open"} the ${block.shape}`);
       if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
       if (block.shape === "sign") return say("Write on the signpost");
       if (item?.key === "mulch" && (block.shape === "crop" && block.stage < 3 || block.id === DEWBERRY_BUSH || block.key === "sapling" || block.id === GRASS && this.world.get(target!.x, target!.y + 1, target!.z) === AIR)) return say("Spread mulch");
@@ -2642,7 +2656,7 @@ class Game implements CraftlandsGame {
       default: break;
     }
     // Thread and tread plates lie on a floor and come up when it goes.
-    if ((definition.amber === "thread" || definition.amber === "plate") && !isFullCube(this.world.definition(x, y - 1, z))) { this.pop(x, y, z, definition); return; }
+    if ((definition.amber === "thread" || definition.amber === "plate" || definition.rug) && !isFullCube(this.world.definition(x, y - 1, z))) { this.pop(x, y, z, definition); return; }
     if ((id === TILLED_SOIL || id === TILLED_SOIL_WET) && isFullCube(this.world.definition(x, y + 1, z))) { this.world.set(x, y, z, DIRT); return; }
     if (definition.key === "sand" || definition.key === "gravel") {
       const below = blockById(this.world.get(x, y - 1, z));

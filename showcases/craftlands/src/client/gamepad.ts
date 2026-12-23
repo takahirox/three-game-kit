@@ -84,20 +84,42 @@ export function installGamepadControls(cursor: HTMLElement, target: PadTarget, r
     send("mousemove", 0, false);
   };
   const centreOf = (element: HTMLElement): { x: number; y: number } => { const box = element.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; };
-  /** Moves the cursor to the nearest stop lying in a direction, favouring ones straight along it. */
-  const hop = (dx: number, dy: number): void => {
-    if (point === null) return;
+  /** A stop counts only where a pointer at its centre would land on it: not scrolled out of its list, not under another panel. */
+  const reachable = (element: HTMLElement, centre: { x: number; y: number }): boolean => {
+    const hit = document.elementFromPoint(centre.x, centre.y);
+    return hit !== null && (hit === element || element.contains(hit));
+  };
+  /** The nearest stop lying in a direction, favouring ones straight along it; within one list only, when one is given. */
+  const stopToward = (dx: number, dy: number, within: Element | null): { x: number; y: number } | null => {
+    if (point === null) return null;
     let best: { x: number; y: number } | null = null;
     let bestScore = Infinity;
-    for (const element of document.querySelectorAll(STOPS)) {
+    for (const element of (within ?? document).querySelectorAll(STOPS)) {
       if (!visible(element)) continue;
       const centre = centreOf(element);
       const along = (centre.x - point.x) * dx + (centre.y - point.y) * dy;
       if (along < 6) continue;
       const across = Math.abs((centre.x - point.x) * dy) + Math.abs((centre.y - point.y) * dx);
+      // Only what lies broadly that way counts: a press down from the belt must not leap sideways to a far panel.
+      if (across > along * 3 || !reachable(element, centre)) continue;
       const score = along + across * 2.5;
       if (score < bestScore) { bestScore = score; best = centre; }
     }
+    return best;
+  };
+  /** Moves the cursor a stop over. In a list longer than its window, a hop past the last row in view rolls the list instead. */
+  const hop = (dx: number, dy: number): void => {
+    if (point === null) return;
+    const list = dy === 0 ? null : under()?.closest<HTMLElement>(".grid.recipes, .grid.palette") ?? null;
+    if (list !== null && list.scrollHeight > list.clientHeight + 1) {
+      const inside = stopToward(dx, dy, list);
+      if (inside !== null) { place(inside.x, inside.y); return; }
+      const before = list.scrollTop;
+      const row = (under()?.closest<HTMLElement>(".slot")?.offsetHeight ?? 40) + 3;
+      list.scrollTop = before + dy * row;
+      if (Math.abs(list.scrollTop - before) > 0.5) { send("mousemove", 0, false); return; }
+    }
+    const best = stopToward(dx, dy, null);
     if (best !== null) place(best.x, best.y);
   };
   /** Rests the cursor on the stop nearest to it, so the first press lands on something. */
