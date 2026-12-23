@@ -171,7 +171,7 @@ body.is-pad .lock-hint { display: none; }
 .btn.primary:hover, .btn.primary:focus-visible { background: #f4b850; }
 .btn:active { transform: translateY(1px); }
 .pause { background: #0b1518a6; backdrop-filter: blur(3px); }
-.options { background: #0b1518e6; z-index: 5; }
+.options { background: #0b1518f8; z-index: 5; }
 .options-menu .slider { position: relative; display: flex; align-items: center; justify-content: center; height: 44px; overflow: hidden; border-radius: 14px; background: #12252a; border: 1px solid var(--line); }
 .options-menu .slider::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--fill, 50%); background: #2a4a50; }
 .options-menu .slider::after { content: ""; position: absolute; top: 8px; bottom: 8px; left: calc(var(--fill, 50%) - 2px); width: 4px; border-radius: 2px; background: var(--amber); }

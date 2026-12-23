@@ -3902,5 +3902,18 @@ test("Craftlands squalls: the Gloam's air has a hunter that wheels, hangs and st
   });
   expect(idle.quiet).toBe(0);
   expect(idle.waking).toBe(0);
+
+  // The same setting is on the options panel, where it says which world it belongs to.
+  await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
+  await page.locator('[data-options="open"]:visible').first().click();
+  const dusk = page.locator('input[data-world="dusk"]');
+  await expect(page.locator('[data-world-value="dusk"]')).toHaveText("kept away");
+  await expect(dusk).toHaveValue("0");
+  await dusk.evaluate((input: HTMLInputElement) => { input.value = "1"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await expect(page.locator('[data-world-value="dusk"]')).toHaveText("abroad");
+  expect(await page.evaluate(() => game().snapshot().peaceful)).toBe(false);
+  await dusk.evaluate((input: HTMLInputElement) => { input.value = "0"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await expect(page.locator('[data-world-value="dusk"]')).toHaveText("kept away");
+  expect(await page.evaluate(() => game().snapshot().peaceful)).toBe(true);
   expect(pageErrors).toEqual([]);
 });

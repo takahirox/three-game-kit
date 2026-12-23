@@ -1077,10 +1077,25 @@ function applyOptions(): void {
   }
 }
 
+function showWorldOptions(): void {
+  const abroad = game === null || !game.snapshot().peaceful;
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[data-world="dusk"]')) {
+    input.value = abroad ? "1" : "0";
+    input.parentElement?.style.setProperty("--fill", abroad ? "100%" : "0%");
+  }
+  const label = document.querySelector<HTMLElement>('[data-world-value="dusk"]');
+  if (label !== null) label.textContent = abroad ? "abroad" : "kept away";
+}
+
 function wireOptions(): void {
   const screen = requireElement<HTMLElement>("#options");
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-options]")) {
-    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); screen.hidden = button.dataset["options"] !== "open"; if (screen.hidden) saveOptions(); }) as EventListener);
+    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); screen.hidden = button.dataset["options"] !== "open"; if (screen.hidden) saveOptions(); else showWorldOptions(); }) as EventListener);
+  }
+  // One setting belongs to the world, not the player: whether anything hostile comes of its own accord.
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[data-world="dusk"]')) {
+    listen(input, "input", (() => { game?.setPeaceful(Number(input.value) === 0); showWorldOptions(); }) as EventListener);
+    listen(input, "change", (() => { playSound("click", 0.4, 1.2); }) as EventListener);
   }
   for (const input of document.querySelectorAll<HTMLInputElement>("input[data-option]")) {
     listen(input, "input", (() => { const key = input.dataset["option"] as keyof Options; options[key] = Number(input.value); applyOptions(); }) as EventListener);

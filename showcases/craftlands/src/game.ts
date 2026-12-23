@@ -141,6 +141,7 @@ export interface CraftlandsGame {
   loadScenario(id: Scenario): void;
   setTimeOfDay(fraction: number): void;
   snapshot(): CraftlandsSnapshot;
+  setPeaceful(peaceful: boolean): void;
   events(): readonly CraftlandsEvent[];
   ruleFailures(): readonly Readonly<{ tick: number; message: string }>[];
   errors(): readonly RuntimeErrorRecord[];
@@ -4005,6 +4006,15 @@ class Game implements CraftlandsGame {
 
   // --- Commands -------------------------------------------------------------------------
 
+  /** Keeps everything hostile from coming of its own accord (and sends off what was abroad), or lets it back. Takes hold at once, paused or not. */
+  setPeaceful(peaceful: boolean): void {
+    if (this.isDisposed || this.peaceful === peaceful) return;
+    this.peaceful = peaceful;
+    if (peaceful) for (let index = this.mobs.length - 1; index >= 0; index -= 1) { const definition = MOB_DEFINITIONS[this.mobs[index]!.kind]; if (definition.hostile && !definition.boss) this.mobs.splice(index, 1); }
+    this.dirtySinceSave = true;
+    this.chat(peaceful ? "The dusk keeps to itself" : "The dusk is abroad again");
+  }
+
   command(text: string): void {
     if (this.isDisposed) return;
     this.pendingCommands.push(text);
@@ -4053,10 +4063,7 @@ class Game implements CraftlandsGame {
       case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|driftling|peddler|squall|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
       case "peace": {
         if (args[0] !== "on" && args[0] !== "off") { this.chat("Usage: /peace <on|off>"); break; }
-        this.peaceful = args[0] === "on";
-        if (this.peaceful) for (let index = this.mobs.length - 1; index >= 0; index -= 1) { const definition = MOB_DEFINITIONS[this.mobs[index]!.kind]; if (definition.hostile && !definition.boss) this.mobs.splice(index, 1); }
-        this.dirtySinceSave = true;
-        this.chat(this.peaceful ? "The dusk keeps to itself" : "The dusk is abroad again");
+        this.setPeaceful(args[0] === "on");
         break;
       }
       case "clear": { const before = this.mobs.length; for (let index = this.mobs.length - 1; index >= 0; index -= 1) if (!this.mobs[index]!.kept && !MOB_DEFINITIONS[this.mobs[index]!.kind].steadfast) this.mobs.splice(index, 1); this.chat(`Cleared ${before - this.mobs.length} creatures`); break; }
