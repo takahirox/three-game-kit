@@ -165,6 +165,8 @@ class Renderer implements CraftlandsRenderer {
   private readonly boulders = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
   private boulderGeometry: THREE.BoxGeometry | null = null;
   /** Writing drawn on both faces of each signpost near the wayfarer. */
+  private readonly cookfires = new Map<string, { group: THREE.Group; geometries: THREE.BufferGeometry[]; items: string }>();
+  private cookfireMaterial: THREE.ShaderMaterial | null = null;
   private readonly signs = new Map<string, { group: THREE.Group; material: THREE.MeshBasicMaterial; texture: THREE.CanvasTexture; text: string }>();
   private signGeometry: THREE.PlaneGeometry | null = null;
   /** The angling float (a red cap over a pale keel) and the line that runs to it from the rod. */
@@ -632,7 +634,7 @@ class Renderer implements CraftlandsRenderer {
       this.handBlock.visible = true;
     } else if (block !== undefined && block.id !== AIR && item?.block === block) {
       // Plants, torches, doors and ladders are held as cut-outs of their own tile.
-      this.handModel = this.spriteGeometry(block.shape === "door" ? block.icon : block.tiles.top, 0.55, block.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
+      this.handModel = this.spriteGeometry(block.shape === "door" || block.shape === "fire" ? block.icon : block.tiles.top, 0.55, block.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
       this.handItem.geometry = this.handModel;
       this.handItem.visible = true;
     } else if (item !== undefined) {
@@ -689,6 +691,7 @@ class Renderer implements CraftlandsRenderer {
     this.syncKegs(snapshot);
     this.syncBoulders(snapshot);
     this.syncSigns(snapshot);
+    this.syncCookfires(snapshot);
     this.syncBobber(snapshot);
     this.syncQuills(snapshot);
     this.syncOrbs(snapshot);
@@ -804,6 +807,45 @@ class Renderer implements CraftlandsRenderer {
       entry.material.color.setScalar(Math.min(1, this.brightnessAt(sign.x + 0.5, sign.y + 0.75, sign.z + 0.5)));
     }
     for (const key of [...this.signs.keys()]) if (!seen.has(key)) this.dropSign(key);
+  }
+
+  /** Whatever lies cooking on a nearby cookfire, set out on the stones at its four corners. */
+  private syncCookfires(snapshot: CraftlandsSnapshot): void {
+    const seen = new Set<string>();
+    for (const fire of snapshot.cookfires) {
+      const key = `${fire.x},${fire.y},${fire.z}`;
+      seen.add(key);
+      const items = fire.items.join("|");
+      let entry = this.cookfires.get(key);
+      if (entry !== undefined && entry.items !== items) { this.dropCookfire(key); entry = undefined; }
+      if (entry !== undefined) continue;
+      // Lit by the fire itself, whatever the hour.
+      if (this.cookfireMaterial === null) this.cookfireMaterial = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 0.93, 0.82) } }, side: THREE.DoubleSide });
+      const group = new THREE.Group();
+      const geometries: THREE.BufferGeometry[] = [];
+      fire.items.forEach((itemKey, index) => {
+        const tile = itemKey === "" ? undefined : itemByKey(itemKey)?.tile;
+        if (tile === undefined) return;
+        const geometry = this.spriteGeometry(tile, 0.3);
+        const mesh = new THREE.Mesh(geometry, this.cookfireMaterial!);
+        mesh.rotation.set(-Math.PI / 2, 0, index * 1.1 + 0.3);
+        mesh.position.set(index % 2 === 0 ? -0.29 : 0.29, 0.27, index < 2 ? -0.29 : 0.29);
+        geometries.push(geometry);
+        group.add(mesh);
+      });
+      group.position.set(fire.x + 0.5, fire.y, fire.z + 0.5);
+      this.cookfires.set(key, { group, geometries, items });
+      this.scene.add(group);
+    }
+    for (const key of [...this.cookfires.keys()]) if (!seen.has(key)) this.dropCookfire(key);
+  }
+
+  private dropCookfire(key: string): void {
+    const entry = this.cookfires.get(key);
+    if (entry === undefined) return;
+    this.scene.remove(entry.group);
+    for (const geometry of entry.geometries) geometry.dispose();
+    this.cookfires.delete(key);
   }
 
   private dropSign(key: string): void {
@@ -945,7 +987,7 @@ class Renderer implements CraftlandsRenderer {
         } else if (block !== undefined && hasModel(block) && definition?.block === block) {
           geometry = this.modelGeometry(block, 0.25);
         } else {
-          geometry = this.spriteGeometry(block !== undefined && block.shape !== "door" && definition?.block === block ? block.tiles.top : definition?.tile ?? 0, 0.3, block?.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
+          geometry = this.spriteGeometry(block !== undefined && block.shape !== "door" && block.shape !== "fire" && definition?.block === block ? block.tiles.top : definition?.tile ?? 0, 0.3, block?.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
         }
         const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } }, side: THREE.DoubleSide });
         group.add(new THREE.Mesh(geometry, material));
@@ -1284,6 +1326,8 @@ class Renderer implements CraftlandsRenderer {
     this.kegs.clear();
     for (const entry of this.boulders.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
     for (const key of [...this.signs.keys()]) this.dropSign(key);
+    for (const key of [...this.cookfires.keys()]) this.dropCookfire(key);
+    this.cookfireMaterial?.dispose();
     this.boulders.clear();
     this.quills.clear();
     for (const mesh of this.orbs.values()) this.scene.remove(mesh);

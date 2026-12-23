@@ -15,6 +15,9 @@ declare global {
   function pack(): (string | null)[];
   // The forestry test's helper.
   function crown(): number;
+  // The hearth test's helpers: put a kind of thing in hand, and pick up what the fire threw out.
+  function hold(key: string): void;
+  function gather(): void;
   function drink(key: string): void;
   function walk(): number;
   function fall(): number;
@@ -2028,4 +2031,151 @@ test.describe("touch", () => {
     await page.evaluate(() => game().dispose());
     expect((await page.evaluate(() => game().inspectLeaks())).hostListeners).toBe(0);
   });
+});
+
+test("Craftlands hearth and shears: a cookfire cooks four things at once without fuel, and shears clip fleece and lift leaves whole", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    const game = () => window.__CRAFTLANDS__!;
+    Object.assign(window, {
+      game,
+      use: () => { game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.1); },
+      // Walk a ring round the fire to pick up whatever it threw out, then stand back where the test looks from.
+      gather: () => { for (const [x, z] of [[40.5, -168.8], [41.7, -169.5], [40.5, -171.2], [39.3, -169.5]] as const) { game().command(`/tp ${x} 66 ${z}`); game().advance(0.7); } game().command("/tp 40.5 66 -167.5"); game().setLook(0, -0.6); game().advance(0.2); },
+      hold: (key: string) => { const slot = game().snapshot().hotbar.findIndex((stack) => stack?.key === key); game().press(`select-${(slot < 0 ? game().snapshot().hotbar.findIndex((stack) => stack === null) : slot) + 1}` as never); game().advance(0.05); },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const known = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    const made = (grid: (string | null)[], size: number) => matchRecipe(grid, size)?.result ?? null;
+    return {
+      cookfire: made([null, "stick", null, "stick", "birch_log", "stick", "cobblestone", "cobblestone", "cobblestone"], 3),
+      shears: made([null, "iron_ingot", "iron_ingot", null], 2),
+    };
+  });
+  expect(known).toEqual({ cookfire: { key: "cookfire", count: 1 }, shears: { key: "shears", count: 1 } });
+
+  // A cookfire on the basin floor, straight ahead. Three ribs and a finlet go on; a fifth thing finds it full, and clay is not food.
+  const laid = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    game().command("/setblock 40 66 -170 cookfire");
+    game().give("raw_rib", 4); game().give("raw_finlet", 1); game().give("clay_ball", 1); game().advance(0.1);
+    game().setLook(0, -0.6); game().advance(0.1);
+    hold("raw_rib");
+    const first = game().snapshot().prompt?.text;
+    use(); use(); use();
+    hold("raw_finlet"); use();
+    hold("raw_rib");
+    const full = game().snapshot().prompt?.text;
+    use();
+    hold("clay_ball"); use();
+    return { target: game().snapshot().target?.blockKey, first, full, fire: game().snapshot().cookfires, pack: game().inspectInventory(), light: game().blockAt(40, 66, -170) };
+  });
+  expect(laid.target).toBe("cookfire");
+  expect(laid.first).toBe("Lay the Raw Rib on the fire");
+  expect(laid.full).toBe("The fire is full");
+  expect(laid.fire).toEqual([{ x: 40, y: 66, z: -170, items: ["raw_rib", "raw_rib", "raw_rib", "raw_finlet"] }]);
+  expect(laid.pack).toMatchObject({ raw_rib: 1, clay_ball: 1 });
+  expect(laid.pack["raw_finlet"]).toBeUndefined();
+
+  // A bare hand takes one batch back off raw; laid again, the finlet is done in twelve seconds and the ribs in fifteen, with no fuel at all.
+  const cooked = await page.evaluate(() => {
+    hold("nothing-at-all");
+    const prompt = game().snapshot().prompt?.text;
+    use(); game().advance(0.5); gather();
+    const back = { fire: game().snapshot().cookfires.length, pack: { ...game().inspectInventory() } };
+    const start = game().snapshot().tick;
+    hold("raw_rib"); use(); use(); use();
+    hold("raw_finlet"); use();
+    game().advance(12.5);
+    const afterFinlet = game().snapshot().cookfires[0]?.items;
+    game().advance(3.5);
+    // How long each thing lay on its stone, in ticks.
+    const since = game().events().filter((event) => event.tick > start);
+    const done = since.filter((event) => event.kind === "fire-cooked").map((event) => `${event.subject} in ${event.tick - since.find((other) => other.kind === "cookfire-laid" && other.value === event.value)!.tick}`);
+    gather();
+    return { prompt, back, afterFinlet, done, fire: game().snapshot().cookfires.length, pack: game().inspectInventory(), milestone: game().snapshot().milestones.includes("fireside") };
+  });
+  expect(cooked.prompt).toBe("Take it off the fire");
+  expect(cooked.back.fire).toBe(0);
+  expect(cooked.back.pack).toMatchObject({ raw_rib: 4, raw_finlet: 1 });
+  expect(cooked.afterFinlet).toEqual(["raw_rib", "raw_rib", "raw_rib", ""]);
+  expect(cooked.done).toEqual(["cooked_finlet in 719", "cooked_rib in 899", "cooked_rib in 899", "cooked_rib in 899"]);
+  expect(cooked.fire).toBe(0);
+  expect(cooked.pack).toMatchObject({ cooked_rib: 3, cooked_finlet: 1, raw_rib: 1 });
+  expect(cooked.milestone).toBe(true);
+
+  // Knock the fire out from under a rib and the rib falls where it lay; standing on a lit fire singes.
+  const spilled = await page.evaluate(() => {
+    hold("raw_rib"); use();
+    const before = game().snapshot().cookfires.length;
+    const raw = game().inspectInventory()["raw_rib"] ?? 0;
+    game().command("/setblock 40 66 -170 air"); game().advance(0.5); gather();
+    const after = { fire: game().snapshot().cookfires.length, raw: game().inspectInventory()["raw_rib"] ?? 0 };
+    game().command("/setblock 40 66 -170 cookfire"); game().command("/tp 40.5 67 -169.5"); game().advance(0.1);
+    const health = game().snapshot().player.health;
+    game().advance(1.2);
+    const singed = health - game().snapshot().player.health;
+    game().command("/tp 40.5 66 -167.5"); game().advance(0.3);
+    return { before, raw, after, singed };
+  });
+  expect(spilled.before).toBe(1);
+  expect(spilled.raw).toBe(0);
+  expect(spilled.after).toEqual({ fire: 0, raw: 1 });
+  expect(spilled.singed).toBeGreaterThanOrEqual(1);
+
+  // Shears: a grown tuftram gives up its fleece once, stays clipped while it grows back, and the shears take the wear.
+  const clipped = await page.evaluate(() => {
+    game().command("/setblock 40 66 -170 air");
+    game().setLook(0, -0.2); game().command("/spawn tuftram"); game().advance(0.4);
+    game().give("shears", 1); game().advance(0.1); hold("shears");
+    const near = (mob: { position: { x: number; z: number } }) => { const at = game().snapshot().player.position; return Math.hypot(mob.position.x - at.x, mob.position.z - at.z); };
+    const ram = () => game().snapshot().mobs.filter((mob) => mob.kind === "tuftram").sort((a, b) => near(a) - near(b))[0]!;
+    const face = () => { const mob = ram(); const at = game().snapshot().player.position; const dx = mob.position.x - at.x; const dz = mob.position.z - at.z; game().setLook(Math.atan2(-dx, -dz), Math.atan2(mob.position.y + 0.7 - (at.y + 1.62), Math.hypot(dx, dz))); game().advance(0.05); };
+    { const mob = ram(); game().command(`/tp ${(mob.position.x + 0.2).toFixed(2)} ${Math.ceil(mob.position.y)} ${(mob.position.z + 2.2).toFixed(2)}`); game().advance(0.1); }
+    const id = ram().id;
+    const mine = () => game().snapshot().mobs.find((mob) => mob.id === id)!;
+    const woolBefore = game().inspectInventory()["white_wool"] ?? 0;
+    face();
+    const prompt = game().snapshot().prompt?.text;
+    use();
+    const once = { shorn: mine().shorn, events: game().events().filter((event) => event.kind === "sheared").length };
+    face(); use();
+    const twice = game().events().filter((event) => event.kind === "sheared").length;
+    const wear = game().snapshot().hotbar.find((stack) => stack?.key === "shears")?.damage;
+    game().advance(2);
+    const wool = (game().inspectInventory()["white_wool"] ?? 0) + game().snapshot().items.filter((item) => item.key === "white_wool").reduce((sum, item) => sum + item.count, 0) - woolBefore;
+    // Two minutes on (a single advance stops at twenty seconds), the fleece is back.
+    for (let step = 0; step < 7; step += 1) game().advance(18);
+    return { prompt, once, twice, wear, wool, regrown: mine().shorn === false, milestone: game().snapshot().milestones.includes("sheared") };
+  });
+  expect(clipped.prompt).toBe("Clip the fleece");
+  expect(clipped.once).toEqual({ shorn: true, events: 1 });
+  expect(clipped.twice).toBe(1);
+  expect(clipped.wear).toBe(1);
+  expect(clipped.wool).toBeGreaterThanOrEqual(1);
+  expect(clipped.wool).toBeLessThanOrEqual(3);
+  expect(clipped.regrown).toBe(true);
+  expect(clipped.milestone).toBe(true);
+
+  // Shears lift a leaf block whole, where a bare hand leaves nothing of it.
+  const lifted = await page.evaluate(() => {
+    game().command("/tp 40.5 66 -167.5"); game().advance(0.2);
+    game().setLook(0, -0.6);
+    const cut = () => { game().command("/setblock 40 66 -170 oak_leaves"); game().advance(0.1); game().setHeld({ attack: true }); game().advance(1.2); game().setHeld({ attack: false }); game().advance(0.3); const gone = game().blockAt(40, 66, -170) === "air"; gather(); return { gone, leaves: game().inspectInventory()["oak_leaves"] ?? 0 }; };
+    hold("nothing-at-all");
+    const bare = cut();
+    hold("shears");
+    const shorn = cut();
+    return { bare, shorn };
+  });
+  expect(lifted.bare).toEqual({ gone: true, leaves: 0 });
+  expect(lifted.shorn).toEqual({ gone: true, leaves: 1 });
+  expect(pageErrors).toEqual([]);
 });

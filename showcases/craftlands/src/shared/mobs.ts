@@ -40,6 +40,8 @@ export interface MobDefinition {
 export const YOUNG_TICKS = 14400;
 export const FOND_TICKS = 900;
 export const REST_TICKS = 7200;
+/** How long a clipped tuftram takes to grow its fleece back. */
+export const SHORN_TICKS = 7200;
 
 function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic" | "steadfast" | "boss"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean; readonly steadfast?: boolean; readonly boss?: boolean }): MobDefinition {
   return Object.freeze({ kind, name, aquatic: false, steadfast: false, boss: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
@@ -96,6 +98,8 @@ export interface Mob {
   panicTicks: number;
   /** Fed or born under the wayfarer's care: never thins out with distance. */
   kept: boolean;
+  /** Counts down while a shorn tuftram's fleece grows back; 0 when it is in full fleece. */
+  shornTicks: number;
   /** Ticks until a grown pipwing next leaves an egg. */
   layTicks: number;
   /** A swimmer's vertical intent, −1 (down) to 1 (up). */
@@ -192,6 +196,7 @@ export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
     restTicks: 0,
     panicTicks: 0,
     kept: false,
+    shornTicks: 0,
     layTicks: 7200 + (id * 2654435761 >>> 0) % 7200,
     drift: 0,
     home: null,
@@ -300,6 +305,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       if (mob.age < 0) mob.age += 1;
       if (mob.fondTicks > 0) mob.fondTicks -= 1;
       if (mob.restTicks > 0) mob.restTicks -= 1;
+      if (mob.shornTicks > 0) mob.shornTicks -= 1;
       if (mob.panicTicks > 0) mob.panicTicks -= 1;
       if (mob.kind === "pipwing" && mob.age === 0) {
         mob.layTicks -= 1;
@@ -578,7 +584,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         x: mob.position.x,
         y: mob.position.y,
         z: mob.position.z,
-        drops: mob.age < 0 ? Object.freeze([]) : rollDrops(definition, roll),
+        drops: mob.age < 0 ? Object.freeze([]) : rollDrops(definition, roll).filter((drop) => mob.shornTicks === 0 || drop.key !== "white_wool"),
         xp: mob.age < 0 ? 0 : definition.xp,
       }));
     }
@@ -688,10 +694,10 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   return events;
 }
 
-export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean; readonly home?: readonly [number, number] }>;
+export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean; readonly shorn?: number; readonly home?: readonly [number, number] }>;
 
 export function serializeMobs(mobs: readonly Mob[]): readonly SerializedMob[] {
-  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}), ...(mob.home !== null ? { home: [mob.home.x, mob.home.z] as const } : {}) }));
+  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}), ...(mob.shornTicks > 0 ? { shorn: mob.shornTicks } : {}), ...(mob.home !== null ? { home: [mob.home.x, mob.home.z] as const } : {}) }));
 }
 
 function isMobKind(value: unknown): value is MobKind {
@@ -718,6 +724,7 @@ export function deserializeMobs(data: unknown): Mob[] {
     if (typeof age === "number" && Number.isFinite(age)) mob.age = Math.max(-YOUNG_TICKS, Math.min(0, Math.floor(age)));
     if (typeof rest === "number" && Number.isFinite(rest)) mob.restTicks = Math.max(0, Math.min(REST_TICKS, Math.floor(rest)));
     mob.kept = kept === true;
+    if (typeof record["shorn"] === "number" && Number.isFinite(record["shorn"])) mob.shornTicks = Math.max(0, Math.min(SHORN_TICKS, Math.floor(record["shorn"])));
     result.push(mob);
   }
   return result;

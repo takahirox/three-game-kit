@@ -125,6 +125,19 @@ class GeometryBuilder {
     }
   }
 
+  /** A cookfire's flame: two crossed quads above the embers, flagged (colour over 1) so the shader makes them waver and glow. */
+  flame(x: number, y: number, z: number, uv: readonly [number, number, number, number], sky: number): void {
+    const diagonals: readonly (readonly [number, number, number, number])[] = [[0.2, 0.2, 0.8, 0.8], [0.8, 0.2, 0.2, 0.8]];
+    for (const [ax, az, bx, bz] of diagonals) {
+      const base = this.positions.length / 3;
+      this.positions.push(x + ax, y + 0.2, z + az, x + bx, y + 0.2, z + bz, x + bx, y + 1.05, z + bz, x + ax, y + 1.05, z + az);
+      this.uvs.push(uv[0], uv[1], uv[2], uv[1], uv[2], uv[3], uv[0], uv[3]);
+      for (let corner = 0; corner < 4; corner += 1) { this.normals.push(0, 1, 0); this.colors.push(2, 2, 2); this.lights.push(sky, 1, corner < 2 ? 0 : 1); }
+      this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2);
+      this.quadCount += 2;
+    }
+  }
+
   /**
    * One face of a block-local box. Texture coordinates follow the face's position inside the cell, so a slab
    * shows the lower half of its tile and a fence rail a thin strip of it; `squash` fits the whole tile instead.
@@ -384,7 +397,8 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       // Box-built shapes: every box face is drawn unless it lies flush against a cell-filling neighbour.
       const boxes = renderBoxes(definition, linkMask(definition, (dx, dz) => world.get(x + dx, y, z + dz)));
       const own = blockLightSample(world, x, y, z);
-      const builder = definition.shape === "slab" && definition.doubled !== null || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" ? opaque : cutout;
+      const builder = definition.shape === "slab" && definition.doubled !== null || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "fire" ? opaque : cutout;
+      if (definition.shape === "fire") cutout.flame(x, y, z, tileUv(TILE.flame), world.skyLight(x, y, z) / 15);
       const squash = definition.shape === "slab" && definition.doubled === null;
       for (const box of boxes) for (const face of FACES) {
         const axis = face.normal[0] !== 0 ? 0 : face.normal[1] !== 0 ? 1 : 2;

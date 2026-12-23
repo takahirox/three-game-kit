@@ -19,7 +19,8 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { GLOWLAMP_LIT, WAKE_IDOL } from "./shared/blocks.js";
+import { COOKFIRE, GLOWLAMP_LIT, WAKE_IDOL } from "./shared/blocks.js";
+import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork } from "./shared/amberwork.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
@@ -83,6 +84,8 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "stonefall", title: "Stonefall", description: "Bring a stonewake down and take its heart", item: "wakeheart" },
   { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
   { id: "sign", title: "Wayside Words", description: "Plant a signpost and write on it", item: "*sign", icon: "signpost" },
+  { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
+  { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
@@ -186,6 +189,19 @@ const swings = (definition: BlockDefinition): boolean => definition.shape === "d
 const LOGS: ReadonlySet<number> = new Set(["oak_log", "birch_log", "pine_log"].map((key) => blockByKey(key)!.id));
 const FOLIAGE: ReadonlySet<number> = new Set(["oak_leaves", "birch_leaves", "pine_leaves"].map((key) => blockByKey(key)!.id));
 const LEAF_REACH = 5;
+/** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
+const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "dead_bush"].map((key) => blockByKey(key)?.id ?? -1).filter((id) => id >= 0)]);
+/** How many things a cookfire takes at once, how far from the wayfarer one is still drawn, and how much slower than a furnace it cooks. */
+const COOKFIRE_SLOTS = 4;
+const COOKFIRE_VIEW_RANGE = 64;
+const COOKFIRE_PACE = 1.5;
+interface Cookfire { readonly x: number; readonly y: number; readonly z: number; readonly slots: ({ key: string; ticks: number } | null)[]; }
+/** What an item turns into over an open fire: only food cooks there, ore and sand want a furnace. */
+function fireCooks(key: string | null | undefined): Readonly<{ key: string; ticks: number }> | null {
+  const recipe = smeltingFor(key ?? null);
+  if (recipe === null || itemByKey(recipe.output.key)?.food == null) return null;
+  return Object.freeze({ key: recipe.output.key, ticks: Math.round(recipe.seconds * 60 * COOKFIRE_PACE) });
+}
 const SIX: readonly (readonly [number, number, number])[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const KEG_RADIUS = 3.6;
 
@@ -251,6 +267,7 @@ type SaveShape = Readonly<{
   readonly plates?: SaveValue;
   readonly effects?: SaveValue;
   readonly signs?: SaveValue;
+  readonly cookfires?: SaveValue;
   readonly leaves?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
@@ -502,6 +519,7 @@ class Game implements CraftlandsGame {
       plates: [...this.plates.values()].map((plate) => [plate.x, plate.y, plate.z]),
       effects: [...this.effects].map(([kind, ticks]) => [kind, ticks]),
       leaves: [...this.leafWatch.values()].slice(0, 4096).map((leaf) => [leaf.x, leaf.y, leaf.z, Math.max(0, leaf.due - this.tick)]),
+      cookfires: [...this.cookfires.values()].filter((fire) => fire.slots.some((slot) => slot !== null)).map((fire) => [fire.x, fire.y, fire.z, fire.slots.map((slot) => (slot === null ? null : [slot.key, slot.ticks]))]) as unknown as SaveValue,
       signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => [sign.x, sign.y, sign.z, sign.lines.join("\n")]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
@@ -562,6 +580,15 @@ class Game implements CraftlandsGame {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.leafWatch.size >= 4096) continue;
       const [lx, ly, lz, wait] = entry as number[];
       this.leafWatch.set(`${lx},${ly},${lz}`, { x: lx!, y: ly!, z: lz!, due: this.tick + Math.max(0, Math.min(400, wait!)) });
+    }
+    this.cookfires.clear();
+    if (Array.isArray(data.cookfires)) for (const entry of data.cookfires) {
+      if (!Array.isArray(entry) || entry.length !== 4 || !Array.isArray(entry[3]) || ![entry[0], entry[1], entry[2]].every((value) => typeof value === "number" && Number.isInteger(value)) || this.cookfires.size >= 1024) continue;
+      const slots = new Array<{ key: string; ticks: number } | null>(COOKFIRE_SLOTS).fill(null);
+      (entry[3] as readonly SaveValue[]).slice(0, COOKFIRE_SLOTS).forEach((raw, index) => {
+        if (Array.isArray(raw) && raw.length === 2 && typeof raw[0] === "string" && typeof raw[1] === "number" && Number.isFinite(raw[1]) && fireCooks(raw[0]) !== null) slots[index] = { key: raw[0], ticks: Math.max(0, Math.floor(raw[1])) };
+      });
+      this.cookfires.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, slots });
     }
     this.signs.clear();
     if (Array.isArray(data.signs)) for (const entry of data.signs) {
@@ -643,6 +670,7 @@ class Game implements CraftlandsGame {
     this.kegs = [];
     this.boulders = [];
     this.effects.clear();
+    this.cookfires.clear();
     this.signs.clear();
     this.leafWatch.clear();
     this.writingAt = null;
@@ -883,6 +911,7 @@ class Game implements CraftlandsGame {
     this.stepBoulders(tick);
     this.stepEffects(tick);
     if (tick % 40 === 0 && this.signs.size > 0) this.pruneSigns();
+    if (this.cookfires.size > 0) this.stepCookfires(tick);
     if (this.leafWatch.size > 0) this.stepLeaves(tick);
     if (this.hearthTicks > 0) this.hearthTicks -= 1;
     if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
@@ -1165,6 +1194,8 @@ class Game implements CraftlandsGame {
       if (this.world.get(hx + dx, y, hz + dz) === CACTUS && boxIntersectsBlock(player.position, TUNING.halfWidth + 0.02, height, hx + dx, y, hz + dz)) { this.hurt(1, "cactus", 20); break; }
     }
     if (player.inLava) { this.hurt(4, "lava", 30); }
+    // Standing on a cookfire singes.
+    if (this.world.get(hx, Math.floor(player.position.y + 0.01), hz) === COOKFIRE && this.mode === "survival") this.hurt(1, "fire", 30);
   }
 
   private wasInWater = false;
@@ -1317,6 +1348,88 @@ class Game implements CraftlandsGame {
   }
 
   /** Writing goes with its board: a signpost that is gone takes its words with it. */
+  private readonly cookfires = new Map<string, Cookfire>();
+
+  /** Lays the thing in hand on a cookfire if it will cook there; a bare hand takes back whatever is still raw. */
+  private tendCookfire(x: number, y: number, z: number, tick: number): boolean {
+    const key = `${x},${y},${z}`;
+    const held = this.heldStack();
+    const fire = this.cookfires.get(key);
+    if (held === null) {
+      if (fire === undefined || fire.slots.every((slot) => slot === null)) return false;
+      fire.slots.forEach((slot, index) => { if (slot !== null) { this.spawnItem(slot.key, 1, 0, vec3(x + 0.5, y + 0.6, z + 0.5), index * (Math.PI / 2), 0.6); fire.slots[index] = null; } });
+      this.swing = 1; this.dirtySinceSave = true;
+      this.emit("cookfire-cleared", key);
+      return true;
+    }
+    if (fireCooks(held.key) === null) return false;
+    const state = fire ?? { x, y, z, slots: new Array<{ key: string; ticks: number } | null>(COOKFIRE_SLOTS).fill(null) };
+    const free = state.slots.indexOf(null);
+    // A full fire still answers, so the food in hand is not eaten raw by the same click.
+    if (free < 0) return true;
+    state.slots[free] = { key: held.key, ticks: 0 };
+    this.cookfires.set(key, state);
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.swing = 1; this.dirtySinceSave = true;
+    this.emit("cookfire-laid", held.key, free);
+    void tick;
+    return true;
+  }
+
+  private stepCookfires(tick: number): void {
+    for (const [key, fire] of this.cookfires) {
+      if (!this.world.isLoaded(fire.x, fire.z)) continue;
+      const at = vec3(fire.x + 0.5, fire.y + 0.6, fire.z + 0.5);
+      if (this.world.get(fire.x, fire.y, fire.z) !== COOKFIRE) {
+        // The fire is gone: whatever lay on it falls where it stood.
+        fire.slots.forEach((slot, index) => { if (slot !== null) this.spawnItem(slot.key, 1, 0, at, index * (Math.PI / 2), 0.4); });
+        this.cookfires.delete(key);
+        continue;
+      }
+      let busy = false;
+      fire.slots.forEach((slot, index) => {
+        if (slot === null) return;
+        const cooked = fireCooks(slot.key);
+        if (cooked === null) { fire.slots[index] = null; return; }
+        slot.ticks += 1;
+        if (slot.ticks < cooked.ticks) { busy = true; return; }
+        fire.slots[index] = null;
+        this.spawnItem(cooked.key, 1, 0, at, index * (Math.PI / 2) + Math.PI / 4, 0.9);
+        this.pendingObtained.add("*fireside");
+        this.dirtySinceSave = true;
+        this.emit("fire-cooked", cooked.key, index);
+      });
+      if (!busy && fire.slots.every((slot) => slot === null)) this.cookfires.delete(key);
+      else if (tick % 30 === 0) this.renderer?.emitDebris(vec3(fire.x + 0.5, fire.y + 0.7, fire.z + 0.5), 0xffb347, 2, tick);
+    }
+  }
+
+  private cookfireViews(): CraftlandsSnapshot["cookfires"] {
+    const { x, y, z } = this.player.position;
+    const views: { x: number; y: number; z: number; items: readonly string[] }[] = [];
+    for (const fire of this.cookfires.values()) {
+      if (Math.abs(fire.x + 0.5 - x) > COOKFIRE_VIEW_RANGE || Math.abs(fire.z + 0.5 - z) > COOKFIRE_VIEW_RANGE || Math.abs(fire.y - y) > COOKFIRE_VIEW_RANGE) continue;
+      views.push(Object.freeze({ x: fire.x, y: fire.y, z: fire.z, items: Object.freeze(fire.slots.map((slot) => slot?.key ?? "")) }));
+    }
+    return Object.freeze(views);
+  }
+
+  /** Clips the fleece from a grown tuftram under the crosshair; false if there is none to clip. */
+  private shear(tick: number): boolean {
+    const reach = this.mode === "creative" ? TUNING.creativeReach : 3.5;
+    const mob = this.mobUnderCrosshair(reach, (candidate) => candidate.kind === "tuftram" && candidate.age >= 0 && candidate.shornTicks === 0);
+    if (mob === null) return false;
+    mob.shornTicks = SHORN_TICKS;
+    const count = 1 + Math.floor(hash3(mob.id, tick, 3, 17) * 3);
+    this.spawnItem("white_wool", count, 0, vec3(mob.position.x, mob.position.y + 0.9, mob.position.z), hash3(mob.id, tick, 5, 19) * Math.PI * 2, 1);
+    if (this.mode === "survival") this.inventory.set(this.selectedSlot, wearTool(this.heldStack()));
+    this.swing = 1; this.dirtySinceSave = true;
+    this.renderer?.emitDebris(vec3(mob.position.x, mob.position.y + 0.9, mob.position.z), 0xe9ecec, 14, tick);
+    this.pendingObtained.add("*sheared");
+    this.emit("sheared", mob.kind, mob.id);
+    return true;
+  }
+
   private pruneSigns(): void {
     for (const [key, sign] of this.signs) if (this.world.isLoaded(sign.x, sign.z) && this.world.definition(sign.x, sign.y, sign.z).shape !== "sign") this.signs.delete(key);
   }
@@ -1486,7 +1599,9 @@ class Game implements CraftlandsGame {
     this.dirtySinceSave = true;
     if (this.mode === "survival") {
       this.addExhaustion(0.005);
-      if (canHarvest(definition, tool.type, tool.tier) && definition.drop !== null) {
+      // Shears lift leaves and small plants whole.
+      if (tool.type === "shears" && SHEARABLE.has(definition.id) && itemByKey(definition.key) !== undefined) this.spawnItem(definition.key, 1, 0, vec3(x + 0.5, y + 0.3, z + 0.5), hash3(x, y, z, 7) * Math.PI * 2, 0.8);
+      else if (canHarvest(definition, tool.type, tool.tier) && definition.drop !== null) {
         const count = definition.drop.min + Math.floor(hash3(x, y, z, this.tick) * (definition.drop.max - definition.drop.min + 1));
         if (count > 0) this.spawnItem(definition.drop.key, count, 0, vec3(x + 0.5, y + 0.3, z + 0.5), hash3(x, y, z, 7) * Math.PI * 2, 0.8);
         const xp = definition.xp[0] + Math.floor(hash3(x, y, z, 11) * (definition.xp[1] - definition.xp[0] + 1));
@@ -1535,6 +1650,7 @@ class Game implements CraftlandsGame {
       const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
       if (peddler !== null) { this.openScreen("barter"); this.barterMob = peddler.id; this.pendingObtained.add("*barter"); this.emit("barter-opened", String(peddler.id)); return; }
     }
+    if (pressedUse && item?.tool?.type === "shears" && this.shear(tick)) return;
     // A gentle creature under the crosshair is offered whatever is in hand before anything else.
     if (pressedUse && slot !== null && this.offerTreat(slot.key, tick)) return;
     if (this.held.use && item !== undefined && tonicEffect(item.key) !== null && this.eating === 0 && pressedUse && !this.targetAnswersUse()) { this.eating = TUNING.drinkTicks; this.emit("drinking", item.key); return; }
@@ -1582,6 +1698,7 @@ class Game implements CraftlandsGame {
           this.reap(target.x, target.y, target.z);
           this.swing = 1; this.dirtySinceSave = true; return;
         }
+        if (blockId === COOKFIRE && this.tendCookfire(target.x, target.y, target.z, tick)) return;
         if (item?.key === "mulch" && this.mulch(target, tick)) return;
         if (item?.tool?.type === "hoe" && (blockId === GRASS || blockId === DIRT) && target.normal.y === 1) {
           const over = this.world.definition(target.x, target.y + 1, target.z);
@@ -2056,6 +2173,7 @@ class Game implements CraftlandsGame {
     if (this.riding === null && this.skiffUnderCrosshair(4) !== null) return say("Board the skiff");
     const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
     if (peddler !== null) return say(`Barter with ${peddlerName(peddler.home?.x ?? peddler.position.x, peddler.home?.z ?? peddler.position.z, this.world.seed)}`);
+    if (item?.tool?.type === "shears" && this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : 3.5, (mob) => mob.kind === "tuftram" && mob.age >= 0 && mob.shornTicks === 0) !== null) return say("Clip the fleece");
     if (item !== undefined && this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : TUNING.reach, (mob) => MOB_DEFINITIONS[mob.kind].favourite === item.key && mob.deadTicks === 0) !== null) return say(`Offer ${item.name}`);
     if (item?.key === "angling_rod" && this.bobber !== null) return this.bobber.bite > 0 ? say("Pull!", true) : say(this.bobber.state === "floating" ? "Waiting for a bite" : this.bobber.state === "snagged" ? "Reel in" : "");
     const target = this.target;
@@ -2068,6 +2186,12 @@ class Game implements CraftlandsGame {
       if (swings(block)) return say(`${block.open ? "Close" : "Open"} the ${block.shape}`);
       if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
       if (block.shape === "sign") return say("Write on the signpost");
+      if (block.id === COOKFIRE) {
+        const fire = this.cookfires.get(`${target!.x},${target!.y},${target!.z}`);
+        const laid = fire === undefined ? 0 : fire.slots.filter((entry) => entry !== null).length;
+        if (item !== undefined && fireCooks(item.key) !== null) return say(laid >= COOKFIRE_SLOTS ? "The fire is full" : `Lay the ${item.name} on the fire`);
+        if (slot === null && laid > 0) return say("Take it off the fire");
+      }
       if (item?.key === "mulch" && (block.shape === "crop" && block.stage < 3 || block.id === DEWBERRY_BUSH || block.key === "sapling" || block.id === GRASS && this.world.get(target!.x, target!.y + 1, target!.z) === AIR)) return say("Spread mulch");
       if (block.id === WAKE_IDOL) return say(item?.key === "amber_shard" ? "Feed it amber" : "It hungers for amber");
       if (block.id === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) return say("Light the fuse");
@@ -3133,7 +3257,7 @@ class Game implements CraftlandsGame {
       progressFraction: furnace.input === null ? 0 : furnace.progress / ((smeltingFor(furnace.input.key)?.seconds ?? 10) * 60),
     });
     const items: ItemEntitySnapshot[] = this.items.map((item) => Object.freeze({ id: item.id, key: item.key, count: item.count, position: item.position, age: item.age }));
-    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health, young: mob.age < 0, fond: mob.fondTicks > 0 }));
+    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health, young: mob.age < 0, shorn: mob.shornTicks > 0, fond: mob.fondTicks > 0 }));
     const inventory = this.inventory.snapshot();
     return Object.freeze({
       tick: this.tick,
@@ -3168,6 +3292,7 @@ class Game implements CraftlandsGame {
       boulders: Object.freeze(this.boulders.map((boulder) => Object.freeze({ id: boulder.id, position: boulder.position }))),
       boss: this.bossView(),
       signs: this.signViews(),
+      cookfires: this.cookfireViews(),
       writing: this.writingAt === null ? null : Object.freeze({ ...this.writingAt, lines: Object.freeze([...(this.signs.get(`${this.writingAt.x},${this.writingAt.y},${this.writingAt.z}`)?.lines ?? [])]) }),
       effects: Object.freeze([...this.effects].map(([kind, ticks]) => Object.freeze({ kind, name: EFFECTS[kind].name, ticks, total: EFFECTS[kind].ticks }))),
       barter: (() => {

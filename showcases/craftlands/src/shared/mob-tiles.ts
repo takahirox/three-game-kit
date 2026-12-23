@@ -5,6 +5,7 @@ export const MOB_TILE = Object.freeze({
   // Snuffler: a striped burrower with a long snout.
   snufflerFace: 132, snufflerHide: 133, snufflerSnout: 134,
   // Tuftram: a shaggy horned highland grazer.
+  tuftramShorn: 261,
   tuftramFace: 135, tuftramFleece: 136, tuftramHorn: 137, tuftramLeg: 138,
   // Pipwing: a small crested ground bird.
   pipwingFace: 139, pipwingBody: 140, pipwingCrest: 141, pipwingBeak: 142, pipwingLeg: 143,

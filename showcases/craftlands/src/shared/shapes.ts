@@ -96,6 +96,8 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
       if (purpose !== "render") return freeze([definition.facing === 0 ? [P, 0, 6 * P, 15 * P, 1, 10 * P] : [6 * P, 0, P, 10 * P, 1, 15 * P]]);
       return freeze([[7 * P, 0, 7 * P, 9 * P, 8 * P, 9 * P], board]);
     }
+    // A cookfire: a low ring of stones and logs; the flame above it is drawn as a sprite.
+    case "fire": return freeze([purpose === "render" ? [P, 0, P, 15 * P, 4 * P, 15 * P] : [P, 0, P, 15 * P, 8 * P, 15 * P]]);
     case "gate": return freeze(gateBoxes(definition, purpose));
     // A hatch lies flat in the floor or the top of its cell; open, the leaf stands against its hinge edge.
     case "hatch": return freeze([definition.open ? edgePanel(definition.facing, 3 * P) : definition.upper ? [0, 13 * P, 0, 1, 1, 1] : [0, 0, 0, 1, 3 * P, 1]]);

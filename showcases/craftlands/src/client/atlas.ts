@@ -1252,6 +1252,80 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     if (px % 5 === 0) return solid(0x86582f, 1 + noise * 0.1);
     return solid(0xc8955a, (px % 5 === 1 ? 1.07 : 1) + (noise - 0.5) * 0.05);
   },
+  // Cookfire, seen from above: a ring of fieldstones round two charred logs and a bed of embers.
+  [TILE.cookfireTop]: (px, py, noise) => {
+    const dx = px - 7.5; const dy = py - 7.5;
+    const reach = Math.max(Math.abs(dx), Math.abs(dy));
+    if (reach > 5.5) {
+      const stone = (Math.floor((px + (py > 12 || py < 3 ? 1 : 0)) / 4) + Math.floor(py / 4)) % 2 === 0 ? 0x8d9199 : 0x777b84;
+      const seam = reach > 7 ? 0.82 : (px % 4 === 3 && (py < 3 || py > 12)) || (py % 4 === 3 && (px < 3 || px > 12)) ? 0.78 : 1;
+      return solid(stone, seam * (0.94 + noise * 0.12));
+    }
+    if (reach > 4.5) return solid(0x2a2523, 0.9 + noise * 0.2);
+    const onLog = Math.abs(dx - dy) < 1.6 || Math.abs(dx + dy) < 1.6;
+    if (onLog) return noise > 0.72 ? solid(0xff8a2b, 1.05) : solid(0x3b2a20, 0.85 + noise * 0.3);
+    return noise > 0.55 ? solid(0xffb347, 0.95 + noise * 0.1) : noise > 0.25 ? solid(0xd9541e) : solid(0x4a2a1c);
+  },
+  // Its side: one course of fieldstones, drawn the same all the way up so any slice of it reads as stone.
+  [TILE.cookfireSide]: (px, py, noise) => {
+    const stone = Math.floor((px + (Math.floor(py / 4) % 2) * 2) / 4) % 2 === 0 ? 0x8d9199 : 0x777b84;
+    const seam = py % 4 === 0 || (px + (Math.floor(py / 4) % 2) * 2) % 4 === 0 ? 0.76 : 1;
+    return solid(stone, seam * (0.94 + noise * 0.12));
+  },
+  [TILE.flame]: sprite([
+    "................",
+    "................",
+    ".......R........",
+    ".......RR.......",
+    "......RRO.......",
+    "......ROOR..R...",
+    "..R..RROOR.RR...",
+    "..RR.ROOORRRO...",
+    "..ORRROYOORROR..",
+    "..OORROYYOROOR..",
+    ".ROOROOYYOOOYR..",
+    ".ROYOOYYYYOYYOR.",
+    ".ROYYOYYWYYYYOR.",
+    ".ROYYYYWWYYWYOR.",
+    "..OYYWWWWWWWYO..",
+    "..OOYWWWWWWYOO..",
+  ], { R: 0xd9541e, O: 0xff8a2b, Y: 0xffc94a, W: 0xfff1b0 }),
+  [TILE.flameHigh]: sprite([
+    "................",
+    ".........R......",
+    "........RR......",
+    "...R....ROR.....",
+    "...RR..RROR.....",
+    "...ROR.ROORR....",
+    "..RROR.ROYOR.R..",
+    "..ROORRROYORRR..",
+    "..ROYOROOYOROR..",
+    ".RROYOOOYYOOOR..",
+    ".ROOYYOYYYYOYRR.",
+    ".ROYYYOYWYYYYOR.",
+    ".ROYWYYWWYYWYOR.",
+    ".ROYWWYWWWYWYOR.",
+    "..OYYWWWWWWWYO..",
+    "..OOYWWWWWWYOO..",
+  ], { R: 0xd9541e, O: 0xff8a2b, Y: 0xffc94a, W: 0xfff1b0 }),
+  [TILE.cookfireIcon]: sprite([
+    "................",
+    "................",
+    ".......R........",
+    "......RRO.......",
+    "......ROOR.R....",
+    "...R.RROORRR....",
+    "...RRROYOORO....",
+    "...OOROYYOOOR...",
+    "..ROOOYYYYOYR...",
+    "..ROYYYWWYYYOR..",
+    "..LOYYWWWWYYOL..",
+    ".LLDLLLLLLLLDLL.",
+    ".GGSGGSSGGSGGSG.",
+    "GGSSGSSGGSSGGSSG",
+    "GSSGGSSSGGSSGGSG",
+    ".GGGSGGGGSGGGGG.",
+  ], { R: 0xd9541e, O: 0xff8a2b, Y: 0xffc94a, W: 0xfff1b0, L: 0x5a3d28, D: 0x3b2a20, G: 0x8d9199, S: 0x6f737c }),
   [TILE.bedrock]: (px, py, noise) => rock(px, py, noise, 0x2c2f3a, 31),
   [TILE.water]: water,
   [TILE.lava]: lava,
@@ -1726,6 +1800,24 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   ], { X: 0xf0e6c8, L: 0xfffbea }),
   [ITEM_TILE.rawFowl]: item(DRUMSTICK, { M: 0xf0c8b8, W: 0xf4f0e8 }),
   [ITEM_TILE.cookedFowl]: item(DRUMSTICK, { M: 0xd09050, W: 0xf4f0e8 }),
+  [ITEM_TILE.shears]: item([
+    "................",
+    "..........S.....",
+    ".........SS.....",
+    "...S....SSW.....",
+    "...SS..SSW......",
+    "....SSSSW.......",
+    ".....SSW........",
+    "....SSPSS.......",
+    "...HH.SSSS......",
+    "..H..H..SSS.....",
+    "..H..H...SS.....",
+    "...HH..HH.......",
+    "......H..H......",
+    "......H..H......",
+    ".......HH.......",
+    "................",
+  ], { S: 0xc9ced6, W: 0xf2f4f7, P: 0x5d6470, H: 0xb5553c }),
   [ITEM_TILE.flint]: item([
     "................",
     "................",
@@ -2002,6 +2094,8 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     const strand = Math.floor((px + Math.sin(py * 0.9 + px) * 0.8) / 2);
     return speckle(strand % 3 === 0 ? 0xcdbb98 : 0xe9dcc0, noise, 0.08);
   },
+  // Clipped close: the slate hide shows through short cream stubble, with the odd tuft the shears missed.
+  [MOB_TILE.tuftramShorn]: (px, py, noise) => speckle((px * 3 + py * 5) % 7 === 0 ? 0xe9dcc0 : noise > 0.7 ? 0xa9a595 : 0x6d7a96, noise, 0.06),
   [MOB_TILE.tuftramHorn]: (_px, py, noise) => speckle(py % 4 === 0 ? 0x8a7a5e : 0xd9cba8, noise, 0.06),
   [MOB_TILE.tuftramLeg]: (_px, _py, noise) => speckle(0x3d4a63, noise, 0.08),
   [MOB_TILE.pipwingFace]: mobFace((_px, _py, noise) => speckle(0x2f9c95, noise, 0.08), PIPWING_FACE, { W: 0xfdf8ec, K: 0x14181a, O: 0xf2a03a, C: 0xf4d06a }),

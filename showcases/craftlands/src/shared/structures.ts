@@ -4,7 +4,7 @@
  * runtime stamps identical blocks and rolls identical caches.
  */
 import {
-  AIR, BED, CHEST, COBBLESTONE, COBBLESTONE_SLAB, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLOWSTONE, GRASS, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_SLAB, PLANKS, SAND, SANDSTONE, SANDSTONE_SLAB, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, TILLED_SOIL_WET, WAKE_IDOL, WATER, WOOL,
+  AIR, BED, CHEST, COBBLESTONE, COBBLESTONE_SLAB, COOKFIRE, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLOWSTONE, GRASS, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_SLAB, PLANKS, SAND, SANDSTONE, SANDSTONE_SLAB, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, TILLED_SOIL_WET, WAKE_IDOL, WATER, WOOL,
 } from "./blocks.js";
 import { hash2, hash3 } from "./noise.js";
 
@@ -119,7 +119,8 @@ export function stampStructure(structure: Structure, seed: number, biome: number
     at(-1, 1, -1, CHEST);
     at(1, 1, -1, LANTERN);
   } else if (kind === "camp") {
-    at(0, 0, 0, COBBLESTONE); at(0, 1, 0, LANTERN);
+    // A cookfire in the middle, with stones to sit on round it.
+    at(0, 0, 0, COBBLESTONE); at(0, 1, 0, COOKFIRE);
     at(1, 1, 0, COBBLESTONE_SLAB); at(-1, 1, 1, COBBLESTONE_SLAB); at(0, 1, -1, COBBLESTONE_SLAB);
     at(0, 1, 2, LOG); at(2, 1, 1, LOG);
     // A low awning over the bedroll.

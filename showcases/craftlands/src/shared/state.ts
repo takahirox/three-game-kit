@@ -67,6 +67,8 @@ export interface MobSnapshot {
   readonly health: number;
   /** Still growing: drawn small, and drops nothing. */
   readonly young: boolean;
+  /** A tuftram clipped of its fleece, until it grows back. */
+  readonly shorn: boolean;
   /** Fed and looking for another of its kind. */
   readonly fond: boolean;
 }
@@ -107,6 +109,8 @@ export interface CraftlandsSnapshot {
   readonly kegs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly fuse: number }>[];
   /** Boulders in the air. */
   readonly boulders: readonly Readonly<{ readonly id: number; readonly position: Vec3 }>[];
+  /** Cookfires near the wayfarer and what lies cooking on each. */
+  readonly cookfires: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly items: readonly string[] }>[];
   /** Signposts near enough to read: where each stands, which way its board runs, and what is written on it. */
   readonly signs: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly turned: boolean; readonly lines: readonly string[] }>[];
   /** The signpost being written on while the sign screen is open. */

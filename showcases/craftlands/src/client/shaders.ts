@@ -30,13 +30,24 @@ varying vec3 vColor;
 varying vec3 vLight;
 varying vec3 vNormal;
 varying vec3 vWorld;
+uniform float time;
 void main() {
   vUv = uv;
   vColor = color;
   vLight = light;
   vNormal = normal;
-  vWorld = position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec3 p = position;
+  // Flames arrive flagged with a colour over 1: their tips (light.z of 1) lick about, and they are lit by themselves.
+  if (color.r > 1.5) {
+    float beat = time * 9.0 + floor(position.x) * 1.7 + floor(position.z) * 2.3;
+    p.y += light.z * (sin(beat) * 0.07 + sin(beat * 2.3) * 0.05);
+    p.x += light.z * sin(beat * 0.7) * 0.04;
+    p.z += light.z * cos(beat * 0.9) * 0.04;
+    vColor = vec3(1.0);
+    vLight = vec3(light.x, 1.0, 1.0);
+  }
+  vWorld = p;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
 export const CHUNK_FRAGMENT = /* glsl */ `

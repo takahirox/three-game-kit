@@ -109,6 +109,7 @@ export const BRICK_STAIRS = 170;
 export const BASALT_BRICK_STAIRS = 174;
 export const SANDSTONE_STAIRS = 178;
 export const THATCH_STAIRS = 182;
+export const COOKFIRE = 186;
 /** The role a block plays in amberwork. */
 export type AmberPart = "thread" | "lever" | "plate" | "lamp";
 /** Dyed wool: eight block ids from here, in the order of `DYES`. */
@@ -126,14 +127,16 @@ export const TILE = Object.freeze({
   stoneBricks: 32, obsidian: 33, tallGrass: 34, dandelion: 35, poppy: 36, wool: 37, mossyCobblestone: 38, cactusSide: 39, cactusTop: 40, deadBush: 41, birchLogSide: 42, birchLogTop: 43, birchLeaves: 44, glowstone: 45, bookshelf: 46, ice: 47,
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
   signpost: 173, hatch: 175,
+  // Rows 16 on: the overflow.
+  cookfireTop: 256, cookfireSide: 257, flame: 258, cookfireIcon: 259, flameHigh: 262,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
   clay: 48, sapling: 49, crack0: 50, crack1: 51, crack2: 52, crack3: 53, crack4: 54, crack5: 55, crack6: 56, crack7: 57, crack8: 58, crack9: 59, sun: 60, moon: 61, cloud: 62, arm: 63,
 });
 
-export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "bow" | "rod" | "armor" | "none";
-export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "sign" | "gate" | "hatch" | "pane";
+export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "bow" | "rod" | "shears" | "armor" | "none";
+export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "sign" | "gate" | "hatch" | "pane" | "fire";
 /** 0 north (−z), 1 east (+x), 2 south (+z), 3 west (−x). */
 export type Facing = 0 | 1 | 2 | 3;
 export const FACING_OFFSET: readonly (readonly [number, number])[] = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
@@ -352,6 +355,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(RUG, "white_rug", "White Rug", { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0.1, top: TILE.wool, color: 0xe9ecec, sound: "cloth", rug: true }),
   ...DYES.map((dye, index) => block(RUG + 1 + index, `${dye.key}_rug`, `${dye.name} Rug`, { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0.1, top: TILE.dyedWool + index, color: dye.color, sound: "cloth", rug: true })),
   block(GLASS_PANE, "glass_pane", "Glass Pane", { opaque: false, shape: "pane", lightFilter: 0, hardness: 0.3, drop: null, top: TILE.glass, color: 0xc0f0ff, sound: "glass" }),
+  block(COOKFIRE, "cookfire", "Cookfire", { solid: false, opaque: false, shape: "fire", lightFilter: 0, light: 13, hardness: 0.6, tool: "axe", top: TILE.cookfireTop, side: TILE.cookfireSide, icon: TILE.cookfireIcon, color: 0xd9822e, sound: "wood" }),
   block(WAKE_IDOL, "wake_idol", "Wake Idol", { hardness: 3, tool: "pickaxe", light: 3, top: TILE.wakeIdolTop, side: TILE.wakeIdol, color: 0x3a3d4a }),
   block(THATCH, "thatch", "Thatch", { hardness: 0.5, top: TILE.thatch, color: 0xd9b25a, sound: "grass" }),
   block(SPOREKEG, "sporekeg", "Sporekeg", { hardness: 0.6, tool: "axe", top: TILE.sporekegTop, side: TILE.sporekegSide, color: 0x9a7fc0, sound: "wood" }),
@@ -446,7 +450,9 @@ export function miningSeconds(definition: BlockDefinition, tool: ToolType, tier:
   if (definition.hardness <= 0) return 0.05;
   const harvestable = definition.tool === "none" || definition.tier === 0 || (tool === definition.tool && tier >= definition.tier);
   const effective = definition.tool !== "none" && tool === definition.tool;
-  const speed = effective ? TIER_SPEED[tier] ?? 1 : 1;
+  // Shears go through leaves and cloth as an iron tool goes through its own material.
+  const snips = tool === "shears" && (definition.sound === "cloth" || definition.key.endsWith("_leaves"));
+  const speed = effective || snips ? TIER_SPEED[tier] ?? 1 : 1;
   const perTick = speed / definition.hardness / (harvestable ? 30 : 100);
   return Math.ceil(1 / perTick) / 20;
 }

@@ -894,6 +894,10 @@ function wireSounds(target: CraftlandsGame): void {
       case "drinking": playSound("splash", 0.35, 1.9); break;
       case "leaf-fell": if (tick % 3 === 0) playSound("dig.grass", 0.18, 1.5 * pitch(tick, 0.3)); break;
       case "mulched": playSound("dig.grass", 0.6, 0.8); playSound("pop", 0.3, 1.4); break;
+      case "sheared": playSound("click", 0.7, 1.5); playSound("dig.cloth", 0.8, 1.2); break;
+      case "cookfire-laid": playSound("splash", 0.3, 2.2); playSound("dig.wood", 0.3, 1.4); break;
+      case "cookfire-cleared": playSound("pop", 0.5, 1); break;
+      case "fire-cooked": playSound("splash", 0.4, 2.4); playSound("pop", 0.6, 1.2); break;
       case "drank": playSound("pop", 0.6, 0.8); playSound("orb", 0.5, 0.7); break;
       case "effect-ended": playSound("click", 0.35, 0.5); break;
       case "item-collected": playSound("pop", 0.7, pitch(tick, 0.2) * 1.1); break;

@@ -27,6 +27,7 @@ export interface MobView {
   readonly sunstruck: boolean;
   readonly health: number;
   readonly young?: boolean;
+  readonly shorn?: boolean;
 }
 
 export interface PlayerModelView {
@@ -129,6 +130,8 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
   tuftram: [
     part("body", null, [0, 0.5, 0], [0.74, 0.7, 1.0], [0, 0.35, 0], uniform(T.tuftramFleece)),
     part("hump", "body", [0, 0.7, -0.22], [0.58, 0.18, 0.5], [0, 0.08, 0], uniform(T.tuftramFleece)),
+    // The same animal without its fleece: shown in place of the body and hump while it grows back.
+    part("clipped", null, [0, 0.52, 0], [0.56, 0.5, 0.92], [0, 0.25, 0], uniform(T.tuftramShorn)),
     part("head", null, [0, 0.98, -0.5], [0.4, 0.46, 0.38], [0, 0, -0.17], withFront(T.tuftramFace, T.tuftramLeg, T.tuftramLeg, T.tuftramFleece)),
     part("hornL", "head", [0.2, 0.2, -0.1], [0.1, 0.1, 0.42], [0.04, 0, 0.16], uniform(T.tuftramHorn), [0.5, 0.35, 0]),
     part("hornR", "head", [-0.2, 0.2, -0.1], [0.1, 0.1, 0.42], [-0.04, 0, 0.16], uniform(T.tuftramHorn), [0.5, -0.35, 0]),
@@ -377,6 +380,8 @@ class Renderer implements MobRenderer {
       const young = view.young === true;
       model.root.scale.setScalar(young ? 0.55 : 1);
       model.parts.get("head")?.scale.setScalar(young ? 1.35 : 1);
+      const clipped = model.parts.get("clipped");
+      if (clipped !== undefined) { const shorn = view.shorn === true; clipped.visible = shorn; const body = model.parts.get("body"); if (body !== undefined) body.visible = !shorn; }
       this.animateLimbs(model, view.deadTicks > 0 ? 0 : view.walkPhase, view.kind === "gloomkin" ? 0.45 : view.kind === "stonewake" ? 0.35 : 1);
       // A stonewake rears before its blow: both arms go up over its head, then come down as the count runs out.
       if (view.kind === "stonewake" && view.swell > 0 && view.deadTicks === 0) {
