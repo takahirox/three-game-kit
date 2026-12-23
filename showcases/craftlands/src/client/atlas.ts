@@ -1331,6 +1331,21 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     if (reach < 3.6) return solid(0x86582f, 0.95 + noise * 0.1);
     return planks(px, py, noise);
   },
+  // A chute from above: a plank rim round an iron bowl that falls away to a dark throat.
+  [TILE.chuteTop]: (px, py, noise) => {
+    const edge = Math.min(px, py, 15 - px, 15 - py);
+    if (edge < 2) return solid(0xc8955a, 0.9 + noise * 0.16 + (edge === 0 ? -0.14 : 0) + ((px + py) % 5 === 0 ? -0.06 : 0));
+    const reach = Math.max(Math.abs(px - 7.5), Math.abs(py - 7.5));
+    if (reach < 2) return solid(0x14161a, 0.9 + noise * 0.1);
+    return solid(0x5a606a, 0.62 + reach * 0.06 + noise * 0.1);
+  },
+  // Its side: a band of planks for the bowl, riveted iron below for the throat and spout.
+  [TILE.chuteSide]: (px, py, noise) => {
+    if (py < 6) return solid(py === 5 ? 0x86582f : 0xc8955a, 0.9 + noise * 0.16 + (py === 0 ? 0.06 : 0) + (px % 8 === 0 ? -0.14 : 0));
+    if ((px === 5 || px === 10) && (py === 7 || py === 13)) return solid(0xb8bec8, 1 + noise * 0.08);
+    if (py === 6 || py === 12) return solid(0x3c4048, 0.95 + noise * 0.1);
+    return solid(0x6a707a, 0.86 + noise * 0.16 + (px === 4 || px === 11 ? -0.1 : 0));
+  },
   // A shelf, as it shows in the pack: a board on two brackets with a jar and a book stood on it.
   [TILE.shelfIcon]: item([
     "................",

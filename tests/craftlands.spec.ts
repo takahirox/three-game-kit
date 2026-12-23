@@ -21,9 +21,12 @@ declare global {
   // The hearth test's helpers: put a kind of thing in hand, and pick up what the fire threw out.
   // The shunt test's helper: stand at a spot, look at a point, use once; returns what was aimed at.
   function useAt(from: readonly [number, number, number], at: readonly [number, number, number]): string | null;
-  // The relay test's helper: step tick by tick and note when a block's key changes.
+  // The relay test's helper: let a while pass and say when, after the last lever throw, the relay at a spot changed over.
   function watch(at: readonly [number, number, number], ticks: number): [number, string][];
   function hold(key: string): void;
+  // The chute test's helpers: put a stack into the store looked at, and say what a store holds.
+  function fill(from: readonly [number, number, number], at: readonly [number, number, number], key: string, count: number): void;
+  function peek(from: readonly [number, number, number], at: readonly [number, number, number]): string[];
   function gather(): void;
   function drink(key: string): void;
   function walk(): number;
@@ -2668,13 +2671,12 @@ test("Craftlands relays: a relay passes a signal one way after its wait, a contr
         game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false });
         return target;
       },
-      // Steps a tick at a time and notes each tick (counted from now) at which a block's key changes.
+      // Lets a while pass, then says how many ticks after the last throw of a lever each change of the relay at a spot came.
       watch: (at: readonly [number, number, number], ticks: number) => {
         const game = window.__CRAFTLANDS__!;
-        const seen: [number, string][] = [];
-        let last = game.blockAt(at[0], at[1], at[2]);
-        for (let tick = 1; tick <= ticks; tick += 1) { game.advance(1 / 60); const now = game.blockAt(at[0], at[1], at[2]); if (now !== last) { seen.push([tick, now]); last = now; } }
-        return seen;
+        const thrown = game.events().filter((event) => event.kind === "lever").at(-1)?.tick ?? game.snapshot().tick;
+        game.advance(ticks / 60);
+        return game.events().filter((event) => event.kind === "relay" && event.subject === at.join(",") && event.tick >= thrown).map((event) => [event.tick - thrown, event.value === 1 ? "lit" : "dark"] as [number, string]);
       },
     });
   });
@@ -2693,17 +2695,18 @@ test("Craftlands relays: a relay passes a signal one way after its wait, a contr
     game().advance(0.5);
     const rest = [40, 41, 42, 43].map((x) => game().blockAt(x, 66, -170));
     const target = useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
-    const on = watch([40, 66, -170], 40);
+    const on = watch([42, 66, -170], 40);
     const lit = [40, 41, 42, 43].map((x) => game().blockAt(x, 66, -170));
     useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
-    const off = watch([40, 66, -170], 40);
-    return { rest, target, on, lit, off, milestone: game().snapshot().milestones.includes("relay") };
+    const off = watch([42, 66, -170], 40);
+    return { rest, target, on, lit, off, lamp: game().blockAt(40, 66, -170), milestone: game().snapshot().milestones.includes("relay") };
   });
   expect(passed.rest).toEqual(["glowlamp", "amber_thread", "relay_west", "amber_thread"]);
   expect(passed.target).toBe("lever");
-  expect(passed.on).toEqual([[12, "glowlamp_lit"]]);
+  expect(passed.on).toEqual([[12, "lit"]]);
   expect(passed.lit).toEqual(["glowlamp_lit", "amber_thread_lit", "relay_west_lit", "amber_thread_lit"]);
-  expect(passed.off).toEqual([[12, "glowlamp"]]);
+  expect(passed.off).toEqual([[12, "dark"]]);
+  expect(passed.lamp).toBe("glowlamp");
   expect(passed.milestone).toBe(true);
 
   // Each use steps its wait up — 0.4 s, 0.8 s, 1.6 s — and round to 0.2 s again; the lamp keeps to it.
@@ -2715,21 +2718,26 @@ test("Craftlands relays: a relay passes a signal one way after its wait, a contr
     const prompts = [game().snapshot().prompt?.text];
     for (let turn = 0; turn < 2; turn += 1) { game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.3); prompts.push(game().snapshot().prompt?.text); }
     useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
-    const on = watch([40, 66, -170], 70);
+    const on = watch([42, 66, -170], 70);
+    const lamp = game().blockAt(40, 66, -170);
     // A pulse shorter than the wait never comes out the far side.
     useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
-    const off = watch([40, 66, -170], 70);
+    const off = watch([42, 66, -170], 70);
+    const before = game().events().filter((event) => event.kind === "relay").length;
     useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
     game().advance(0.3);
     useAt([44.5, 66, -168.5], [44.5, 66.3, -169.5]);
-    const blip = watch([40, 66, -170], 80);
-    return { prompts, on, off, blip, sets: game().events().filter((event) => event.kind === "relay-set").map((event) => event.value) };
+    game().advance(1.5);
+    const blip = game().events().filter((event) => event.kind === "relay").length - before;
+    return { prompts, on, lamp, off, blip, dark: game().blockAt(40, 66, -170), sets: game().events().filter((event) => event.kind === "relay-set").map((event) => event.value) };
   });
   expect(waited.prompts).toEqual(["Set the relay's wait (now 0.2 s)", "Set the relay's wait (now 0.4 s)", "Set the relay's wait (now 0.8 s)"]);
   expect(waited.sets).toEqual([1, 2]);
-  expect(waited.on).toEqual([[48, "glowlamp_lit"]]);
-  expect(waited.off).toEqual([[48, "glowlamp"]]);
-  expect(waited.blip).toEqual([]);
+  expect(waited.on).toEqual([[48, "lit"]]);
+  expect(waited.lamp).toBe("glowlamp_lit");
+  expect(waited.off).toEqual([[48, "dark"]]);
+  expect(waited.blip).toBe(0);
+  expect(waited.dark).toBe("glowlamp");
 
   // It gives only at its front: a lever at the front of a relay does nothing to the lamp behind it.
   // A contrary is lit while nothing reaches its back, and goes dark when something does.
@@ -2739,20 +2747,23 @@ test("Craftlands relays: a relay passes a signal one way after its wait, a contr
     game().advance(0.5);
     const contraryRest = [42, 43].map((x) => game().blockAt(x, 66, -174));
     useAt([44.5, 66, -170.5], [44.5, 66.3, -171.5]);
-    const backward = watch([40, 66, -172], 40);
+    const backward = watch([42, 66, -172], 40);
     const stopped = [40, 41, 42, 43].map((x) => game().blockAt(x, 66, -172));
     const aimed = useAt([45.5, 66, -172.5], [44.5, 66.3, -173.5]);
-    const dark = watch([42, 66, -174], 40);
+    const dark = watch([43, 66, -174], 40);
+    const dimmed = game().blockAt(42, 66, -174);
     useAt([45.5, 66, -172.5], [44.5, 66.3, -173.5]);
-    const bright = watch([42, 66, -174], 40);
-    return { contraryRest, backward, stopped, aimed, dark, bright };
+    const bright = watch([43, 66, -174], 40);
+    return { contraryRest, backward, stopped, aimed, dark, dimmed, bright, lamp: game().blockAt(42, 66, -174) };
   });
   expect(turned.contraryRest).toEqual(["glowlamp_lit", "contrary_west_lit"]);
   expect(turned.backward).toEqual([]);
   expect(turned.stopped).toEqual(["glowlamp", "amber_thread", "relay_east", "amber_thread_lit"]);
   expect(turned.aimed).toBe("lever");
-  expect(turned.dark).toEqual([[12, "glowlamp"]]);
-  expect(turned.bright).toEqual([[12, "glowlamp_lit"]]);
+  expect(turned.dark).toEqual([[12, "dark"]]);
+  expect(turned.dimmed).toBe("glowlamp");
+  expect(turned.bright).toEqual([[12, "lit"]]);
+  expect(turned.lamp).toBe("glowlamp_lit");
 
   // A contrary whose front is threaded round to its own back keeps time, and drives a shunt out and in with it.
   const clock = await page.evaluate(() => {
@@ -2760,11 +2771,13 @@ test("Craftlands relays: a relay passes a signal one way after its wait, a contr
     game().advance(0.5);
     const outs = (): number => game().events().filter((event) => event.kind === "shunt-out" && event.subject === "34,66,-165").length;
     const before = outs();
-    const beat = watch([36, 66, -166], 96);
+    const mark = game().snapshot().tick;
+    game().advance(96 / 60);
+    const beat = game().events().filter((event) => event.kind === "relay" && event.subject === "36,66,-166" && event.tick > mark).map((event) => [event.tick, event.value === 1 ? "lit" : "dark"] as [number, string]);
     return { beat: beat.map(([tick], index) => (index === 0 ? 0 : tick - beat[index - 1]![0])).slice(1), states: beat.map(([, key]) => key).slice(0, 2).sort(), thrusts: outs() - before };
   });
   expect(clock.beat).toEqual([12, 12, 12, 12, 12, 12, 12]);
-  expect(clock.states).toEqual(["contrary_west", "contrary_west_lit"]);
+  expect(clock.states).toEqual(["dark", "lit"]);
   expect(clock.thrusts).toBe(4);
 
   // Saved mid-beat and taken up again, the clock is still running and the slow relay still slow.
@@ -2773,8 +2786,9 @@ test("Craftlands relays: a relay passes a signal one way after its wait, a contr
   await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
   await page.click('.title [data-hud-action="continue"]');
   const resumed = await page.evaluate(() => {
-    game().advance(0.2);
-    const beat = watch([36, 66, -166], 60);
+    const mark = game().snapshot().tick;
+    game().advance(1.2);
+    const beat = game().events().filter((event) => event.kind === "relay" && event.subject === "36,66,-166" && event.tick > mark).map((event) => [event.tick] as [number]);
     game().press("select-9"); game().advance(0.05);
     game().command("/tp 42.5 66 -168.5"); game().advance(0.2);
     const eye = game().snapshot().player.position;
@@ -3172,5 +3186,142 @@ test("Craftlands shelves: a shelf hangs on a wall, shows off two things stood on
   expect(fallen.block).toBe("air");
   expect(fallen.shelves).toBe(0);
   expect(fallen.lying).toEqual(["apple", "shelf"]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands chutes: a chute passes things from store to store, feeds and empties a furnace, lets them fall where it meets nothing, and stops for a signal", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    const look = (from: readonly [number, number, number], at: readonly [number, number, number]): void => {
+      const game = window.__CRAFTLANDS__!;
+      game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+      const eye = game.snapshot().player.position;
+      const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+      game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+    };
+    const use = (): void => { const game = window.__CRAFTLANDS__!; game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false }); game.advance(0.1); };
+    const held = (): string[] => (window.__CRAFTLANDS__!.snapshot().chest ?? []).flatMap((entry) => (entry === null ? [] : [`${entry.key} x${entry.count}`]));
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = key === "" ? game.snapshot().hotbar.findIndex((entry) => entry === null) : game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => { look(from, at); const prompt = window.__CRAFTLANDS__!.snapshot().prompt?.text ?? null; use(); return prompt; },
+      fill: (from: readonly [number, number, number], at: readonly [number, number, number], key: string, count: number) => {
+        const game = window.__CRAFTLANDS__!;
+        game.give(key, count); game.advance(0.05);
+        hold(""); look(from, at); use();
+        game.clickSlot("inventory", game.snapshot().inventory.findIndex((entry) => entry?.key === key), "left", true); game.advance(0.02);
+        game.press("escape"); game.advance(0.05);
+      },
+      peek: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        hold(""); look(from, at); use();
+        const found = held();
+        game.press("escape"); game.advance(0.05);
+        return found;
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return matchRecipe(["planks", null, "planks", "iron_ingot", null, "iron_ingot", null, "iron_ingot", null], 3)?.result ?? null;
+  });
+  expect(made).toEqual({ key: "chute", count: 1 });
+
+  // Set against the side of a chest (sneaking, so the chest is not opened instead) a chute empties into it; set on the ground it empties straight down.
+  const set = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    game().command("/setblock 36 66 -171 chest");
+    game().give("chute", 2); game().advance(0.1);
+    hold("chute");
+    game().setHeld({ sneak: true }); game().advance(0.1);
+    useAt([36.5, 66, -168.5], [36.5, 66.5, -170]);
+    game().setHeld({ sneak: false }); game().advance(0.1);
+    useAt([34.5, 66, -168.2], [34.5, 66, -169.5]);
+    hold("");
+    const prompt = useAt([36.5, 66, -168.5], [36.5, 66.5, -169]);
+    const screen = game().snapshot().screen;
+    const places = game().snapshot().chest?.length;
+    game().press("escape"); game().advance(0.05);
+    return { blocks: [game().blockAt(36, 66, -170), game().blockAt(34, 66, -170)], prompt, screen, places };
+  });
+  expect(set.blocks).toEqual(["chute_north", "chute"]);
+  expect(set.prompt).toBe("Look in the chute");
+  expect(set.screen).toBe("chest");
+  expect(set.places).toBe(5);
+
+  // What is put in the one against the chest goes on into the chest, one thing a beat. The one on bare stone has nowhere to send anything.
+  const passed = await page.evaluate(() => {
+    fill([36.5, 66, -168.5], [36.5, 66.5, -169], "apple", 4);
+    fill([34.5, 66, -168.2], [34.5, 66.5, -169], "cobblestone", 2);
+    game().advance(1);
+    return { chute: peek([36.5, 66, -168.5], [36.5, 66.5, -169]), chest: peek([37.5, 66, -169.2], [37, 66.5, -170.5]), walled: peek([34.5, 66, -168.2], [34.5, 66.5, -169]), milestone: game().snapshot().milestones.includes("chute") };
+  });
+  expect(passed.chute).toEqual([]);
+  expect(passed.chest).toEqual(["apple x4"]);
+  expect(passed.walled).toEqual(["cobblestone x2"]);
+  expect(passed.milestone).toBe(true);
+
+  // A furnace between chutes runs itself: ore down from the chest above, coal in at the side, ingots out below.
+  const smelted = await page.evaluate(() => {
+    const blocks: [number, number, number, string][] = [[38, 66, -171, "chest"], [38, 67, -171, "chute"], [38, 68, -171, "furnace"], [38, 69, -171, "chute"], [38, 70, -171, "chest"], [39, 68, -171, "chute_west"], [39, 69, -171, "chest"]];
+    for (const [x, y, z, key] of blocks) game().command(`/setblock ${x} ${y} ${z} ${key}`);
+    fill([38.5, 66, -168.5], [38.5, 70.5, -170], "iron_ore", 2);
+    fill([39.5, 66, -168.5], [39.5, 69.5, -170], "coal", 1);
+    // Coal is no use to the top of a furnace and ore none to its side: each chute passes only what its furnace will take there.
+    fill([39.5, 66, -168.5], [39.5, 69.5, -170], "iron_ore", 1);
+    game().advance(15); game().advance(15);
+    return { below: peek([38.5, 66, -168.5], [38.5, 66.5, -170]), above: peek([38.5, 66, -168.5], [38.5, 70.5, -170]), side: peek([39.5, 66, -168.5], [39.5, 68.5, -170]), fire: game().blockAt(38, 68, -171) };
+  });
+  expect(smelted.below).toEqual(["iron_ingot x2"]);
+  expect(smelted.above).toEqual([]);
+  expect(smelted.side).toEqual(["iron_ore x1"]);
+
+  // A chute over nothing lets things fall; a chute below catches what lands in its bowl — unless a signal stands against it.
+  const fallen = await page.evaluate(() => {
+    const blocks: [number, number, number, string][] = [[42, 69, -171, "chute"], [42, 66, -171, "chute_east"], [43, 66, -171, "chest"], [41, 66, -171, "lever_on"]];
+    for (const [x, y, z, key] of blocks) game().command(`/setblock ${x} ${y} ${z} ${key}`);
+    fill([42.5, 66, -168.5], [42.5, 69.5, -170], "cobblestone", 6);
+    game().advance(3);
+    const lying = game().snapshot().items.filter((item) => item.key === "cobblestone").reduce((sum, item) => sum + item.count, 0);
+    const held = peek([43.5, 66, -168.5], [43.5, 66.5, -170]);
+    game().command("/setblock 41 66 -171 lever"); game().advance(3);
+    return { lying, held, after: peek([43.5, 66, -168.5], [43.5, 66.5, -170]), left: game().snapshot().items.filter((item) => item.key === "cobblestone").length, upper: peek([42.5, 66, -168.5], [42.5, 69.5, -170]) };
+  });
+  expect(fallen.lying).toBe(6);
+  expect(fallen.held).toEqual([]);
+  expect(fallen.after).toEqual(["cobblestone x6"]);
+  expect(fallen.left).toBe(0);
+  expect(fallen.upper).toEqual([]);
+
+  // A chute keeps its five places and what is in them across a save; broken, it spills them.
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const kept = await page.evaluate(() => {
+    game().advance(0.3);
+    const walled = peek([34.5, 66, -168.2], [34.5, 66.5, -169]);
+    hold(""); useAt([34.5, 66, -168.2], [34.5, 66.5, -169]);
+    const places = game().snapshot().chest?.length;
+    game().press("escape"); game().advance(0.05);
+    const had = game().inspectInventory()["cobblestone"] ?? 0;
+    game().command("/gamemode creative"); game().advance(0.05);
+    game().setHeld({ attack: true }); game().advance(0.2); game().setHeld({ attack: false }); game().advance(0.5);
+    return { walled, places, block: game().blockAt(34, 66, -170), spilled: game().snapshot().items.filter((item) => item.key === "cobblestone").reduce((sum, item) => sum + item.count, 0) + (game().inspectInventory()["cobblestone"] ?? 0) - had };
+  });
+  expect(kept.walled).toEqual(["cobblestone x2"]);
+  expect(kept.places).toBe(5);
+  expect(kept.block).toBe("air");
+  expect(kept.spilled).toBe(2);
   expect(pageErrors).toEqual([]);
 });

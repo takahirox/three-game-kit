@@ -3,7 +3,7 @@
  * crosshair picking, the selection outline, chunk meshing and the pack icons, so a stair is one shape everywhere.
  * Authority-neutral: no DOM, no Three.js.
  */
-import { SHUNT_DIRECTIONS, blockById, shuntDirection, type BlockDefinition, type Facing } from "./blocks.js";
+import { SHUNT_DIRECTIONS, blockById, chuteWay, shuntDirection, type BlockDefinition, type Facing } from "./blocks.js";
 
 export type Box = readonly [x0: number, y0: number, z0: number, x1: number, y1: number, z1: number];
 
@@ -108,6 +108,13 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
         return [x[0], y[0], z[0], x[1], y[1], z[1]];
       };
       return freeze([along(12 * P, 1, true), along(0, 12 * P, false)]);
+    }
+    case "chute": {
+      // A bowl open to the sky, a throat under it, and a spout out of the bottom or one side.
+      if (purpose === "select") return FULL_BOXES;
+      const way = chuteWay(definition.id) ?? [0, -1, 0];
+      const spout: Box = way[1] < 0 ? [6 * P, 0, 6 * P, 10 * P, 4 * P, 10 * P] : way[2] < 0 ? [6 * P, 4 * P, 0, 10 * P, 8 * P, 4 * P] : way[2] > 0 ? [6 * P, 4 * P, 12 * P, 10 * P, 8 * P, 1] : way[0] > 0 ? [12 * P, 4 * P, 6 * P, 1, 8 * P, 10 * P] : [0, 4 * P, 6 * P, 4 * P, 8 * P, 10 * P];
+      return freeze([[0, 10 * P, 0, 1, 1, 2 * P], [0, 10 * P, 14 * P, 1, 1, 1], [0, 10 * P, 2 * P, 2 * P, 1, 14 * P], [14 * P, 10 * P, 2 * P, 1, 1, 14 * P], [2 * P, 10 * P, 2 * P, 14 * P, 11 * P, 14 * P], [4 * P, 4 * P, 4 * P, 12 * P, 10 * P, 12 * P], spout]);
     }
     case "shelf": {
       // A board against its wall at knee height, on two brackets. The crosshair takes the whole of it, and what stands on it, as one.

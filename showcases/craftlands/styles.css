@@ -208,6 +208,7 @@ body.is-pad .lock-hint { display: none; }
 .slot.armor[data-key]:not([data-key=""])::before { display: none; }
 .grid.three { grid-template-columns: repeat(3, 40px); }
 .grid.nine { grid-template-columns: repeat(9, 40px); }
+.grid.five { grid-template-columns: repeat(5, 40px); }
 .stores { display: flex; flex-direction: column; gap: 8px; }
 .search { width: 100%; box-sizing: border-box; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); background: #0c1b1f; color: var(--cream); font: inherit; font-size: 13px; outline: none; }
 .search::placeholder { color: #8fa9a6; }
@@ -270,5 +271,5 @@ body.is-touch .pack-card { display: none; }
 body.is-touch .grid.recipes { grid-template-columns: repeat(3, 34px); max-height: 200px; }
 @media (max-width: 700px) { body.is-touch .panel-recipes { display: none; } }
 body.is-touch .item-name { font-size: 13px; }
-@media (max-width: 700px) { body.is-touch .touch-button.inventory { margin-left: 172px; } body.is-touch .touch-button.drop { margin-left: -216px; } body.is-touch .panel .slot { width: 34px; height: 34px; } body.is-touch .grid.two { grid-template-columns: repeat(2, 34px); } body.is-touch .grid.three { grid-template-columns: repeat(3, 34px); } body.is-touch .grid.nine { grid-template-columns: repeat(9, 34px); } body.is-touch .panel-top { min-height: 80px; margin-bottom: 8px; } body.is-touch .grid.palette { max-height: 110px; } }
-@media (max-height: 460px) { body.is-touch .panel-top { min-height: 60px; margin-bottom: 6px; } body.is-touch .panel .slot { width: 30px; height: 30px; } body.is-touch .grid.two { grid-template-columns: repeat(2, 30px); } body.is-touch .grid.three { grid-template-columns: repeat(3, 30px); } body.is-touch .grid.nine { grid-template-columns: repeat(9, 30px); } body.is-touch .grid.palette { max-height: 72px; } body.is-touch .panel-title { margin-bottom: 4px; } }
+@media (max-width: 700px) { body.is-touch .touch-button.inventory { margin-left: 172px; } body.is-touch .touch-button.drop { margin-left: -216px; } body.is-touch .panel .slot { width: 34px; height: 34px; } body.is-touch .grid.two { grid-template-columns: repeat(2, 34px); } body.is-touch .grid.three { grid-template-columns: repeat(3, 34px); } body.is-touch .grid.nine { grid-template-columns: repeat(9, 34px); } body.is-touch .grid.five { grid-template-columns: repeat(5, 34px); } body.is-touch .panel-top { min-height: 80px; margin-bottom: 8px; } body.is-touch .grid.palette { max-height: 110px; } }
+@media (max-height: 460px) { body.is-touch .panel-top { min-height: 60px; margin-bottom: 6px; } body.is-touch .panel .slot { width: 30px; height: 30px; } body.is-touch .grid.two { grid-template-columns: repeat(2, 30px); } body.is-touch .grid.three { grid-template-columns: repeat(3, 30px); } body.is-touch .grid.nine { grid-template-columns: repeat(9, 30px); } body.is-touch .grid.five { grid-template-columns: repeat(5, 30px); } body.is-touch .grid.palette { max-height: 72px; } body.is-touch .panel-title { margin-bottom: 4px; } }

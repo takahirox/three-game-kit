@@ -436,7 +436,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       // Box-built shapes: every box face is drawn unless it lies flush against a cell-filling neighbour.
       const boxes = renderBoxes(definition, linkMask(definition, (dx, dz) => world.get(x + dx, y, z + dz)));
       const own = blockLightSample(world, x, y, z);
-      const builder = definition.shape === "slab" && definition.doubled !== null || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "fire" ? opaque : cutout;
+      const builder = definition.shape === "slab" && definition.doubled !== null || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "fire" || definition.shape === "chute" ? opaque : cutout;
       if (definition.shape === "fire") cutout.flame(x, y, z, tileUv(TILE.flame), world.skyLight(x, y, z) / 15);
       const squash = definition.shape === "slab" && definition.doubled === null;
       for (const box of boxes) for (const face of FACES) {
@@ -517,7 +517,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
 
 /** Blocks shown as a small 3D model in the hand, as drops and in the pack; everything else is a flat sprite. */
 export function hasModel(definition: BlockDefinition): boolean {
-  return definition.shape === "cube" || definition.shape === "slab" || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "bush" || definition.shape === "lantern";
+  return definition.shape === "cube" || definition.shape === "slab" || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "bush" || definition.shape === "lantern" || definition.shape === "chute";
 }
 
 /** Fence posts are shown with one rail either side wherever they stand alone (hand, drops, icons). */

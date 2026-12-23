@@ -125,6 +125,7 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "glowlamp", count: 1 }, [" G ", "GAG", " G "], { G: ["glass"], A: ["amber_shard"] }),
   shaped({ key: "chime", count: 1 }, ["PPP", "PAP", "PPP"], { P: ["planks"], A: ["amber_shard"] }),
   shaped({ key: "shelf", count: 2 }, ["PPP", "S S"], { P: ["planks"], S: ["stick"] }),
+  shaped({ key: "chute", count: 1 }, ["P P", "I I", " I "], { P: ["planks"], I: ["iron_ingot"] }),
   shaped({ key: "track", count: 16 }, ["I I", "ISI", "I I"], { I: ["iron_ingot"], S: ["stick"] }),
   shaped({ key: "drive_track", count: 6 }, ["I I", "ISI", "IAI"], { I: ["iron_ingot"], S: ["stick"], A: ["amber_shard"] }),
   shaped({ key: "trundle", count: 1 }, ["P P", "PPP", "I I"], { P: ["planks"], I: ["iron_ingot"] }),

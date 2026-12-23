@@ -32,6 +32,23 @@ export interface AmberPlan {
   readonly lit: number;
 }
 
+/**
+ * Whether a signal stands against a cell right now: a lit thread or drive track beside it, a thrown lever, a
+ * trodden plate, or a lit relay or contrary facing it. For things that read the signal as they work, like a
+ * chute, rather than being told when it changes.
+ */
+export function signalTouches(get: (x: number, y: number, z: number) => number, x: number, y: number, z: number): boolean {
+  return SIX.some(([dx, dy, dz]) => {
+    const id = get(x + dx, y + dy, z + dz);
+    if (id === AMBER_THREAD_LIT || id === DRIVE_TRACK_LIT) return true;
+    const definition = blockById(id);
+    if (!definition.lit || definition.amber !== "lever" && definition.amber !== "plate" && definition.amber !== "relay") return false;
+    if (definition.amber !== "relay") return true;
+    const [fx, fz] = FACING_OFFSET[definition.facing]!;
+    return dy === 0 && dx + fx === 0 && dz + fz === 0;
+  });
+}
+
 const SIX = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
 const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const keyOf = (x: number, y: number, z: number): string => `${x},${y},${z}`;

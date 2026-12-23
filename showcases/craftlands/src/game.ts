@@ -19,9 +19,9 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { CHIME, CONTRARY, COOKFIRE, GLOWLAMP_LIT, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, shuntDirection } from "./shared/blocks.js";
+import { CHIME, CHUTE, CONTRARY, COOKFIRE, GLOWLAMP_LIT, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
-import { planAmberwork } from "./shared/amberwork.js";
+import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
@@ -94,6 +94,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
+  { id: "chute", title: "Hands Free", description: "Let a chute carry something into a chest or a furnace", item: "*chute", icon: "chute" },
   { id: "shelf", title: "Pride of Place", description: "Stand something on a shelf", item: "*shelved", icon: "shelf" },
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
@@ -219,6 +220,9 @@ const COOKFIRE_SLOTS = 4;
 const COOKFIRE_VIEW_RANGE = 64;
 const SHELF_VIEW_RANGE = 40;
 const COOKFIRE_PACE = 1.5;
+/** Chutes: how many places one has, and how many ticks pass between one thing going through and the next. */
+const CHUTE_SLOTS = 5;
+const CHUTE_BEAT = 8;
 /** A shelf and the two things that can stand on it. */
 interface Shelf { readonly x: number; readonly y: number; readonly z: number; readonly slots: ({ key: string; damage: number } | null)[]; }
 const SHELF_SLOTS = 2;
@@ -602,7 +606,9 @@ class Game implements CraftlandsGame {
       const raw = entry[1] as Record<string, unknown>;
       if (raw["kind"] === "chest") {
         const slots = Array.isArray(raw["slots"]) ? (raw["slots"] as unknown[]).slice(0, 27).map((value) => (typeof value === "object" && value !== null && typeof (value as { key?: unknown }).key === "string" && typeof (value as { count?: unknown }).count === "number" && itemByKey((value as { key: string }).key) !== undefined ? { key: (value as { key: string }).key, count: (value as { count: number }).count, damage: typeof (value as { damage?: unknown }).damage === "number" ? (value as { damage: number }).damage : 0 } : null)) : [];
-        while (slots.length < 27) slots.push(null);
+        // A chute's store is the short one.
+        const places = Array.isArray(raw["slots"]) && raw["slots"].length === CHUTE_SLOTS ? CHUTE_SLOTS : 27;
+        while (slots.length < places) slots.push(null);
         this.world.blockEntities.set(entry[0], { kind: "chest", slots });
         continue;
       }
@@ -1024,6 +1030,7 @@ class Game implements CraftlandsGame {
     if (this.screen === "barter") { const post = this.barterPost(); if (post === null || Math.hypot(post.mob.position.x - this.player.position.x, post.mob.position.z - this.player.position.z) > 6) this.closeScreen(); }
     this.stepOrbs();
     this.stepFurnaces();
+    this.stepChutes(tick);
     this.stepPlates(tick);
     this.stepRelays(tick);
     this.stepBlocks(tick);
@@ -2124,6 +2131,7 @@ class Game implements CraftlandsGame {
           }
         }
         if (blockId === CHEST) { this.chestAt(target.x, target.y, target.z); this.openScreen("chest", vec3(target.x, target.y, target.z)); this.emit("use", "chest"); return; }
+        if (blockId !== undefined && chuteWay(blockId) !== null) { this.chuteAt(target.x, target.y, target.z); this.openScreen("chest", vec3(target.x, target.y, target.z)); this.emit("use", "chute"); return; }
         if (blockId === FURNACE || blockId === FURNACE_LIT) { const key = `${target.x},${target.y},${target.z}`; if (!this.world.blockEntities.has(key)) this.world.blockEntities.set(key, { input: null, fuel: null, output: null, burn: 0, burnTotal: 0, progress: 0 }); this.openScreen("furnace", vec3(target.x, target.y, target.z)); this.emit("use", "furnace"); return; }
       }
       if (item?.key === "water_bucket" || item?.key === "lava_bucket") { this.pour(target, item.key === "water_bucket" ? "water" : "lava"); return; }
@@ -2461,6 +2469,11 @@ class Game implements CraftlandsGame {
       case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK))) { blocked(); return; } break;
       case "lantern": if (!below.solid) { blocked(); return; } break;
       case "track": if (!isFullCube(below)) { blocked(); return; } break;
+      case "chute": {
+        // Set against the side of something, a chute empties into it; set down on or under something, it empties straight down.
+        if (target.normal.y === 0) definition = blockById(CHUTE + 1 + (target.normal.z === 1 ? 0 : target.normal.x === -1 ? 1 : target.normal.z === -1 ? 2 : 3));
+        break;
+      }
       case "shelf": {
         // A shelf hangs on the side of a full block.
         if (target.normal.y !== 0 || targetDefinition === undefined || !isFullCube(targetDefinition) || targetDefinition.replaceable) { blocked(); return; }
@@ -2492,6 +2505,7 @@ class Game implements CraftlandsGame {
     if (definition.id === RUSHES && below.id === RUSHES) this.world.set(x, y - 1, z, RUSH_STALK);
     // A chest set down by hand starts empty, even where a landmark's cache once stood.
     if (definition.id === CHEST) this.world.blockEntities.set(`${x},${y},${z}`, { kind: "chest", slots: new Array<null>(27).fill(null) });
+    if (definition.shape === "chute") this.chuteAt(x, y, z);
     if (definition.shape === "door") { this.world.set(x, y + 1, z, definition.id + 8); this.pendingObtained.add("*door"); }
     // A fresh signpost is blank, and asks at once what it should say.
     if (definition.shape === "sign") { this.signs.delete(`${x},${y},${z}`); this.openSign(x, y, z); }
@@ -2661,7 +2675,7 @@ class Game implements CraftlandsGame {
     const target = this.target;
     if (target === null || this.player.sneaking) return false;
     const definition = blockByKey(target.blockKey);
-    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || swings(definition) || definition.shape === "sign" || definition.amber === "lever");
+    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.shape === "chute" || definition.id === FURNACE || definition.id === FURNACE_LIT || swings(definition) || definition.shape === "sign" || definition.amber === "lever");
   }
 
   /** Looses the drawn quill: the longer the draw, the faster and harder it flies. */
@@ -2711,6 +2725,7 @@ class Game implements CraftlandsGame {
     if (block !== undefined && !this.player.sneaking) {
       if (block.id === CRAFTING_TABLE) return say("Use the workbench");
       if (block.id === CHEST) return say("Open the chest");
+      if (block.shape === "chute") return say("Look in the chute");
       if (block.id === FURNACE || block.id === FURNACE_LIT) return say("Tend the furnace");
       if (block.id === BED) return say("Rest");
       if (swings(block)) return say(`${block.open ? "Close" : "Open"} the ${block.shape}`);
@@ -3410,6 +3425,125 @@ class Game implements CraftlandsGame {
     }
   }
 
+  // --- Chutes: one thing every beat, out of whatever stands above and into whatever the spout meets ------
+
+  /** The store of the chute at a spot, made empty if it has none yet. */
+  private chuteAt(x: number, y: number, z: number): ChestState {
+    const key = `${x},${y},${z}`;
+    const existing = this.world.blockEntities.get(key);
+    if (isChestState(existing)) return existing;
+    const state: ChestState = { kind: "chest", slots: new Array<null>(CHUTE_SLOTS).fill(null) };
+    this.world.blockEntities.set(key, state);
+    return state;
+  }
+
+  /** Puts things into a row of places, topping up like stacks before taking a bare one; says how many would not go. */
+  private stow(slots: ChestState["slots"], key: string, count: number, damage: number): number {
+    const most = itemByKey(key)?.maxStack ?? 64;
+    let left = count;
+    for (let index = 0; index < slots.length && left > 0; index += 1) {
+      const slot = slots[index] ?? null;
+      if (slot === null || slot.key !== key || slot.damage !== damage || slot.count >= most) continue;
+      const moved = Math.min(left, most - slot.count);
+      slots[index] = { ...slot, count: slot.count + moved };
+      left -= moved;
+    }
+    for (let index = 0; index < slots.length && left > 0; index += 1) {
+      if ((slots[index] ?? null) !== null) continue;
+      const moved = Math.min(left, most);
+      slots[index] = { key, count: moved, damage };
+      left -= moved;
+    }
+    return left;
+  }
+
+  private stepChutes(tick: number): void {
+    if (tick % CHUTE_BEAT !== 0) return;
+    const get = (x: number, y: number, z: number): number => this.world.get(x, y, z);
+    // A chute handed something by another chute this beat keeps it till the next, so a thing goes one chute a beat.
+    const fed = new Set<string>();
+    for (const [key, state] of this.world.blockEntities) {
+      if (!isChestState(state) || state.slots.length !== CHUTE_SLOTS) continue;
+      const [x, y, z] = key.split(",").map(Number) as [number, number, number];
+      if (!this.world.isLoaded(x, z)) continue;
+      const way = chuteWay(this.world.get(x, y, z));
+      if (way === null) { this.world.blockEntities.delete(key); continue; }
+      // A signal against a chute stops it: nothing in, nothing out.
+      if (signalTouches(get, x, y, z)) continue;
+      if (!fed.has(key)) this.chuteGive(x, y, z, way, state, fed);
+      this.chuteTake(x, y, z, state);
+    }
+  }
+
+  /** Sends one thing out of the spout: into a store it meets, or out into the open where it meets none. A wall stops it. */
+  private chuteGive(x: number, y: number, z: number, way: readonly [number, number, number], state: ChestState, fed: Set<string>): void {
+    const tx = x + way[0]; const ty = y + way[1]; const tz = z + way[2];
+    const targetId = this.world.get(tx, ty, tz);
+    const target = blockById(targetId);
+    const store = target.shape === "chute" || targetId === CHEST || targetId === FURNACE || targetId === FURNACE_LIT;
+    if (!store && target.solid) return;
+    for (let index = 0; index < state.slots.length; index += 1) {
+      const slot = state.slots[index] ?? null;
+      if (slot === null) continue;
+      if (target.shape === "chute") { if (this.stow(this.chuteAt(tx, ty, tz).slots, slot.key, 1, slot.damage) > 0) continue; fed.add(`${tx},${ty},${tz}`); }
+      else if (targetId === CHEST) { if (this.stow(this.chestAt(tx, ty, tz).slots, slot.key, 1, slot.damage) > 0) continue; }
+      else if (store) { if (!this.feedFurnace(tx, ty, tz, slot.key, slot.damage, way[1] < 0)) continue; }
+      else this.items.push({ id: this.nextEntityId++, key: slot.key, count: 1, damage: slot.damage, position: way[1] < 0 ? vec3(x + 0.5, y - 0.3, z + 0.5) : vec3(x + 0.5 + way[0] * 0.66, y + 0.3, z + 0.5 + way[2] * 0.66), velocity: vec3(way[0] * 1.2, 0, way[2] * 1.2), age: 0, pickupDelay: 10 });
+      state.slots[index] = slot.count <= 1 ? null : { ...slot, count: slot.count - 1 };
+      this.dirtySinceSave = true;
+      if (store && target.shape !== "chute") this.pendingObtained.add("*chute");
+      return;
+    }
+  }
+
+  /** A chute over a furnace feeds what will smelt; one at its side feeds what will burn. */
+  private feedFurnace(x: number, y: number, z: number, key: string, damage: number, fromAbove: boolean): boolean {
+    const at = `${x},${y},${z}`;
+    let furnace = this.world.blockEntities.get(at);
+    if (furnace === undefined) { furnace = { input: null, fuel: null, output: null, burn: 0, burnTotal: 0, progress: 0 }; this.world.blockEntities.set(at, furnace); }
+    if (isChestState(furnace)) return false;
+    if (fromAbove ? smeltingFor(key) === null : (itemByKey(key)?.fuel ?? 0) <= 0) return false;
+    const held = fromAbove ? furnace.input : furnace.fuel;
+    if (held !== null && (held.key !== key || held.damage !== damage || held.count >= (itemByKey(key)?.maxStack ?? 64))) return false;
+    const next = held === null ? { key, count: 1, damage } : { ...held, count: held.count + 1 };
+    if (fromAbove) furnace.input = next; else furnace.fuel = next;
+    return true;
+  }
+
+  /** Takes one thing from the chest or furnace standing on the chute, or everything loose lying in its bowl. */
+  private chuteTake(x: number, y: number, z: number, state: ChestState): void {
+    const aboveId = this.world.get(x, y + 1, z);
+    if (aboveId === CHEST) {
+      const chest = this.chestAt(x, y + 1, z);
+      for (let index = 0; index < chest.slots.length; index += 1) {
+        const slot = chest.slots[index] ?? null;
+        if (slot === null || this.stow(state.slots, slot.key, 1, slot.damage) > 0) continue;
+        chest.slots[index] = slot.count <= 1 ? null : { ...slot, count: slot.count - 1 };
+        this.dirtySinceSave = true;
+        return;
+      }
+      return;
+    }
+    if (aboveId === FURNACE || aboveId === FURNACE_LIT) {
+      const furnace = this.world.blockEntities.get(`${x},${y + 1},${z}`);
+      if (furnace === undefined || isChestState(furnace) || furnace.output === null || this.stow(state.slots, furnace.output.key, 1, furnace.output.damage) > 0) return;
+      furnace.output = furnace.output.count <= 1 ? null : { ...furnace.output, count: furnace.output.count - 1 };
+      this.dirtySinceSave = true;
+      return;
+    }
+    let emptied = false;
+    for (const item of this.items) {
+      const at = item.position;
+      if (item.count <= 0 || at.x < x || at.x >= x + 1 || at.z < z || at.z >= z + 1 || at.y < y + 0.6 || at.y > y + 1.6) continue;
+      const left = this.stow(state.slots, item.key, item.count, item.damage);
+      if (left === item.count) continue;
+      item.count = left;
+      this.dirtySinceSave = true;
+      if (left <= 0) emptied = true;
+    }
+    if (emptied) this.items = this.items.filter((item) => item.count > 0);
+  }
+
   private currentFurnace(): FurnaceState | null {
     if (this.furnacePos === null || this.screen !== "furnace") return null;
     const state = this.world.blockEntities.get(`${this.furnacePos.x},${this.furnacePos.y},${this.furnacePos.z}`);
@@ -3638,7 +3772,7 @@ class Game implements CraftlandsGame {
       return;
     }
     const chest = this.currentChest();
-    const chestContainer = (): Container => { const c = new Container(27); chest?.slots.forEach((slot, i) => { if (slot !== null) c.set(i, stack(slot.key, slot.count, slot.damage)); }); return c; };
+    const chestContainer = (): Container => { const c = new Container(chest?.slots.length ?? 27); chest?.slots.forEach((slot, i) => { if (slot !== null) c.set(i, stack(slot.key, slot.count, slot.damage)); }); return c; };
     const writeChest = (c: Container): void => { if (chest === null) return; chest.slots = c.slots.map((slot) => (slot === null ? null : { key: slot.key, count: slot.count, damage: slot.damage })); this.dirtySinceSave = true; };
     if (container === "chest") {
       if (chest === null) return;
@@ -3709,6 +3843,7 @@ class Game implements CraftlandsGame {
         this.world.set(x, y, z, definition.id);
         if (felled) this.watchLeaves(x, y, z, this.tick);
         if (definition.shape === "door" && !definition.upper) this.world.set(x, y + 1, z, definition.id + 8);
+        if (definition.shape === "chute") this.chuteAt(x, y, z);
         this.dirtySinceSave = true;
         this.chat(`Set ${definition.name} at ${x}, ${y}, ${z}`);
         break;

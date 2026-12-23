@@ -343,9 +343,11 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       panelTitle.textContent = "Workbench";
       panelTop.append(grid(3), arrow(), result("craft-result"));
     } else if (snapshot.screen === "chest") {
-      panelTitle.textContent = "Chest";
-      const grid = document.createElement("div"); grid.className = "grid nine";
-      for (let index = 0; index < 27; index += 1) grid.append(register(slotElement("chest", index)));
+      // A chute is looked into the same way as a chest; it just has fewer places.
+      const places = snapshot.chest?.length ?? 27;
+      panelTitle.textContent = places < 27 ? "Chute" : "Chest";
+      const grid = document.createElement("div"); grid.className = places < 27 ? "grid five" : "grid nine";
+      for (let index = 0; index < places; index += 1) grid.append(register(slotElement("chest", index)));
       panelTop.append(grid);
     } else if (snapshot.screen === "barter") {
       // A peddler's wares: what they ask on the left, what they hand over on the right. A row is lit when the pack covers it.
@@ -392,7 +394,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   };
 
   const paintPanel = (snapshot: CraftlandsSnapshot): void => {
-    const key = `${snapshot.screen}:${snapshot.mode}:${snapshot.barter?.name ?? ""}`;
+    const key = `${snapshot.screen}:${snapshot.mode}:${snapshot.barter?.name ?? ""}:${snapshot.chest?.length ?? 0}`;
     if (key !== builtScreen) { builtScreen = key; buildPanel(snapshot); }
     if (snapshot.barter !== null) panelTop.querySelectorAll<HTMLElement>(".offer").forEach((row, index) => row.classList.toggle("ready", (snapshot.barter?.offers[index]?.stock ?? 0) > 0));
     snapshot.inventory.forEach((value, index) => { const element = panelSlots.get(`inventory:${index}`); if (element !== undefined) paintSlot(element, value); });
