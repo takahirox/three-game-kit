@@ -973,6 +973,27 @@ function finletScale(px: number, py: number, noise: number): Pixel {
   return speckle(scale ? 0x8fb0bd : py > 12 ? 0xe4f0f2 : 0xbcd6de, noise, 0.06);
 }
 
+const RUSH_PALETTE = { G: 0x6f9a48, L: 0x93bd5c, D: 0x4f7636, B: 0x7a4f2a, T: 0x9c6b3a };
+const RUSH_TIP = sprite([
+  "................",
+  "...B.......T....",
+  "...B..B....T....",
+  "...T..B....B..B.",
+  "...T..T.L..B..B.",
+  "...G..T.L..G..T.",
+  "..DG..G.L..G..T.",
+  "..DG..G.LD.G..G.",
+  "..DG.LG.LD.G.LG.",
+  "..DG.LG.GD.GDLG.",
+  "..DG.LG.GD.GDLG.",
+  "..DG.LG.GD.GDLG.",
+  "..DG.LG.GD.GDLG.",
+  "..DG.LG.GD.GDLG.",
+  "..DG.LG.GD.GDLG.",
+  "..DG.LG.GD.GDLG.",
+], RUSH_PALETTE);
+const RUSH_STALK_SPRITE = sprite(Array.from({ length: 16 }, () => "..DG.LG.GD.GDLG."), RUSH_PALETTE);
+
 const PEDDLER_FACE = [
   "................",
   "................",
@@ -1297,6 +1318,14 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   },
   [TILE.amberOre]: (px, py, noise) => ore(px, py, noise, 0xf2a23a, 29, "gem", basalt, 0x1c1f26),
   [TILE.embercap]: EMBERCAP,
+  [TILE.rushes]: RUSH_TIP,
+  [TILE.rushStalk]: RUSH_STALK_SPRITE,
+  // Thatch: bundles of dry rush laid in courses, each course shadowed by the one above.
+  [TILE.thatch]: (px, py, noise) => {
+    const course = py % 5;
+    if (course === 4) return speckle(0x8f6f2c, noise, 0.08);
+    return speckle((px + Math.floor(py / 5) * 3) % 4 === 0 ? 0xb8923f : course === 0 ? 0xe8c876 : 0xd9b25a, noise, 0.1);
+  },
   [TILE.glowstone]: lumen,
   [TILE.bookshelf]: overlay((px, py, noise) => planks(px, py, noise, 0x9a6c3e), BOOKS),
   [TILE.ice]: ice,

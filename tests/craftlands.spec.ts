@@ -471,6 +471,13 @@ test("Craftlands landmarks and weather: discovery, caches, the next-goal card an
   const folded = await page.evaluate(() => { const here = game().snapshot().player.position; game().command(`/tp ${here.x + 9} ${here.y + 3} ${here.z}`); game().advance(0.2); return game().snapshot().screen; });
   expect(folded).toBe("none");
 
+  // --- Rushes stand at the waterline west of spawn: plain stalks under a plumed tip, rooted in sand ---
+  const reeds = await page.evaluate(() => {
+    game().command("/tp -27.5 66 -164.5"); game().advance(0.4);
+    return [62, 63, 64, 65].map((y) => game().blockAt(-29, y, -165));
+  });
+  expect(reeds).toEqual(["sand", "rush_stalk", "rushes", "air"]);
+
   // --- The highlands north of spawn grow frostpines: a tall dark trunk under a tapering spire ---
   const pine = await page.evaluate(() => {
     game().command("/gamemode creative"); game().command("/tp 7.5 104 -143.5"); game().advance(0.5);
@@ -981,6 +988,29 @@ test("Craftlands honing: a whetstone trades levels and amber for a finer edge", 
   }, refused.slot);
   expect(struck.lost).toBe(8);
   expect(struck.damage).toBe((2 << 16) + 1);
+
+  // --- Rushes: set one on another and the lower becomes a stalk; cut the stalk and the plume comes down with it ---
+  const rushes = await page.evaluate(() => {
+    const { select, use } = window as unknown as { select: (key: string) => number; use: () => void };
+    game().loadScenario("basin"); game().advance(0.2);
+    game().give("rushes", 6); game().advance(1 / 60);
+    select("rushes"); game().setLook(Math.PI / 2, -0.6); game().advance(1 / 60); use();
+    const foot = game().snapshot().target!;
+    // Down onto the plume from above, so the new one goes on top.
+    game().setLook(Math.PI / 2, -0.38); game().advance(1 / 60);
+    const over = game().snapshot().target;
+    use();
+    const stacked = [game().blockAt(foot.x, foot.y, foot.z), game().blockAt(foot.x, foot.y + 1, foot.z)];
+    const held = game().inspectInventory()["rushes"];
+    game().setLook(Math.PI / 2, -0.6); game().advance(1 / 60);
+    game().setHeld({ attack: true }); game().advance(0.1); game().setHeld({ attack: false }); game().advance(2);
+    return { foot: foot.blockKey, over: over === null ? null : [over.x - foot.x, over.y - foot.y, over.z - foot.z, over.normal.y], stacked, held, cut: [game().blockAt(foot.x, foot.y, foot.z), game().blockAt(foot.x, foot.y + 1, foot.z)], back: (game().inspectInventory()["rushes"] ?? 0) + game().snapshot().items.filter((item) => item.key === "rushes").reduce((sum, item) => sum + item.count, 0) };
+  });
+  expect(rushes).toMatchObject({ foot: "rushes", over: [0, 0, 0, 1], stacked: ["rush_stalk", "rushes"], held: 4, cut: ["air", "air"], back: 6 });
+  // Four rushes bind into a block of thatch.
+  await page.evaluate(() => { game().give("rushes", 4); game().advance(0.1); game().press("inventory"); game().advance(0.1); });
+  await page.locator('.slot.recipe.ready[data-key="thatch"]').click();
+  expect(await page.evaluate(() => game().snapshot().craftResult)).toMatchObject({ key: "thatch", count: 1 });
   expect(pageErrors).toEqual([]);
 });
 

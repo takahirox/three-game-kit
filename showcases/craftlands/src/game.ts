@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, STONE_BRICKS, fluidId, type Fluid } from "./shared/blocks.js";
-import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
+import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
@@ -1517,7 +1517,7 @@ class Game implements CraftlandsGame {
         break;
       }
       case "crop": if (below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
-      case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
+      case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK))) { blocked(); return; } break;
       case "lantern": if (!below.solid) { blocked(); return; } break;
       case "torch": if (!isFullCube(below) && !(target.normal.y === 0 && targetDefinition !== undefined && isFullCube(targetDefinition))) { blocked(); return; } break;
       default: break;
@@ -1530,6 +1530,8 @@ class Game implements CraftlandsGame {
     }
     if (this.mode === "survival" && this.inventory.take(this.selectedSlot, 1 as number) <= 0) { this.emit("place-rejected", base.key); return; }
     this.world.set(x, y, z, definition.id);
+    // Rushes set on rushes grow the clump taller: the one underneath becomes a plain stalk.
+    if (definition.id === RUSHES && below.id === RUSHES) this.world.set(x, y - 1, z, RUSH_STALK);
     // A chest set down by hand starts empty, even where a landmark's cache once stood.
     if (definition.id === CHEST) this.world.blockEntities.set(`${x},${y},${z}`, { kind: "chest", slots: new Array<null>(27).fill(null) });
     if (definition.shape === "door") { this.world.set(x, y + 1, z, definition.id + 8); this.pendingObtained.add("*door"); }
@@ -2246,7 +2248,8 @@ class Game implements CraftlandsGame {
     if (definition.shape === "cross" || definition.shape === "torch") {
       const below = blockById(this.world.get(x, y - 1, z));
       const wallSupported = definition.shape === "torch" && (this.world.isSolid(x + 1, y, z) || this.world.isSolid(x - 1, y, z) || this.world.isSolid(x, y, z + 1) || this.world.isSolid(x, y, z - 1));
-      if (!below.solid && !wallSupported) {
+      const stalk = (definition.id === RUSHES || definition.id === RUSH_STALK) && (below.id === RUSHES || below.id === RUSH_STALK);
+      if (!below.solid && !wallSupported && !stalk) {
         this.world.set(x, y, z, AIR);
         if (definition.drop !== null && this.mode === "survival") this.spawnItem(definition.drop.key, 1, 0, vec3(x + 0.5, y + 0.2, z + 0.5), 0, 0.3);
       }

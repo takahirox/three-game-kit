@@ -3,7 +3,7 @@
  * (seed, x, z) so any runtime — browser or a future authoritative server — generates identical chunks.
  */
 import {
-  AIR, AMBER_ORE, BASALT, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
+  AIR, AMBER_ORE, BASALT, RUSHES, RUSH_STALK, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
 } from "./blocks.js";
 import { fbm2, hash2, hash3, valueNoise3 } from "./noise.js";
 import { STRUCTURE_CELL, planStructure, stampStructure, structureCovers, structureLoot, type LootStack, type Structure, type StructureKind } from "./structures.js";
@@ -308,6 +308,17 @@ export class TerrainGenerator {
       const above = chunkIndex(lx, height + 1, lz);
       if (blocks[above] !== AIR) continue;
       const roll = hash2(x, z, this.seed + 13);
+      // Rushes: clumps on dry ground at the waterline, wherever a neighbouring column is under water.
+      if ((top === GRASS || top === SAND) && height >= SEA_LEVEL && height <= SEA_LEVEL + 1 && biome !== BIOME.snowy && biome !== BIOME.desert && hash2(x, z, this.seed + 51) < 0.7
+        && fbm2(x * 0.13, z * 0.13, this.seed + 52, 2) > 0.44
+        && (this.column(x + 1, z).height < SEA_LEVEL || this.column(x - 1, z).height < SEA_LEVEL || this.column(x, z + 1).height < SEA_LEVEL || this.column(x, z - 1).height < SEA_LEVEL)) {
+        const tall = 1 + Math.floor(hash2(x, z, this.seed + 53) * 3);
+        for (let y = 1; y <= tall && height + y < HEIGHT && blocks[chunkIndex(lx, height + y, lz)] === AIR; y += 1) {
+          blocks[chunkIndex(lx, height + y, lz)] = RUSHES;
+          if (y > 1) blocks[chunkIndex(lx, height + y - 1, lz)] = RUSH_STALK;
+        }
+        continue;
+      }
       if (top === GRASS) {
         const grassy = biome === BIOME.plains ? 0.3 : biome === BIOME.forest ? 0.22 : biome === BIOME.birchForest ? 0.2 : biome === BIOME.snowy ? 0 : 0.08;
         if (roll < grassy) blocks[above] = TALL_GRASS;
