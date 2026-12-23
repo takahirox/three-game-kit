@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { CHIME, CHUTE, CONTRARY, COOKFIRE, DUSKSTONE, GLOAM_TURF, GLOWLAMP_LIT, STILLPOOL, WELLSTONE, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
+import { CHIME, CHUTE, CONTRARY, COOKFIRE, DAYSTAR, DAYSTAR_LIT, DUSKSTONE, GLOAM_TURF, GLOWSTONE, GLOWLAMP_LIT, STILLPOOL, WELLSTONE, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
@@ -28,7 +28,7 @@ import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TI
 import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
-import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
+import { MOB_DEFINITIONS, SQUALL_PASSES, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
 import { peddlerName, peddlerOffers } from "./shared/barter.js";
 import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
@@ -99,6 +99,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "nosed", title: "A Nose for It", description: "Dig up what your snuffler has found", item: "*nosed", icon: "iron_ore" },
   { id: "glided", title: "On the Wind", description: "Ride a driftwing through the air", item: "*glided", icon: "driftwing" },
   { id: "crossed", title: "The Other Shore", description: "Sink through a stillpool into the Gloam", item: "*crossed", icon: "gloam_turf" },
+  { id: "daybreak", title: "Daybreak", description: "Kindle a daystar high over the Gloam and bring that realm its morning", item: "*daybreak", icon: "daystar" },
   { id: "chute", title: "Hands Free", description: "Let a chute carry something into a chest or a furnace", item: "*chute", icon: "chute" },
   { id: "shelf", title: "Pride of Place", description: "Stand something on a shelf", item: "*shelved", icon: "shelf" },
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
@@ -223,6 +224,14 @@ const SCENT_REACH = 7;
 const SCENT_DEPTH = 12;
 const SCENT_TICKS = 600;
 /** A driftwing spread in the air: its level speed and sink in blocks a second, and how much of each a full dive adds. */
+/** A daystar takes forty seconds of the wayfarer's company to kindle, and loses ground as fast as it gained it while they are away. */
+export const KINDLE_TICKS = 2400;
+const KINDLE_REACH = 6;
+const KINDLE_LOSS = 1;
+/** How far above everything around it a daystar must stand before it will catch. */
+const KINDLE_CLEAR = 8;
+/** Daylight in the Gloam once it has a morning. */
+const GLOAM_MORNING = 0.92;
 const GLIDE_SPEED = 7.5;
 const GLIDE_SINK = 1.3;
 const GLIDE_DIVE = 12;
@@ -321,6 +330,7 @@ type SaveShape = Readonly<{
   readonly lastFall?: SaveValue;
   readonly wayBack?: SaveValue;
   readonly peaceful?: SaveValue;
+  readonly daybreak?: SaveValue;
   readonly skiffs?: SaveValue;
   readonly trundles?: SaveValue;
   readonly kegs?: SaveValue;
@@ -462,6 +472,12 @@ class Game implements CraftlandsGame {
   private wayBack: Vec3 | null = null;
   /** Set with /peace: nothing hostile comes of its own accord, and what was abroad is gone. */
   private peaceful = false;
+  /** The kindled daystar that holds the Gloam's morning, if it has one. */
+  private daybreak: Vec3 | null = null;
+  /** A daystar catching: where it stands and how far along it is. */
+  private kindling: { x: number; y: number; z: number; ticks: number } | null = null;
+  /** The Gloam's sky, eased: 0 its old dusk, 1 full morning. */
+  private dawn = 0;
   private waymarks: readonly Waymark[] = Object.freeze([]);
   private waymarkTick = -1;
   private hasSave = false;
@@ -618,6 +634,7 @@ class Game implements CraftlandsGame {
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
       peaceful: this.peaceful,
+      daybreak: this.daybreak === null ? null : [this.daybreak.x, this.daybreak.y, this.daybreak.z],
       timeTicks: this.timeTicks,
       weather: { kind: this.weatherKind, timer: this.weatherTimer, index: this.weatherIndex },
       playTicks: this.playTicks,
@@ -758,6 +775,10 @@ class Game implements CraftlandsGame {
     this.discovered.clear();
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
     this.peaceful = data.peaceful === true;
+    const star = data.daybreak;
+    this.daybreak = Array.isArray(star) && star.length === 3 && star.every((value) => typeof value === "number" && Number.isFinite(value)) ? vec3(star[0] as number, star[1] as number, star[2] as number) : null;
+    this.kindling = null;
+    this.dawn = this.daybreak === null ? 0 : 1;
     const back = data.wayBack;
     this.wayBack = Array.isArray(back) && back.length === 3 && back.every((value) => typeof value === "number" && Number.isFinite(value)) ? vec3(back[0] as number, back[1] as number, back[2] as number) : null;
     const fall = data.lastFall;
@@ -828,6 +849,9 @@ class Game implements CraftlandsGame {
     this.lastFall = null;
     this.wayBack = null;
     this.peaceful = false;
+    this.daybreak = null;
+    this.kindling = null;
+    this.dawn = 0;
     this.poolTicks = 0;
     this.waymarkTick = -1;
     this.toast = null;
@@ -1061,6 +1085,7 @@ class Game implements CraftlandsGame {
     if (this.cookfires.size > 0) this.stepCookfires(tick);
     if (this.shelves.size > 0 && tick % 10 === 5) this.stepShelves();
     this.stepCompanions(tick);
+    this.stepDaybreak(tick);
     if (this.leafWatch.size > 0) this.stepLeaves(tick);
     if (this.hearthTicks > 0) this.hearthTicks -= 1;
     if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
@@ -2195,6 +2220,7 @@ class Game implements CraftlandsGame {
         if (blockId === CRAFTING_TABLE) { this.openScreen("crafting"); this.emit("use", "crafting_table"); return; }
         if (blockId === WHETSTONE) { this.hone(target, tick); return; }
         if (blockId === WAKE_IDOL && item?.key === "amber_shard") { this.rouse(target.x, target.y, target.z, tick); return; }
+        if (blockId === DAYSTAR && item?.key === "amber_shard") { this.kindle(target.x, target.y, target.z, tick); return; }
         if (blockId === WELLSTONE && item?.key === "amber_shard" && this.stillWater(target.x, target.y, target.z, tick)) return;
         // A spark from flint, or a torch's flame, lights a sporekeg's fuse.
         if (blockId === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) { this.swing = 1; this.prime(target.x, target.y, target.z, KEG_FUSE_TICKS); return; }
@@ -2697,7 +2723,7 @@ class Game implements CraftlandsGame {
 
   private stepMobs(tick: number): void {
     const daylight = this.daylight();
-    const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump } };
+    const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, squalls: this.daybreak !== null ? "still" as const : this.kindling !== null ? "gale" as const : "wild" as const, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump } };
     const events = [...stepMobs(this.mobs, context, () => this.nextEntityId++), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
       if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit(mob.kind === "stonewake" ? "wake-rears" : mob.kind === "squall" ? "squall-stoops" : "sporecap-swell", mob.kind, mob.id); }
@@ -2870,6 +2896,7 @@ class Game implements CraftlandsGame {
       }
       if (item?.key === "mulch" && (block.shape === "crop" && block.stage < 3 || block.id === DEWBERRY_BUSH || block.key === "sapling" || block.id === GRASS && this.world.get(target!.x, target!.y + 1, target!.z) === AIR)) return say("Spread mulch");
       if (block.id === WAKE_IDOL) return say(item?.key === "amber_shard" ? "Feed it amber" : "It hungers for amber");
+      if (block.id === DAYSTAR) return say(this.kindling !== null && this.kindling.x === target!.x && this.kindling.y === target!.y && this.kindling.z === target!.z ? "Stay by it" : item?.key === "amber_shard" ? "Kindle the daystar" : "It wants a touch of amber");
       if (block.id === WELLSTONE && item?.key === "amber_shard") {
         if (this.wellMiddle(target!.x, target!.y, target!.z) !== null) return say("Still the water");
         // A stone already ringing a stillpool has nothing more to ask for.
@@ -3054,8 +3081,10 @@ class Game implements CraftlandsGame {
     this.boulders = survivors;
   }
 
-  /** The roused creature nearest the wayfarer, for the bar across the top of the view. */
+  /** The roused creature nearest the wayfarer, for the bar across the top of the view; a daystar catching borrows the same bar. */
   private bossView(): Readonly<{ id: number; name: string; health: number; maxHealth: number }> | null {
+    const star = this.kindling;
+    if (star !== null && Math.hypot(star.x + 0.5 - this.player.position.x, star.y - this.player.position.y, star.z + 0.5 - this.player.position.z) < 56) return Object.freeze({ id: 0, name: "The daystar kindles", health: star.ticks, maxHealth: KINDLE_TICKS });
     let nearest: Mob | null = null;
     let best = 56;
     for (const mob of this.mobs) {
@@ -3064,6 +3093,75 @@ class Game implements CraftlandsGame {
       if (gap < best) { best = gap; nearest = mob; }
     }
     return nearest === null ? null : Object.freeze({ id: nearest.id, name: MOB_DEFINITIONS[nearest.kind].name, health: Math.max(0, nearest.health), maxHealth: MOB_DEFINITIONS[nearest.kind].maxHealth });
+  }
+
+  /** Why a daystar here would not catch, or null if it would. */
+  private kindleBar(x: number, y: number, z: number): string | null {
+    if (realmAt(z) !== "gloam") return "A daystar answers only the Gloam's dusk";
+    if (this.daybreak !== null) return "The Gloam already has its morning";
+    if (this.world.get(x, y - 1, z) !== GLOWSTONE) return "A daystar wants a lumen block under it";
+    for (let up = y + 1; up < HEIGHT; up += 1) if (this.world.get(x, up, z) !== AIR) return "A daystar wants open sky over it";
+    // Eight columns three blocks out: it has to stand well clear of all of them.
+    for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3], [3, 3], [3, -3], [-3, 3], [-3, -3]] as const) {
+      if (this.world.isLoaded(x + dx, z + dz) && this.world.heightAt(x + dx, z + dz) > y - KINDLE_CLEAR) return "A daystar must stand high: eight blocks clear of everything around it";
+    }
+    return null;
+  }
+
+  /** Touches amber to a daystar: if it stands where the whole Gloam can see it, it catches. */
+  private kindle(x: number, y: number, z: number, tick: number): void {
+    if (this.world.get(x, y, z) !== DAYSTAR) return;
+    if (this.kindling !== null && this.kindling.x === x && this.kindling.y === y && this.kindling.z === z) return;
+    this.swing = 1;
+    const bar = this.kindleBar(x, y, z);
+    if (bar !== null) { this.chat(bar); this.emit("daystar-cold", `${x},${y},${z}`); return; }
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.kindling = { x, y, z, ticks: 0 };
+    this.renderer?.emitDebris(vec3(x + 0.5, y + 0.9, z + 0.5), 0xffd66a, 20, tick);
+    this.chat(this.peaceful || this.mode === "creative" ? "The daystar catches. Stay by it" : "The daystar catches. Stay by it: the dusk will not go quietly");
+    this.emit("daystar-kindled", `${x},${y},${z}`);
+  }
+
+  /** A catching daystar gains while the wayfarer keeps near and loses when they do not; kindled, it holds the Gloam's morning for as long as it stands. */
+  private stepDaybreak(tick: number): void {
+    const star = this.kindling;
+    if (star !== null) {
+      const at = this.player.position;
+      const near = this.phase === "playing" && Math.hypot(star.x + 0.5 - at.x, star.y - at.y, star.z + 0.5 - at.z) <= KINDLE_REACH;
+      if (this.world.isLoaded(star.x, star.z) && this.world.get(star.x, star.y, star.z) !== DAYSTAR) { this.kindling = null; this.emit("daystar-guttered", `${star.x},${star.y},${star.z}`); }
+      else {
+        star.ticks += near ? 1 : -KINDLE_LOSS;
+        if (star.ticks < 0) {
+          this.kindling = null;
+          this.chat("The daystar gutters out");
+          this.emit("daystar-guttered", `${star.x},${star.y},${star.z}`);
+        } else if (star.ticks >= KINDLE_TICKS) {
+          this.kindling = null;
+          this.world.set(star.x, star.y, star.z, DAYSTAR_LIT);
+          this.daybreak = vec3(star.x, star.y, star.z);
+          this.dirtySinceSave = true;
+          // What is left of the gale has nothing to stay for.
+          for (const mob of this.mobs) if (mob.kind === "squall") { mob.passes = SQUALL_PASSES; mob.swell = 0; }
+          this.renderer?.emitDebris(vec3(star.x + 0.5, star.y + 0.9, star.z + 0.5), 0xfff3c0, 48, tick);
+          this.pendingObtained.add("*daybreak");
+          this.chat("Morning comes to the Gloam");
+          this.emit("daybreak", `${star.x},${star.y},${star.z}`);
+        } else {
+          if (tick % 8 === 0) this.renderer?.emitDebris(vec3(star.x + 0.5, star.y + 1, star.z + 0.5), tick % 16 === 0 ? 0xffd66a : 0xfff3c0, 2, tick);
+          if (near && star.ticks % 240 === 0) this.emit("daystar-swell", `${star.x},${star.y},${star.z}`, Math.round(star.ticks / KINDLE_TICKS * 100));
+        }
+      }
+    }
+    const lit = this.daybreak;
+    if (lit !== null && this.world.isLoaded(lit.x, lit.z) && this.world.get(lit.x, lit.y, lit.z) !== DAYSTAR_LIT) {
+      this.daybreak = null;
+      this.dirtySinceSave = true;
+      this.chat("The dusk settles back over the Gloam");
+      this.emit("dusk-returned", `${lit.x},${lit.y},${lit.z}`);
+    }
+    // The sky follows: a daystar catching pales it a little, a kindled one brings it all the way round.
+    const wanted = this.daybreak !== null ? 1 : this.kindling !== null ? 0.3 * this.kindling.ticks / KINDLE_TICKS : 0;
+    this.dawn += Math.max(-1 / 480, Math.min(1 / 480, wanted - this.dawn));
   }
 
   /** Feeds amber to a wake idol: the idol cracks apart and a stonewake stands where it was. */
@@ -3205,7 +3303,7 @@ class Game implements CraftlandsGame {
 
   private daylight(): number {
     // The Gloam keeps its own unending dusk, whatever the hour in the waking world.
-    if (realmAt(this.player.position.z) === "gloam") return GLOAM_DAYLIGHT;
+    if (realmAt(this.player.position.z) === "gloam") return GLOAM_DAYLIGHT + (GLOAM_MORNING - GLOAM_DAYLIGHT) * this.dawn;
     const theta = (this.timeTicks / DAY_TICKS - 0.25) * Math.PI * 2;
     const sunHeight = Math.sin(theta);
     const t = Math.max(0, Math.min(1, (sunHeight + 0.14) / 0.38));
@@ -4324,6 +4422,7 @@ class Game implements CraftlandsGame {
       sinking: this.poolTicks / STILLPOOL_TICKS,
       gliding: this.gliding,
       peaceful: this.peaceful,
+      dawn: this.dawn,
       explosions: Object.freeze([...this.explosions]),
       milestones: Object.freeze([...this.unlocked]),
       toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item, label: this.toast.label }),

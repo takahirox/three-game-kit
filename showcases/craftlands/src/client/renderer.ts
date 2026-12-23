@@ -97,6 +97,11 @@ const GLOAM = Object.freeze({
   zenith: new THREE.Color(0x1a1a4c), horizon: new THREE.Color(0x4d8794), glow: new THREE.Color(0.1, 0.24, 0.26),
   moon: new THREE.Color(0.26, 0.34, 0.46), ambient: new THREE.Color(0.36, 0.42, 0.56),
 });
+/** The Gloam once a daystar holds its morning: a low gold sun on a rose horizon, the stars not quite gone. */
+const GLOAM_DAWN = Object.freeze({
+  zenith: new THREE.Color(0.2, 0.36, 0.66), horizon: new THREE.Color(0.9, 0.74, 0.66), glow: new THREE.Color(0.98, 0.72, 0.42),
+  sun: new THREE.Color(0.98, 0.78, 0.56), ambient: new THREE.Color(0.5, 0.5, 0.56),
+});
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
@@ -1246,7 +1251,9 @@ class Renderer implements CraftlandsRenderer {
     if (snapshot !== null) {
       // The Gloam has no sun: its sky holds one unchanging hour, a moon well up over a horizon of mist.
       const gloam = snapshot.realm === "gloam";
-      const theta = gloam ? -Math.PI * 0.82 : (snapshot.timeOfDay - 0.25) * Math.PI * 2;
+      // A daystar turns that sky: the moon climbs over and sets in the west while a sun comes up in the east and stops low.
+      const dawn = gloam ? smoothstep(0, 1, snapshot.dawn) : 0;
+      const theta = gloam ? Math.PI * (-0.82 + 0.91 * dawn) : (snapshot.timeOfDay - 0.25) * Math.PI * 2;
       const sunHeight = Math.sin(theta);
       // The sun's path leans south so east, west, north and south faces all shade differently through the day.
       this.sunPosition.set(Math.cos(theta), sunHeight, 0.36).normalize();
@@ -1280,13 +1287,14 @@ class Renderer implements CraftlandsRenderer {
       light.ambientColor.value.copy(PALETTE.ambientNight).lerp(PALETTE.ambientDay, day);
       light.ambientColor.value.r += dusk * day * 0.06;
       if (gloam) {
-        sky.zenithColor.value.copy(GLOAM.zenith);
-        sky.horizonColor.value.copy(GLOAM.horizon);
-        sky.glowColor.value.copy(GLOAM.glow);
-        light.sunColor.value.copy(GLOAM.moon);
-        light.ambientColor.value.copy(GLOAM.ambient);
-        // The moon is too soft a lamp to throw shadows worth drawing.
-        this.shadowFade = 0;
+        sky.zenithColor.value.copy(GLOAM.zenith).lerp(GLOAM_DAWN.zenith, dawn);
+        sky.horizonColor.value.copy(GLOAM.horizon).lerp(GLOAM_DAWN.horizon, dawn);
+        sky.glowColor.value.copy(GLOAM.glow).lerp(GLOAM_DAWN.glow, dawn);
+        if (sunHeight >= 0) light.sunColor.value.copy(GLOAM_DAWN.sun).multiplyScalar(smoothstep(0, 0.16, sunHeight));
+        else light.sunColor.value.copy(GLOAM.moon).multiplyScalar(smoothstep(0, 0.2, -sunHeight));
+        light.ambientColor.value.copy(GLOAM.ambient).lerp(GLOAM_DAWN.ambient, dawn);
+        // The moon is too soft a lamp to throw shadows worth drawing; the morning sun is not.
+        this.shadowFade = sunHeight > 0 ? smoothstep(0.08, 0.24, sunHeight) : 0;
       }
       // A shower greys the sky, hides the sun and pulls the fog in; over the dunes it only clouds over.
       const overcast = gloam ? 0 : snapshot.weather.rain * (snapshot.weather.dry ? 0.4 : 1);
@@ -1312,8 +1320,8 @@ class Renderer implements CraftlandsRenderer {
       (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).setRGB(1, 0.72 + 0.25 * smoothstep(0, 0.4, sunHeight), 0.42 + 0.43 * smoothstep(0, 0.4, sunHeight));
       (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).lerp(sky.zenithColor.value, overcast);
       // With nothing under the Gloam's isles to hide it, the set sun would show through the mist below.
-      if (gloam) (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).setRGB(0, 0, 0);
-      this.starOpacity = gloam ? 0.95 : (1 - day) * 0.95 * (1 - overcast);
+      if (gloam) (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).multiplyScalar(smoothstep(0.02, 0.12, sunHeight));
+      this.starOpacity = gloam ? 0.95 - 0.83 * dawn : (1 - day) * 0.95 * (1 - overcast);
       this.skyMaterial.uniforms["starOpacity"]!.value = underwater ? 0 : this.starOpacity;
       this.skyMaterial.uniforms["skyDarken"]!.value = caveDark;
       (this.scene.background as THREE.Color).copy(sky.horizonColor.value).multiplyScalar(caveDark);

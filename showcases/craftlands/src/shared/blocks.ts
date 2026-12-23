@@ -130,6 +130,9 @@ export const WISPGRASS = 240;
 export const STARBLOOM = 241;
 export const DUSK_BRICKS = 242;
 export const GLOWBOUGH_PLANKS = 243;
+/** A caged star: cold until amber kindles it high over the Gloam, then the lamp that holds that realm's morning. */
+export const DAYSTAR = 244;
+export const DAYSTAR_LIT = 245;
 /** Chutes: five ids — one that empties straight down, then one for each side it can empty out of. */
 export const CHUTE = 229;
 /** Which way a chute empties, as a step to the next cell; null for anything else. */
@@ -173,7 +176,7 @@ export const TILE = Object.freeze({
   relay: 277, contrary: 285,
   // Track is drawn running north and south, and its bend joining north to east; the mesher turns them to suit.
   trackStraight: 293, trackBend: 294, driveTrack: 295, driveTrackLit: 296, shelfIcon: 298, chuteTop: 299, chuteSide: 300,
-  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313,
+  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -414,6 +417,8 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(STARBLOOM, "starbloom", "Starbloom", { solid: false, opaque: false, shape: "cross", hardness: 0, light: 8, top: TILE.starbloom, color: 0xf4f0c0, sound: "grass" }),
   block(DUSK_BRICKS, "dusk_bricks", "Dusk Bricks", { hardness: 1.5, tool: "pickaxe", tier: 1, top: TILE.duskBricks, color: 0x5c5876 }),
   block(GLOWBOUGH_PLANKS, "glowbough_planks", "Glowbough Planks", { hardness: 2, tool: "axe", top: TILE.glowboughPlanks, color: 0xc9d6dc, sound: "wood" }),
+  block(DAYSTAR, "daystar", "Daystar", { hardness: 1.2, light: 5, top: TILE.daystar, color: 0x9aa6c4, sound: "glass" }),
+  block(DAYSTAR_LIT, "daystar_lit", "Daystar", { hardness: 1.2, light: 15, top: TILE.daystarLit, color: 0xfff0b0, sound: "glass", item: "daystar" }),
   block(CHUTE, "chute", "Chute", { opaque: false, shape: "chute", lightFilter: 0, hardness: 3, tool: "pickaxe", top: TILE.chuteTop, side: TILE.chuteSide, color: 0x6a707a }),
   ...FACING_NAME.map((facing, index) => block(CHUTE + 1 + index, `chute_${facing}`, "Chute", { opaque: false, shape: "chute", lightFilter: 0, hardness: 3, tool: "pickaxe", top: TILE.chuteTop, side: TILE.chuteSide, color: 0x6a707a, item: "chute", facing: index as Facing })),
   block(TRACK, "track", "Track", { solid: false, opaque: false, shape: "track", lightFilter: 0, hardness: 0.7, tool: "pickaxe", top: TILE.trackStraight, side: TILE.trackBend, color: 0x8b6a3e, sound: "wood" }),

@@ -172,6 +172,8 @@ export interface CraftlandsSnapshot {
   readonly sinking: number;
   /** True while /peace is on: nothing hostile spawns. */
   readonly peaceful: boolean;
+  /** How far the Gloam's morning has come, 0 (its old dusk) to 1 (a daystar holds the day there). */
+  readonly dawn: number;
   /** True while a driftwing is spread and carrying the wayfarer. */
   readonly gliding: boolean;
   readonly explosions: readonly Vec3[];

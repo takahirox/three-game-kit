@@ -193,8 +193,10 @@ void main() {
   float moon = smoothstep(0.99935, 0.9996, toMoon);
   vec3 side = normalize(cross(moonDir, vec3(0.0, 1.0, 0.0)));
   float bite = smoothstep(0.99925, 0.9996, dot(dir, normalize(moonDir + side * 0.016 + vec3(0.0, 0.006, 0.0))));
-  color = mix(color, vec3(0.93, 0.95, 1.0), moon * (1.0 - bite * 0.92) * starOpacity);
-  color += vec3(0.5, 0.6, 0.85) * pow(max(toMoon, 0.0), 300.0) * 0.12 * starOpacity;
+  // A set moon is not drawn: over the Gloam there is no ground under the horizon to hide it.
+  float risen = smoothstep(-0.12, 0.02, moonDir.y);
+  color = mix(color, vec3(0.93, 0.95, 1.0), moon * (1.0 - bite * 0.92) * starOpacity * risen);
+  color += vec3(0.5, 0.6, 0.85) * pow(max(toMoon, 0.0), 300.0) * 0.12 * starOpacity * risen;
 
   gl_FragColor = vec4(mix(color * skyDarken, fogTint, fogTintMix), 1.0);
 }`;

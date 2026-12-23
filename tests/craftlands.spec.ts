@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 type Handle = NonNullable<Window["__CRAFTLANDS__"]>;
 declare global {
   function game(): Handle;
+  // The daybreak test's daystar: where it stands.
+  var star: [number, number, number];
   // The gamepad test's hand-moved pad and its helpers.
   var pad: { connected: boolean; axes: number[]; buttons: { pressed: boolean; value: number }[] };
   function tap(index: number): void;
@@ -4102,5 +4104,202 @@ test("Craftlands companion: a snuffler fed by hand may take to the wayfarer, kee
   expect(kept.kind).toBe("snuffler");
   expect(kept.realm).toBe("gloam");
   expect(kept.beside).toBeLessThan(4);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands daybreak: a daystar kindled high over the Gloam, and kept company through the gale it raises, brings that realm its morning", async ({ page }) => {
+  test.setTimeout(240_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        const target = game.snapshot().target?.blockKey ?? null;
+        game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false });
+        return target;
+      },
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // A stonewake's heart caged in drift silk and glowpears makes a daystar.
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string);
+    return matchRecipe(["drift_silk", "glowpear", "drift_silk", "glowpear", "wakeheart", "glowpear", "drift_silk", "glowpear", "drift_silk"], 3)?.result ?? null;
+  });
+  expect(made).toMatchObject({ key: "daystar", count: 1 });
+
+  // It will not catch just anywhere: it wants a lumen block under it, open sky over it, and height.
+  const cold = await page.evaluate(() => {
+    game().loadScenario("gloam"); game().command("/peace on"); game().command("/clear"); game().advance(0.3);
+    game().give("amber_shard", 8); game().advance(0.1); hold("amber_shard");
+    const at = game().snapshot().player.position;
+    const x = Math.floor(at.x) + 2; const y = Math.floor(at.y); const z = Math.floor(at.z);
+    const said = () => game().snapshot().chatLog.at(-1) ?? "";
+    const from: [number, number, number] = [at.x, at.y, at.z];
+    // On bare turf.
+    game().command(`/setblock ${x} ${y} ${z} daystar`); game().advance(0.1);
+    const prompt = (useAt(from, [x + 0.5, y + 0.5, z + 0.5]), game().advance(0.1), game().snapshot().prompt?.text ?? null);
+    const bare = said();
+    // On a lumen block, but with a roof over it.
+    game().command(`/setblock ${x} ${y} ${z} glowstone`); game().command(`/setblock ${x} ${y + 1} ${z} daystar`); game().command(`/setblock ${x} ${y + 4} ${z} dusk_bricks`); game().advance(0.1);
+    useAt(from, [x + 0.5, y + 1.5, z + 0.5]); game().advance(0.1);
+    const roofed = said();
+    // Under open sky, but down among the trees.
+    game().command(`/setblock ${x} ${y + 4} ${z} air`); game().advance(0.1);
+    useAt(from, [x + 0.5, y + 1.5, z + 0.5]); game().advance(0.1);
+    const low = said();
+    const shards = game().inspectInventory()["amber_shard"] ?? 0;
+    game().command(`/setblock ${x} ${y} ${z} air`); game().command(`/setblock ${x} ${y + 1} ${z} air`); game().advance(0.1);
+    return { prompt, bare, roofed, low, shards, boss: game().snapshot().boss };
+  });
+  expect(cold.prompt).toBe("Kindle the daystar");
+  expect(cold.bare).toBe("A daystar wants a lumen block under it");
+  expect(cold.roofed).toBe("A daystar wants open sky over it");
+  expect(cold.low).toBe("A daystar must stand high: eight blocks clear of everything around it");
+  expect(cold.shards).toBe(8);
+  expect(cold.boss).toBeNull();
+
+  // The head of a Lodestar Spire is the place. Touched with amber there it catches, and gains for as long as the
+  // wayfarer keeps within six blocks; left alone it loses what it gained and gutters out.
+  const caught = await page.evaluate(() => {
+    const spire = game().nearestLandmark("spire")!;
+    let head = spire.y;
+    while (head < 126 && game().blockAt(spire.x, head, spire.z) !== "glowstone") head += 1;
+    const star: [number, number, number] = [spire.x, head + 1, spire.z];
+    Object.assign(window, { star });
+    game().command(`/setblock ${star[0]} ${star[1]} ${star[2]} daystar`); game().advance(0.1);
+    const perch: [number, number, number] = [spire.x + 1.5, head, spire.z + 0.5];
+    const start = game().events().length;
+    const target = useAt(perch, [star[0] + 0.5, star[1] + 0.5, star[2] + 0.5]); game().advance(0.2);
+    const first = game().snapshot().boss;
+    const prompt = game().snapshot().prompt?.text ?? null;
+    const shards = game().inspectInventory()["amber_shard"] ?? 0;
+    game().advance(5);
+    const later = game().snapshot().boss;
+    const paling = game().snapshot().dawn;
+    // Thirty blocks off for seven seconds.
+    game().command("/gamemode creative"); game().press("fly-toggle"); game().advance(0.1);
+    game().command(`/tp ${spire.x + 30.5} ${head} ${spire.z + 0.5}`); game().advance(3);
+    const away = game().snapshot().boss;
+    game().advance(4);
+    const gone = game().snapshot().boss;
+    const said = game().snapshot().chatLog.at(-1);
+    game().command("/gamemode survival"); game().advance(0.1);
+    return { head, top: head - spire.y, target, first, prompt, shards, later, paling, away, gone, said, block: game().blockAt(star[0], star[1], star[2]), kinds: game().events().slice(start).map((event) => event.kind).filter((kind) => kind.startsWith("daystar")) };
+  });
+  expect(caught.top).toBeGreaterThanOrEqual(14);
+  expect(caught.target).toBe("daystar");
+  expect(caught.first).toMatchObject({ name: "The daystar kindles", maxHealth: 2400 });
+  expect(caught.prompt).toBe("Stay by it");
+  expect(caught.shards).toBe(7);
+  expect(caught.later!.health - caught.first!.health).toBe(300);
+  expect(caught.paling).toBeGreaterThan(0.01);
+  expect(caught.away!.health).toBeLessThan(caught.later!.health);
+  expect(caught.gone).toBeNull();
+  expect(caught.said).toBe("The daystar gutters out");
+  expect(caught.block).toBe("daystar");
+  expect(caught.kinds[0]).toBe("daystar-kindled");
+  expect(caught.kinds.at(-1)).toBe("daystar-guttered");
+
+  // With the dusk abroad a catching daystar raises a gale: squalls gather from far off, three at a time, and
+  // stoop at whoever is keeping it company. Walls and a roof are an answer: a stoop that meets stone is spent.
+  const gale = await page.evaluate(() => {
+    const [x, y, z] = star;
+    game().command("/peace off"); game().advance(0.1);
+    // A sentry box on the spire's east arm: stone to the east, north and south and overhead, the lumen head and the daystar to the west.
+    for (const dy of [-1, 0]) { game().command(`/setblock ${x + 2} ${y + dy} ${z} dusk_bricks`); game().command(`/setblock ${x + 1} ${y + dy} ${z - 1} dusk_bricks`); game().command(`/setblock ${x + 1} ${y + dy} ${z + 1} dusk_bricks`); }
+    game().command(`/setblock ${x + 1} ${y + 1} ${z} dusk_bricks`); game().advance(0.1);
+    hold("amber_shard");
+    const start = game().events().length;
+    useAt([x + 1.5, y - 1, z + 0.5], [x + 0.5, y + 0.5, z + 0.5]); game().advance(0.2);
+    const said = game().snapshot().chatLog.at(-1);
+    let most = 0; let health = 20; let seconds = 0; let rising = true; let last = 0;
+    while (game().snapshot().boss !== null && seconds < 50) {
+      game().advance(1); seconds += 1;
+      const snapshot = game().snapshot();
+      most = Math.max(most, snapshot.mobs.filter((mob) => mob.kind === "squall").length);
+      health = Math.min(health, snapshot.player.health);
+      if (snapshot.boss !== null) { if (snapshot.boss.health <= last) rising = false; last = snapshot.boss.health; }
+    }
+    const events = game().events().slice(start);
+    const snapshot = game().snapshot();
+    return {
+      said, most, health, seconds, rising,
+      stoops: events.filter((event) => event.kind === "squall-stoops").length,
+      broke: events.some((event) => event.kind === "daybreak"),
+      block: game().blockAt(x, y, z), morning: snapshot.chatLog.includes("Morning comes to the Gloam"), milestone: snapshot.milestones.includes("daybreak"),
+    };
+  });
+  expect(gale.said).toBe("The daystar catches. Stay by it: the dusk will not go quietly");
+  expect(gale.most).toBe(3);
+  expect(gale.stoops).toBeGreaterThanOrEqual(3);
+  expect(gale.health).toBe(20);
+  expect(gale.rising).toBe(true);
+  expect(gale.seconds).toBeLessThanOrEqual(41);
+  expect(gale.broke).toBe(true);
+  expect(gale.block).toBe("daystar_lit");
+  expect(gale.morning).toBe(true);
+  expect(gale.milestone).toBe(true);
+
+  // Morning: the sky comes round, the light lifts, the squalls go and no more come; a second daystar has nothing to do.
+  const morning = await page.evaluate(() => {
+    const [x, y, z] = star;
+    const before = game().snapshot().daylight;
+    const start = game().events().length;
+    game().advance(12);
+    const dawn = game().snapshot().dawn;
+    const daylight = game().snapshot().daylight;
+    game().advance(30);
+    const squalls = game().snapshot().mobs.filter((mob) => mob.kind === "squall").length;
+    const stoops = game().events().slice(start).filter((event) => event.kind === "squall-stoops").length;
+    // A second one, set where the box's roof was.
+    game().command(`/setblock ${x + 1} ${y + 1} ${z} daystar`); game().advance(0.1);
+    hold("amber_shard");
+    useAt([x + 1.5, y - 1, z + 0.5], [x + 1.5, y + 1.5, z + 0.5]); game().advance(0.2);
+    const second = game().snapshot().chatLog.at(-1);
+    game().command(`/setblock ${x + 1} ${y + 1} ${z} air`); game().advance(0.1);
+    return { before, dawn, daylight, squalls, stoops, second };
+  });
+  expect(morning.dawn).toBe(1);
+  expect(morning.daylight).toBeGreaterThan(0.9);
+  expect(morning.daylight).toBeGreaterThan(morning.before + 0.25);
+  expect(morning.squalls).toBe(0);
+  expect(morning.stoops).toBeLessThanOrEqual(1);
+  expect(morning.second).toBe("The Gloam already has its morning");
+
+  // The morning is kept with the world.
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const kept = await page.evaluate(() => { game().advance(0.3); const snapshot = game().snapshot(); return { realm: snapshot.realm, dawn: snapshot.dawn, daylight: snapshot.daylight, block: game().blockAt(star[0], star[1], star[2]) }; });
+  expect(kept).toMatchObject({ realm: "gloam", dawn: 1, block: "daystar_lit" });
+  expect(kept.daylight).toBeGreaterThan(0.9);
+
+  // And it lasts as long as the daystar stands: taken down, the dusk settles back.
+  const dusk = await page.evaluate(() => {
+    const [x, y, z] = star;
+    game().command(`/setblock ${x} ${y} ${z} air`); game().advance(0.2);
+    const said = game().snapshot().chatLog.at(-1);
+    game().advance(10);
+    return { said, dawn: game().snapshot().dawn, daylight: game().snapshot().daylight };
+  });
+  expect(dusk.said).toBe("The dusk settles back over the Gloam");
+  expect(dusk.dawn).toBe(0);
+  expect(dusk.daylight).toBeCloseTo(0.5, 5);
   expect(pageErrors).toEqual([]);
 });

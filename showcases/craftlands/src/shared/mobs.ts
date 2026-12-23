@@ -163,6 +163,8 @@ export interface MobWorldContext {
   /** The wayfarer in the saddle, if they are riding: which creature, where they face, and what they ask of it. */
   /** The dusk keeps to itself: nothing hostile comes of its own accord. */
   readonly peaceful?: boolean;
+  /** How the Gloam's air stands: "still" once it has a morning (no squalls come), "gale" while a daystar kindles (they come thick and fast). */
+  readonly squalls?: "still" | "gale" | "wild";
   readonly rider?: Readonly<{ readonly mobId: number; readonly yaw: number; readonly forward: number; readonly strafe: number; readonly jump: boolean }> | null;
 }
 
@@ -188,6 +190,11 @@ const SWELL_TICKS = 90;
 const CHASE_RANGE = 20;
 /** A squall hangs this long before it stoops, holds its stoop at most this long, and comes this fast. */
 export const STOOP_WINDUP = 40;
+/** While a daystar kindles the squalls gather: three at once, a fresh one every few seconds. */
+const GALE_CAP = 3;
+const GALE_CHANCE = 0.22;
+/** A catching daystar draws them from as far off as they gather. */
+const GALE_RANGE = 56;
 const STOOP_TICKS = 55;
 const STOOP_SPEED = 14;
 /** How hard a stoop that lands throws the wayfarer along its line, against the 1 of an ordinary blow. */
@@ -197,7 +204,7 @@ const SQUALL_CAP = 2;
 const STOOP_SPENT = 100;
 const SPENT_TICKS = 100;
 /** A squall makes this many stoops and is gone, back up into the dark. */
-const SQUALL_PASSES = 3;
+export const SQUALL_PASSES = 3;
 /** A roused stonewake keeps after the wayfarer from further off, rears this long before its fists land, and strikes this wide. */
 const BOSS_CHASE_RANGE = 30;
 export const SLAM_WINDUP = 36;
@@ -369,7 +376,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     /** A flier's wish in the third direction. */
     let wishY = 0;
     let exploded = false;
-    const chasing = definition.hostile && player.alive && !player.creative && distance <= (definition.boss ? BOSS_CHASE_RANGE : CHASE_RANGE);
+    const chasing = definition.hostile && player.alive && !player.creative && distance <= (definition.boss ? BOSS_CHASE_RANGE : definition.flies && context.squalls === "gale" ? GALE_RANGE : CHASE_RANGE);
     const rider = context.rider !== undefined && context.rider !== null && context.rider.mobId === mob.id ? context.rider : null;
     if (definition.flies) {
       // A squall wheels round the wayfarer out of reach, hangs a moment with its head down, then stoops in a straight
@@ -882,7 +889,8 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
 
   if (player.creative || context.peaceful === true) return events;
   // The Gloam's open air has squalls in it: never many, never often, and never close when they come.
-  if (realmAt(pz) === "gloam" && context.rng(4000) < 0.025 && mobs.filter((mob) => mob.kind === "squall" && mob.deadTicks === 0).length < SQUALL_CAP) {
+  const gale = context.squalls === "gale";
+  if (realmAt(pz) === "gloam" && context.squalls !== "still" && context.rng(4000) < (gale ? GALE_CHANCE : 0.025) && mobs.filter((mob) => mob.kind === "squall" && mob.deadTicks === 0).length < (gale ? GALE_CAP : SQUALL_CAP)) {
     const angle = context.rng(4001) * Math.PI * 2;
     const radius = 26 + context.rng(4002) * 14;
     const x = Math.floor(px + Math.cos(angle) * radius);

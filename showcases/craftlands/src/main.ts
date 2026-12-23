@@ -996,6 +996,12 @@ function wireSounds(target: CraftlandsGame): void {
       case "wake-roused": playSound("slam", 0.9, 0.7); playSound("mob.stonewake", 1, 0.8); break;
       case "wake-rears": playSound("mob.stonewake", 0.9, 1.25, mobAt(event.value)); break;
       case "squall-stoops": playSound("mob.squall", 1, 1.2, mobAt(event.value)); break;
+      case "daystar-kindled": playSound("chime.glass", 0.9, 0.5); playSound("swell", 0.5, 1.4); break;
+      case "daystar-swell": playSound("chime.glass", 0.7, 0.5 + (event.value ?? 0) / 100); break;
+      case "daystar-cold": playSound("click", 0.4, 0.6); break;
+      case "daystar-guttered": playSound("chime.soft", 0.8, 0.45); break;
+      case "daybreak": playSound("daybreak", 1, 1); break;
+      case "dusk-returned": playSound("chime.bell", 0.8, 0.6); break;
       case "wake-slam": playSound("slam", 1, 1, mobAt(Number(event.subject))); break;
       case "wake-hurl": playSound("dig.stone", 0.9, 0.6, mobAt(Number(event.subject))); break;
       case "boulder-burst": playSound("dig.stone", 1, 0.5); playSound("fall", 0.6, 0.7); break;

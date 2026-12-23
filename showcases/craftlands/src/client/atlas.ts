@@ -1439,6 +1439,17 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   ], { P: 0xcfe0ff, W: 0xf4f8ff, H: 0xfff2a8, G: 0x4f9a94, L: 0x6fc7b8 }, { shade: 0.04 }),
   [TILE.duskBricks]: (px, py, noise) => bricks(px, py, noise, 0x5c5876, 0x38354c),
   [TILE.glowboughPlanks]: (px, py, noise) => planks(px, py, noise, 0xc9d6dc, 0x8f9fae),
+  // A daystar: a four-rayed star in a dusk-brick cage, slate and dim until it is kindled, then white gold.
+  ...Object.fromEntries(([[TILE.daystar, false], [TILE.daystarLit, true]] as const).map(([tile, lit]) => [tile, (px: number, py: number, noise: number): Pixel => {
+    const cx = Math.abs(px - 7.5); const cy = Math.abs(py - 7.5);
+    if (Math.max(cx, cy) > 6.5) return speckle((px + py) % 4 === 0 ? 0x565c7a : 0x3d4160, noise, 0.06);
+    const ray = cx * cy;
+    const reach = Math.hypot(cx, cy);
+    if (reach < 1.6) return lit ? solid(0xffffff) : solid(0xd9a24a, 0.9 + noise * 0.1);
+    if (ray < 1.3 && reach < 6.2) return lit ? solid(0xfff3c0, 1.08 - reach * 0.03) : solid(0xaab4d0, 0.95 - reach * 0.04 + noise * 0.05);
+    if (ray < 3.4 && reach < 4.2) return lit ? solid(0xffd66a, 1.05 - reach * 0.03) : solid(0x7f89aa, 0.9 + noise * 0.06);
+    return lit ? solid(0xf2a83a, 0.92 + (noise - 0.5) * 0.08 - reach * 0.02) : solid(0x2c3050, 0.9 + noise * 0.12);
+  }])),
   [ITEM_TILE.glowpear]: item([
     "................",
     "................",
