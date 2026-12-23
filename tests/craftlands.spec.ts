@@ -5671,7 +5671,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands cloud shadows: the cloud sheet shades the land when the option is on, eases under an overcast, and is absent from the Gloam", async ({ page }) => {
+test("Craftlands cloud shadows and smoke: the cloud sheet shades the land when the option is on, eases under an overcast, and is absent from the Gloam; cookfires near by send up smoke", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -5703,5 +5703,22 @@ test("Craftlands cloud shadows: the cloud sheet shades the land when the option 
   expect(await shade()).toBe(1);
   await page.evaluate(() => game().setOption("clouds", 0));
   expect(await shade()).toBe(0);
+
+  // Smoke: every cookfire within reach is counted (and, outside test mode, lets a puff go several times a second).
+  const smoking = () => page.evaluate(() => { game().advance(0.1); return new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()?.smoking ?? -1)))); });
+  expect(await smoking()).toBe(0);
+  await page.evaluate(() => { game().command("/setblock 43 66 -170 cookfire"); game().command("/setblock 37 66 -171 cookfire"); game().command("/setblock 37 68 -171 planks"); });
+  expect(await smoking()).toBe(2);
+  await page.evaluate(() => game().command("/setblock 43 66 -170 air"));
+  expect(await smoking()).toBe(1);
+  // A furnace at work smokes too, unless something is set on top of it; a cold one does not.
+  await page.evaluate(() => { game().command("/setblock 43 66 -170 furnace_lit"); game().command("/setblock 44 66 -170 furnace"); });
+  expect(await smoking()).toBe(2);
+  await page.evaluate(() => game().command("/setblock 43 67 -170 stone"));
+  expect(await smoking()).toBe(1);
+  // Out of reach it is not drawn, though the fire burns on.
+  await page.evaluate(() => { game().command("/gamemode creative"); game().command("/tp 110.5 66 -167.5"); });
+  expect(await smoking()).toBe(0);
+  expect(await page.evaluate(() => game().blockAt(37, 66, -171))).toBe("cookfire");
   expect(pageErrors).toEqual([]);
 });

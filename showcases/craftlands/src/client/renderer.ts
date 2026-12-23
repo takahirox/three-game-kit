@@ -66,6 +66,8 @@ export interface CraftlandsRendererInspection {
   readonly farGlows: number;
   /** How strongly passing clouds shade the land, 0 (off, or no clouds overhead) to 1. */
   readonly cloudShadow: number;
+  /** Cookfires near enough that their smoke is drawn. */
+  readonly smoking: number;
   /** Where the haze closes, in blocks from the eye. */
   readonly fogFar: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
@@ -90,6 +92,7 @@ export interface CraftlandsRendererInspection {
 export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   readonly debris: ParticleEmitter;
   readonly flames: ParticleEmitter;
+  readonly smoke: ParticleEmitter;
   readonly disposed: boolean;
   readonly screenshotReady: boolean;
   readonly atlasCanvas: HTMLCanvasElement;
@@ -172,7 +175,22 @@ const FAR_REACH = FAR_RADIUS * FAR_TILE;
 /** The Gloam's long view reaches less far into its dusk. */
 const GLOAM_FAR_REACH = 420;
 
-interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
+/** A cookfire or working furnace as the smoke sees it: where the smoke leaves it, and whether the sky is open straight above. */
+interface Fire { readonly x: number; readonly y: number; readonly z: number; readonly open: boolean }
+/** How far off a cookfire's smoke is still drawn, and how often (in frames) each fire lets a puff go. */
+const SMOKE_REACH = 56;
+const SMOKE_EVERY = 0.16;
+/** A puff of smoke as the block art would draw it: a blunt-cornered square of pixels, thicker at the heart. */
+const PUFF = ["..oooo..", ".oooooo.", "oooOOooo", "ooOOOOoo", "ooOOOOoo", "oooOOooo", ".oooooo.", "..oooo.."];
+function puffTexture(): THREE.DataTexture {
+  const data = new Uint8Array(8 * 8 * 4);
+  PUFF.forEach((row, y) => [...row].forEach((cell, x) => data.set([255, 255, 255, cell === "O" ? 255 : cell === "o" ? 170 : 0], (y * 8 + x) * 4)));
+  const texture = new THREE.DataTexture(data, 8, 8, THREE.RGBAFormat);
+  texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly fires: readonly Fire[]; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
 
 /** A small light's glow: how high in its cell it sits, how wide the glow reaches (blocks), its colour, how strong, and how much it wavers. */
 interface HaloSpec { readonly lift: number; readonly reach: number; readonly tint: readonly [number, number, number]; readonly power: number; readonly flicker: number; }
@@ -203,6 +221,7 @@ interface ItemEntry { readonly group: THREE.Group; readonly material: THREE.Shad
 class Renderer implements CraftlandsRenderer {
   readonly debris: ParticleEmitter;
   readonly flames: ParticleEmitter;
+  readonly smoke: ParticleEmitter;
   readonly atlasCanvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -239,6 +258,10 @@ class Renderer implements CraftlandsRenderer {
   private readonly farGlowMaterial: THREE.ShaderMaterial;
   private carriedLight = 0;
   private cloudShadows = false;
+  private smoking = 0;
+  private smokeAt = 0;
+  private readonly puff = puffTexture();
+  private dayLight = 1;
   private readonly farMaterial: THREE.ShaderMaterial;
   private far: FarTerrain | null = null;
   /** What each block looks like from afar, as the long view asks. */
@@ -573,6 +596,22 @@ class Renderer implements CraftlandsRenderer {
       drag: 0.4,
       blending: "additive",
     });
+    // Cookfire smoke: grey puffs that swell and thin as they climb, leaning the way the clouds drift.
+    this.smoke = createParticleEmitter(this.scene, {
+      capacity: 512,
+      seed: 23,
+      shape: { kind: "box", halfExtents: { x: 0.14, y: 0.03, z: 0.14 } },
+      speed: [0.04, 0.26],
+      lifetimeMs: [5200, 7600],
+      size: [0.26, 0.4],
+      sizeOverLife: [{ time: 0, value: 0.55 }, { time: 1, value: 2.8 }],
+      opacityOverLife: [{ time: 0, value: 0 }, { time: 0.07, value: 0.5 }, { time: 0.6, value: 0.26 }, { time: 1, value: 0 }],
+      acceleration: { x: -0.13, y: 0.36, z: -0.035 },
+      drag: 0.26,
+      blending: "normal",
+      renderOrder: 12,
+      texture: this.puff,
+    });
     this.resize(testMode ? 1280 : innerWidth, testMode ? 720 : innerHeight);
     if (!testMode) this.pool = createMeshPool(
       (result) => {
@@ -859,18 +898,25 @@ class Renderer implements CraftlandsRenderer {
     cutout.layers.enable(SHADOW_LAYER);
     this.scene.add(opaque, cutout, water);
     const torches: Vec3[] = [];
+    const fires: Fire[] = [];
     const torchId = blockByKey("torch")!.id;
+    const cookfireId = blockByKey("cookfire")!.id;
+    const furnaceId = blockByKey("furnace_lit")!.id;
     // Each small light in the chunk gets a glow: four corners of a card that the shader turns to the eye.
     const glow: number[] = [];
     const blocks = chunk.blocks;
     for (let index = 0; index < blocks.length; index += 1) {
       const id = blocks[index]!;
       const spec = HALO_BY_ID[id];
-      if (spec === undefined) continue;
+      if (spec === undefined && id !== furnaceId) continue;
       const lx = index % CHUNK; const lz = Math.floor(index / CHUNK) % CHUNK; const y = Math.floor(index / (CHUNK * CHUNK));
+      // A furnace at work smokes from its top, if nothing is set on it.
+      if (id === furnaceId) { const fx = cx * CHUNK + lx; const fz = cz * CHUNK + lz; if (this.world.get(fx, y + 1, fz) === 0) fires.push({ x: fx + 0.5, y: y + 1.05, z: fz + 0.5, open: this.world.skyLight(fx, y + 1, fz) >= 15 }); }
+      if (spec === undefined) continue;
       if (id === torchId) torches.push({ x: cx * CHUNK + lx + 0.5, y: y + 0.85, z: cz * CHUNK + lz + 0.5 });
       // A light walled in on every side shows nothing: no card for it.
       const wx = cx * CHUNK + lx; const wz = cz * CHUNK + lz;
+      if (id === cookfireId) fires.push({ x: wx + 0.5, y: y + 0.55, z: wz + 0.5, open: this.world.skyLight(wx, y + 1, wz) >= 15 });
       let open = false; let sky = 0;
       for (const [dx, dy, dz] of HALO_NEIGHBOURS) { if (!this.world.definition(wx + dx, y + dy, wz + dz).opaque) { open = true; sky = Math.max(sky, this.world.skyLight(wx + dx, y + dy, wz + dz)); } }
       if (!open) continue;
@@ -905,7 +951,7 @@ class Renderer implements CraftlandsRenderer {
       halos.renderOrder = 11;
       this.scene.add(halos);
     }
-    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, halos, haloCount });
+    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, fires, halos, haloCount });
     this.coverDirty = true;
     this.chunkRebuilds += 1;
   }
@@ -1592,6 +1638,7 @@ class Renderer implements CraftlandsRenderer {
       // The sun's path leans south so east, west, north and south faces all shade differently through the day.
       this.sunPosition.set(Math.cos(theta), sunHeight, 0.36).normalize();
       const day = smoothstep(-0.1, 0.22, sunHeight);
+      this.dayLight = gloam ? 0.35 : day;
       const dusk = 1 - smoothstep(0.02, 0.4, Math.abs(sunHeight));
       const underwater = snapshot.player.eyeInWater;
       const eye = this.eye;
@@ -1810,6 +1857,19 @@ class Renderer implements CraftlandsRenderer {
       (this.handItemMaterial.uniforms["brightness"]!.value as THREE.Color).setScalar(this.handKey === "driftwing" ? Math.max(brightness, 0.8) : brightness);
       this.handArmMaterial.color.setScalar(brightness);
       this.mobs.sync(snapshot.mobs, snapshot.time, (x, y, z) => this.brightnessAt(x, y, z));
+      if (this.testMode || snapshot.time - this.smokeAt >= SMOKE_EVERY || snapshot.time < this.smokeAt) {
+        this.smokeAt = snapshot.time;
+        // Smoke takes the light it rises through: pale by day, a dim smudge by night.
+        const grey = Math.round(255 * (0.2 + 0.5 * this.dayLight));
+        let smoking = 0;
+        for (const entry of this.chunks.values()) for (const fire of entry.fires) {
+          if (Math.abs(fire.x - eye.x) > SMOKE_REACH || Math.abs(fire.z - eye.z) > SMOKE_REACH) continue;
+          smoking += 1;
+          // Under a roof only a wisp gets away before it is lost against the ceiling.
+          if (!this.testMode) this.smoke.emit(1, { position: { x: fire.x, y: fire.y, z: fire.z }, color: (grey << 16) | (grey << 8) | Math.min(255, grey + 6), seed: (this.frameCount * 11 + Math.floor(fire.x) * 17 + Math.floor(fire.z) * 29) >>> 0, ...(fire.open ? {} : { lifetimeMs: [700, 1100] as const }) });
+        }
+        this.smoking = smoking;
+      }
       if (!this.testMode && this.frameCount % 3 === 0) {
         for (const entry of this.chunks.values()) for (const torch of entry.torches) {
           if (Math.abs(torch.x - eye.x) > 24 || Math.abs(torch.z - eye.z) > 24) continue;
@@ -1886,6 +1946,7 @@ class Renderer implements CraftlandsRenderer {
       farBeacons: this.far?.beacons ?? 0,
       farGlows: this.far?.glows ?? 0,
       cloudShadow: this.lightUniforms.cloudShadow.value.x,
+      smoking: this.smoking,
       fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),
@@ -1921,6 +1982,7 @@ class Renderer implements CraftlandsRenderer {
     this.far?.dispose();
     this.far = null;
     this.coverTexture.dispose();
+    this.puff.dispose();
     this.pool?.dispose();
     this.pool = null;
     this.meshing.clear();
