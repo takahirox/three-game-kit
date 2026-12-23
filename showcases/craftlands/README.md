@@ -32,7 +32,7 @@ Open <http://127.0.0.1:4174/showcases/craftlands/index.html>. The title screen o
 | `T` or `/` | Chat and commands: `/time set day\|night`, `/gamemode creative\|survival`, `/give <item> [n]`, `/tp x y z`, `/spawn <mob>`, `/seed`, `/kill` |
 | `F3` / `F5` / `F1` | Debug overlay / cycle first-person → behind → facing camera / hide HUD |
 | `F` | Save now (the world also autosaves every 30 s of play and when quitting) |
-| **Options** (title / pause menu) | View distance, field of view, sun shadows, look sensitivity and sound volume, saved in browser storage |
+| **Options** (title / pause menu) | View distance, field of view, sun shadows, look sensitivity, sound volume, a music level of its own under it, looking up and down turned over (mouse, pad and touch alike), and view bob on or still; saved in browser storage. One more belongs to the world: whether dusk creatures are abroad in it |
 
 ### Touch (phones and tablets)
 

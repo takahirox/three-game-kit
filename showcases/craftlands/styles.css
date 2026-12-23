@@ -176,6 +176,10 @@ body.is-pad .lock-hint { display: none; }
 .btn:active { transform: translateY(1px); }
 .pause { background: #0b1518a6; backdrop-filter: blur(3px); }
 .options { background: #0b1518f8; z-index: 5; }
+/* Two columns of settings where there is room, one scrolling column where there is not. */
+.options-menu { display: grid; grid-template-columns: 1fr 1fr; width: min(700px, 94vw); max-height: calc(100vh - 120px); overflow-y: auto; }
+.options-menu > .btn { grid-column: 1 / -1; justify-self: center; width: min(340px, 100%); }
+@media (max-width: 700px) { .options-menu { grid-template-columns: 1fr; width: 290px; } }
 .options-menu .slider { position: relative; display: flex; align-items: center; justify-content: center; height: 44px; overflow: hidden; border-radius: 14px; background: #12252a; border: 1px solid var(--line); }
 .options-menu .slider::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--fill, 50%); background: #2a4a50; }
 .options-menu .slider::after { content: ""; position: absolute; top: 8px; bottom: 8px; left: calc(var(--fill, 50%) - 2px); width: 4px; border-radius: 2px; background: var(--amber); }

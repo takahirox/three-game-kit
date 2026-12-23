@@ -46,7 +46,9 @@ export interface CraftlandsHandle {
   command(text: string): void;
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
-  setOption(key: "distance" | "fov" | "sensitivity" | "volume", value: number): void;
+  setOption(key: "distance" | "fov" | "sensitivity" | "volume" | "shadows" | "music" | "invert" | "bob", value: number): void;
+  /** What the options stand at, and the level the music is being played at (0 to 1). */
+  inspectOptions(): Readonly<Record<string, number>>;
   advance(seconds: number): number;
   loadScenario(id: Scenario): void;
   setTimeOfDay(fraction: number): void;
@@ -731,7 +733,7 @@ listen(document, "mousemove", ((event: MouseEvent) => {
   const cursorItem = document.querySelector<HTMLElement>("#cursor-item");
   if (cursorItem !== null && !cursorItem.hidden) { cursorItem.style.left = `${mouseX}px`; cursorItem.style.top = `${mouseY}px`; }
   const tooltip = document.querySelector<HTMLElement>("#tooltip");
-  const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".panel .slot, .panel-recipes .slot") ?? null;
+  const slot = event.target instanceof Element ? event.target.closest<HTMLElement>(".panel .slot, .panel-recipes .slot") : null;
   hoverSlot = slot?.dataset["container"] === undefined ? null : slot;
   if (tooltip !== null) {
     const key = slot?.dataset["key"] ?? "";
@@ -766,7 +768,7 @@ listen(document, "mousemove", ((event: MouseEvent) => {
   if (!pointerLocked() && mode === "normal") return;
   if (uiCaptured() || touchMode) return;
   const sensitivity = 0.0022 * options.sensitivity / 100;
-  game?.look(-event.movementX * sensitivity, -event.movementY * sensitivity);
+  game?.look(-event.movementX * sensitivity, -event.movementY * sensitivity * (options.invert >= 1 ? -1 : 1));
 }) as EventListener);
 listen(document, "mousedown", ((event: MouseEvent) => {
   unlockAudio();
@@ -869,11 +871,13 @@ let musicVoice: { stop(): void; setVolume(volume: number): void; readonly stoppe
 let musicPlaying = "music.calm";
 let musicWanted = "music.calm";
 let musicFade = 1;
+/** The music's own level, under the master sound level. */
+let musicVolume = 1;
 
 function startMusic(): void {
   if (audio === null || !audioUnlocked || clipCount === 0 || (musicVoice !== null && !musicVoice.stopped)) return;
   musicPlaying = musicWanted;
-  const outcome = audio.playMusic(musicPlaying, { volume: 0.5 * soundVolume * musicFade });
+  const outcome = audio.playMusic(musicPlaying, { volume: 0.5 * soundVolume * musicVolume * musicFade });
   musicVoice = outcome.ok ? outcome.value : null;
 }
 
@@ -885,7 +889,7 @@ function updateMusic(realm: string, seconds: number): void {
     musicFade = Math.max(0, musicFade - seconds / 1.5);
     if (musicFade === 0) { musicVoice.stop(); musicVoice = null; startMusic(); }
   } else musicFade = Math.min(1, musicFade + seconds / 1.5);
-  musicVoice?.setVolume(0.5 * soundVolume * musicFade);
+  musicVoice?.setVolume(0.5 * soundVolume * musicVolume * musicFade);
 }
 
 let rainVoice: { stop(): void; setVolume(volume: number): void; readonly stopped: boolean } | null = null;
@@ -1150,9 +1154,12 @@ function updateListener(snapshot: CraftlandsSnapshot): void {
 
 // --- Options (persisted per browser) -------------------------------------------------------
 
-interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; }
+interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; music: number; invert: number; bob: number; }
+const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "music", "invert", "bob"] as const;
+/** Settings that are a switch, not an amount, and what each position is called. */
+const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"] };
 const OPTIONS_KEY = "craftlands:options";
-const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1 };
+const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1, music: 100, invert: 0, bob: 1 };
 
 function loadOptions(): void {
   if (mode === "test") return;
@@ -1160,7 +1167,7 @@ function loadOptions(): void {
     const raw = localStorage.getItem(OPTIONS_KEY);
     if (raw === null) return;
     const parsed = JSON.parse(raw) as Partial<Record<keyof Options, unknown>>;
-    for (const key of ["distance", "fov", "sensitivity", "volume", "shadows"] as const) { const value = Number(parsed[key]); if (Number.isFinite(value)) options[key] = value; }
+    for (const key of OPTION_KEYS) { if (parsed[key] === undefined || parsed[key] === null) continue; const value = Number(parsed[key]); if (Number.isFinite(value)) options[key] = value; }
   } catch { /* ignored */ }
 }
 
@@ -1175,14 +1182,17 @@ function saveOptions(): void {
 
 function applyOptions(): void {
   soundVolume = options.volume / 100;
+  musicVolume = options.music / 100;
   renderer?.setBaseFov(options.fov);
+  renderer?.setViewBob(options.bob >= 1);
   renderer?.setShadows(options.shadows >= 1);
   if (game !== null && game.inspectWorld().simulationDistance !== options.distance) game.setSimulationDistance(options.distance);
   for (const input of document.querySelectorAll<HTMLInputElement>("input[data-option]")) {
     const key = input.dataset["option"] as keyof Options;
     input.value = String(options[key]);
     const label = document.querySelector<HTMLElement>(`[data-option-value="${key}"]`);
-    if (label !== null) label.textContent = key === "shadows" ? (options.shadows >= 1 ? "on" : "off") : String(options[key]);
+    const names = SWITCHES[key];
+    if (label !== null) label.textContent = names !== undefined ? names[options[key] >= 1 ? 1 : 0] : String(options[key]);
     const fill = (options[key] - Number(input.min)) / (Number(input.max) - Number(input.min));
     input.parentElement?.style.setProperty("--fill", `${Math.round(fill * 100)}%`);
   }
@@ -1269,7 +1279,7 @@ function boot(): void {
       press: (action) => bound.press(action),
       setMove: (x, z) => bound.setMove(x, z),
       setHeld: (patch) => bound.setHeld(patch),
-      look: (yaw, pitch) => bound.look(yaw, pitch),
+      look: (yaw, pitch) => bound.look(yaw, options.invert >= 1 ? -pitch : pitch),
       sensitivity: () => options.sensitivity / 100,
       back: () => {
         const optionsScreen = document.querySelector<HTMLElement>("#options");
@@ -1288,7 +1298,7 @@ function boot(): void {
       press: (action) => { bound.press(action); stepTestFrame(); },
       setMove: (x, z) => bound.setMove(x, z),
       setHeld: (patch) => { bound.setHeld(patch); stepTestFrame(); },
-      look: (yaw, pitch) => bound.look(yaw, pitch),
+      look: (yaw, pitch) => bound.look(yaw, options.invert >= 1 ? -pitch : pitch),
       sensitivity: () => options.sensitivity / 100,
       onGesture: () => unlockAudio(),
     });
@@ -1356,6 +1366,7 @@ const handle: CraftlandsHandle = Object.freeze({
   give(key: string, count: number, damage?: number) { game?.give(key, count, damage); },
   setMode(next: GameMode) { game?.setMode(next); },
   setOption(key: keyof Options, value: number) { options[key] = value; applyOptions(); stepTestFrame(); },
+  inspectOptions() { return Object.freeze({ ...options, musicLevel: 0.5 * soundVolume * musicVolume }); },
   advance(seconds: number) { padControls?.poll(seconds); const steps = game?.advance(seconds) ?? 0; renderNow(); return steps; },
   loadScenario(id: Scenario) { game?.loadScenario(id); game?.advance(1 / 60); renderNow(); },
   setTimeOfDay(fraction: number) { game?.setTimeOfDay(fraction); game?.advance(1 / 60); renderNow(); },

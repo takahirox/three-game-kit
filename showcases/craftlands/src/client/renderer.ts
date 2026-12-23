@@ -42,6 +42,9 @@ export interface CraftlandsRendererInspection {
   /** Whether the air has lights adrift in it: the Gloam's motes, or fireflies over the Reedmire by night (and how thick they are). */
   /** 0 to 1: how strongly a rainbow stands in the sky opposite the sun. */
   readonly rainbow: number;
+  /** Whether the view sways with the wayfarer's step, and where the camera stands. */
+  readonly viewBob: boolean;
+  readonly cameraY: number;
   readonly motes: boolean;
   readonly fireflies: number;
   readonly workerMeshes: number;
@@ -71,6 +74,7 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   resize(width?: number, height?: number): void;
   setRenderDistance(chunks: number): void;
   setBaseFov(degrees: number): void;
+  setViewBob(on: boolean): void;
   setShadows(enabled: boolean): void;
   inspect(): CraftlandsRendererInspection;
 }
@@ -157,6 +161,7 @@ class Renderer implements CraftlandsRenderer {
   private wetSight = 0;
   private fireflies = 0;
   private wetAirAt = -1;
+  private viewBob = true;
   private rainbow = 0;
   private boltLive = false;
   private flash = 0;
@@ -604,6 +609,9 @@ class Renderer implements CraftlandsRenderer {
   setBaseFov(degrees: number): void {
     if (Number.isFinite(degrees)) this.baseFov = Math.max(30, Math.min(110, degrees));
   }
+
+  /** Whether the view and the hand sway with the wayfarer's step. */
+  setViewBob(on: boolean): void { this.viewBob = on; }
 
   private toGeometry(chunk: ChunkGeometry): THREE.BufferGeometry {
     const geometry = new THREE.BufferGeometry();
@@ -1457,12 +1465,13 @@ class Renderer implements CraftlandsRenderer {
       if (Math.abs(this.camera.fov - this.fov) > 0.01) { this.camera.fov = this.fov; this.camera.updateProjectionMatrix(); this.handCamera.fov = this.fov; this.handCamera.updateProjectionMatrix(); }
       this.bob += Math.min(1, speed / TUNING.walkSpeed) * (snapshot.player.grounded ? 0.2 : 0.04);
       this.swing = Math.max(0, this.swing - (this.testMode ? 0.5 : 0.09));
-      const bobX = Math.sin(this.bob) * 0.02;
-      const bobY = Math.abs(Math.cos(this.bob)) * 0.03;
+      const sway = this.viewBob ? 1 : 0;
+      const bobX = Math.sin(this.bob) * 0.02 * sway;
+      const bobY = Math.abs(Math.cos(this.bob)) * 0.03 * sway;
       const eat = snapshot.eating > 0 ? Math.sin(snapshot.time * 30) * 0.03 + 0.12 : 0;
       const swingAngle = Math.sin(this.swing * Math.PI) ;
       const camOffsetY = snapshot.player.hurtTicks > 0 ? Math.sin(snapshot.player.hurtTicks * 0.9) * 0.01 : 0;
-      this.camera.position.set(eye.x, eye.y + Math.abs(Math.cos(this.bob)) * 0.025 * Math.min(1, speed / TUNING.walkSpeed) + camOffsetY, eye.z);
+      this.camera.position.set(eye.x, eye.y + Math.abs(Math.cos(this.bob)) * 0.025 * Math.min(1, speed / TUNING.walkSpeed) * sway + camOffsetY, eye.z);
       this.camera.rotation.set(this.pitch, this.yaw, snapshot.player.hurtTicks > 0 ? Math.sin(snapshot.player.hurtTicks * 0.8) * 0.015 : 0);
       if (snapshot.phase === "title") {
         // Title panorama: a slow orbit above the spawn.
@@ -1580,6 +1589,8 @@ class Renderer implements CraftlandsRenderer {
       flash: this.flash,
       bolt: this.boltLive,
       rainbow: this.rainbow,
+      viewBob: this.viewBob,
+      cameraY: this.camera.position.y,
       motes: this.motes.visible,
       fireflies: this.motes.visible && this.fireflies > 0.02 ? this.fireflies : 0,
       shadows: this.shadowsEnabled,

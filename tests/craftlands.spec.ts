@@ -4975,3 +4975,61 @@ test("Craftlands rainbow: a low sun through air still wet from a shower throws a
   expect(bow.dried).toBe(0);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands options: the music has its own level, looking up and down can be turned over, and the view can be kept from swaying", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const told = await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/peace on"); game().advance(0.3);
+    const nudge = (dy: number) => { game().setLook(0, 0); game().advance(0.05); document.body.dispatchEvent(new MouseEvent("mousemove", { movementX: 0, movementY: dy, bubbles: true })); game().advance(0.05); return game().snapshot().player.pitch; };
+    const plain = nudge(60);
+    game().setOption("invert", 1);
+    const turned = nudge(60);
+    game().setOption("invert", 0);
+    // The sway of a walk, measured as how far the camera strays from the head it rides on.
+    const stroll = () => {
+      game().setLook(0, 0); game().setMove(0, -1);
+      let low = Infinity; let high = -Infinity;
+      for (let frame = 0; frame < 60; frame += 1) { game().advance(1 / 60); const lift = game().inspectRenderer()!.cameraY - game().snapshot().player.position.y; low = Math.min(low, lift); high = Math.max(high, lift); }
+      game().setMove(0, 0); game().advance(0.3);
+      return high - low;
+    };
+    const swaying = stroll();
+    game().setOption("bob", 0);
+    const still = { sway: stroll(), flag: game().inspectRenderer()!.viewBob };
+    const loud = game().inspectOptions().musicLevel;
+    game().setOption("music", 40);
+    const soft = game().inspectOptions().musicLevel;
+    game().setOption("volume", 50);
+    const softer = game().inspectOptions().musicLevel;
+    game().setOption("music", 0);
+    return { plain, turned, swaying, still, loud, soft, softer, silent: game().inspectOptions().musicLevel };
+  });
+  expect(told.plain).toBeLessThan(-0.05);
+  expect(told.turned).toBeCloseTo(-told.plain, 5);
+  expect(told.swaying).toBeGreaterThan(0.005);
+  expect(told.still.sway).toBeLessThan(1e-6);
+  expect(told.still.flag).toBe(false);
+  expect(told.loud).toBeCloseTo(0.5, 5);
+  expect(told.soft).toBeCloseTo(0.2, 5);
+  expect(told.softer).toBeCloseTo(0.1, 5);
+  expect(told.silent).toBe(0);
+
+  // The panel says the same, in words where the setting is a switch.
+  await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
+  await page.locator('[data-options="open"]:visible').first().click();
+  await expect(page.locator('[data-option-value="music"]')).toHaveText("0");
+  await expect(page.locator('[data-option-value="bob"]')).toHaveText("still");
+  await expect(page.locator('[data-option-value="invert"]')).toHaveText("as it moves");
+  const invert = page.locator('input[data-option="invert"]');
+  await invert.evaluate((input: HTMLInputElement) => { input.value = "1"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await expect(page.locator('[data-option-value="invert"]')).toHaveText("inverted");
+  expect(await page.evaluate(() => game().inspectOptions()["invert"])).toBe(1);
+  await expect(page.locator('#options [data-options="close"]')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
