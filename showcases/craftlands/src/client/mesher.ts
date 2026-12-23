@@ -75,7 +75,7 @@ class GeometryBuilder {
   indices: number[] = [];
   quadCount = 0;
 
-  quad(x: number, y: number, z: number, face: FaceSpec, uv: readonly [number, number, number, number], ao: readonly [number, number, number, number], light: readonly (readonly [number, number])[], tint: readonly [number, number, number], lower = 0, inset = 0): void {
+  quad(x: number, y: number, z: number, face: FaceSpec, uv: readonly [number, number, number, number], ao: readonly [number, number, number, number], light: readonly (readonly [number, number])[], tint: readonly [number, number, number], lower = 0, inset = 0, wet = false): void {
     const base = this.positions.length / 3;
     for (let corner = 0; corner < 4; corner += 1) {
       const offset = face.corners[corner]!;
@@ -88,7 +88,8 @@ class GeometryBuilder {
       this.normals.push(face.normal[0], face.normal[1], face.normal[2]);
       this.colors.push(tint[0], tint[1], tint[2]);
       const sample = light[corner]!;
-      this.lights.push(sample[0], sample[1], AO_LEVELS[ao[corner]!] ?? 1);
+      // A face that looks into water carries 2 over its shade, which the shader takes off again and lights with caustics.
+      this.lights.push(sample[0], sample[1], (AO_LEVELS[ao[corner]!] ?? 1) + (wet ? 2 : 0));
     }
     if (ao[0]! + ao[2]! > ao[1]! + ao[3]!) this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     else this.indices.push(base + 1, base + 2, base + 3, base + 1, base + 3, base);
@@ -529,7 +530,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       }
       const tint = snowy ? WHITE : tintFor(definition, lx, lz, x, y, z, face.tile);
       const builder = definition.opaque ? opaque : cutout;
-      builder.quad(x, y, z, face, tileUv(tile), ao, light, tint, 0, definition.key === "cactus" && face.normal[1] === 0 ? 1 / 16 : 0);
+      builder.quad(x, y, z, face, tileUv(tile), ao, light, tint, 0, definition.key === "cactus" && face.normal[1] === 0 ? 1 / 16 : 0, neighbourDefinition.fluid === "water" && face.normal[1] !== -1);
     }
   }
   return Object.freeze({ opaque: opaque.build(x0, z0), cutout: cutout.build(x0, z0), water: water.build(x0, z0) });

@@ -68,6 +68,8 @@ export interface CraftlandsRendererInspection {
   readonly cloudShadow: number;
   /** Cookfires near enough that their smoke is drawn. */
   readonly smoking: number;
+  /** Block faces in the loaded chunks that look into water, and so are lit with caustics. */
+  readonly wetFaces: number;
   /** Leaves that have let go of the crowns round the eye since the renderer was made. */
   readonly leavesShed: number;
   /** Where the haze closes, in blocks from the eye. */
@@ -204,7 +206,7 @@ function puffTexture(): THREE.DataTexture {
   texture.needsUpdate = true;
   return texture;
 }
-interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly fires: readonly Fire[]; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
+interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly fires: readonly Fire[]; readonly wet: number; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
 
 /** A small light's glow: how high in its cell it sits, how wide the glow reaches (blocks), its colour, how strong, and how much it wavers. */
 interface HaloSpec { readonly lift: number; readonly reach: number; readonly tint: readonly [number, number, number]; readonly power: number; readonly flicker: number; }
@@ -946,6 +948,9 @@ class Renderer implements CraftlandsRenderer {
     const previous = this.chunks.get(key);
     if (previous !== undefined) { this.dropChunk(previous); this.chunks.delete(key); }
     if (chunk === undefined) return;
+    // Faces that look into water (flagged by the mesher with 2 over their shade) are counted, four corners a face.
+    let wet = 0;
+    for (const lights of [meshes.opaque.lights, meshes.cutout.lights]) for (let index = 2; index < lights.length; index += 12) if (lights[index]! > 1.5) wet += 1;
     const opaque = new THREE.Mesh(this.toGeometry(meshes.opaque), this.opaqueMaterial);
     const cutout = new THREE.Mesh(this.toGeometry(meshes.cutout), this.cutoutMaterial);
     const water = new THREE.Mesh(this.toGeometry(meshes.water), this.waterMaterial);
@@ -1009,7 +1014,7 @@ class Renderer implements CraftlandsRenderer {
       halos.renderOrder = 11;
       this.scene.add(halos);
     }
-    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, fires, halos, haloCount });
+    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, fires, halos, haloCount, wet });
     this.coverDirty = true;
     this.chunkRebuilds += 1;
   }
@@ -2021,6 +2026,7 @@ class Renderer implements CraftlandsRenderer {
       farGlows: this.far?.glows ?? 0,
       cloudShadow: this.lightUniforms.cloudShadow.value.x,
       smoking: this.smoking,
+      wetFaces: [...this.chunks.values()].reduce((sum, entry) => sum + entry.wet, 0),
       leavesShed: this.shed,
       fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,

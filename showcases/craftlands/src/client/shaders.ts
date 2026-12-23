@@ -30,11 +30,14 @@ varying vec3 vColor;
 varying vec3 vLight;
 varying vec3 vNormal;
 varying vec3 vWorld;
+varying float vWet;
 uniform float time;
 void main() {
   vUv = uv;
   vColor = color;
-  vLight = light;
+  // A face that looks into water arrives with 2 added to its shade (see the mesher).
+  vWet = step(1.5, light.z);
+  vLight = vec3(light.xy, light.z - 2.0 * vWet);
   vNormal = normal;
   vec3 p = position;
   // Flames arrive flagged with a colour over 1: their tips (light.z of 1) lick about, and they are lit by themselves.
@@ -101,8 +104,20 @@ varying vec3 vColor;
 varying vec3 vLight;
 varying vec3 vNormal;
 varying vec3 vWorld;
+varying float vWet;
 
 float curve(float level) { return level * level * (0.55 + 0.45 * level); }
+
+/**
+ * The net of light the sun throws through moving water: two sets of wandering ripples, bright along the lines where
+ * they cancel. 0 between the strands, 1 on them.
+ */
+float caustic(vec2 p) {
+  vec2 a = p * 2.1 + vec2(time * 0.33, time * 0.21);
+  vec2 b = p * 2.9 - vec2(time * 0.27, -time * 0.3);
+  float wave = sin(a.x + 1.3 * sin(a.y * 1.1 + time * 0.45)) + sin(b.y + 1.2 * sin(b.x * 1.3 - time * 0.4));
+  return pow(clamp(1.0 - abs(wave) * 0.62, 0.0, 1.0), 5.0);
+}
 
 /**
  * Sun visibility from the shadow map. The lookup position snaps to the 1/16-block texel grid of the
@@ -151,6 +166,13 @@ void main() {
   float clouded = cloudShadowAt(vWorld);
   visible *= 1.0 - 0.85 * clouded;
   vec3 skyLit = (ambientColor * hemi * (1.0 - 0.16 * clouded) + sunColor * facing * visible) * sky;
+  if (vWet > 0.5) {
+    // Under water the sun arrives as a moving net, drawn on the block art's own pixel grid.
+    vec3 texel = (floor(vWorld * 16.0 + n * 0.5) + 0.5) / 16.0;
+    // It reaches deeper than the sky's even light does (the level itself, not its curve), so a bed four or five blocks down still shimmers.
+    // The water has taken the red out of it by then.
+    skyLit += vec3(0.62, 0.95, 1.0) * dot(sunColor, vec3(0.5)) * caustic(texel.xz + texel.y * vec2(0.37, 0.29)) * 0.95 * vLight.x * visible * (0.3 + 0.7 * max(n.y, 0.0));
+  }
   // Lamp light fills in where daylight is missing rather than stacking on top of it, and bright
   // surfaces roll off softly instead of clipping.
   vec3 lighting = skyLit + torchColor * block * (1.0 - 0.8 * clamp(dot(skyLit, vec3(0.3333)), 0.0, 1.0));

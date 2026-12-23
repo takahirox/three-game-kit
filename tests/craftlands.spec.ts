@@ -5671,7 +5671,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands air: cloud shadows come and go with the option, the weather and the realm; cookfires and furnaces smoke; leaves let go; water splashes and the ground is kicked up", async ({ page }) => {
+test("Craftlands air and water: cloud shadows come and go with the option, the weather and the realm; cookfires and furnaces smoke; leaves let go; wet faces are marked for caustics; water splashes and the ground is kicked up", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -5731,6 +5731,15 @@ test("Craftlands air: cloud shadows come and go with the option, the weather and
   expect(await shedOver(20)).toBe(0);
   await page.evaluate(() => { for (let dx = -5; dx <= 5; dx += 1) for (let dz = -5; dz <= 5; dz += 1) game().command(`/setblock ${40 + dx} 71 ${-168 + dz} oak_leaves`); });
   expect(await shedOver(40)).toBeGreaterThan(2);
+
+  // Caustics: faces that look into water are flagged for the shader, and no others. The basin is dry until a pool is cut in it.
+  const wetFaces = () => page.evaluate(() => { game().advance(0.1); return new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()?.wetFaces ?? -1)))); });
+  const dry = await wetFaces();
+  await page.evaluate(() => { for (const x of [34, 35]) for (const z of [-160, -159]) game().command(`/setblock ${x} 65 ${z} water`); });
+  // A 2 x 2 pool one deep: its floor (four faces up) and its eight wall faces.
+  expect(await wetFaces()).toBe(dry + 12);
+  await page.evaluate(() => { for (const x of [34, 35]) for (const z of [-160, -159]) game().command(`/setblock ${x} 65 ${z} stone`); });
+  expect(await wetFaces()).toBe(dry);
 
   // Coming down off a height raises dust, running kicks it up, and dropping into water throws spray.
   const emitted = () => page.evaluate(() => game().inspectRenderer()!.particles.emitted);
