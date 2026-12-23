@@ -436,6 +436,19 @@ test("Craftlands landmarks and weather: discovery, caches, the next-goal card an
   });
   expect(pine.column).toEqual(["pine_log", "pine_log", "pine_leaves", "pine_leaves", "air"]);
   expect(pine.skirt).toEqual(["pine_leaves", "pine_leaves", "pine_leaves", "pine_leaves"]);
+
+  // --- Deep down the slate gives way to basalt, with amber veins in it and embercaps on cave floors ---
+  const deep = await page.evaluate(() => {
+    game().command("/tp 5.5 17 -210.5"); game().advance(0.3);
+    const column = Array.from({ length: 12 }, (_, index) => game().blockAt(5, 4 + index, -211));
+    const vein = game().blockAt(5, 16, -211);
+    game().command("/tp 19.5 41 -222.5"); game().advance(0.3);
+    return { column, vein, cap: game().blockAt(19, 40, -223), floor: game().blockAt(19, 39, -223) };
+  });
+  expect(deep.vein).toBe("amber_ore");
+  expect(deep.column.filter((key) => key === "basalt").length).toBeGreaterThan(5);
+  expect(deep.cap).toBe("embercap");
+  expect(["stone", "dirt", "gravel"]).toContain(deep.floor);
   expect(pageErrors).toEqual([]);
 });
 

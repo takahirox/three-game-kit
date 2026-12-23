@@ -292,7 +292,7 @@ function lumen(px: number, py: number, noise: number): Pixel {
 type OreCut = "gem" | "nugget" | "chunk";
 
 /** Ore: slate studded with three clusters, cut as rhombic gems, round nuggets or blocky chunks. */
-function ore(px: number, py: number, noise: number, color: number, seed: number, cut: OreCut): Pixel {
+function ore(px: number, py: number, noise: number, color: number, seed: number, cut: OreCut, ground: Painter = rock, rim = 0x4a505c): Pixel {
   for (let cluster = 0; cluster < 4; cluster += 1) {
     const cx = 2 + Math.floor(hash2(cluster, 0, seed) * 12);
     const cy = 2 + Math.floor(hash2(cluster, 1, seed) * 12);
@@ -301,12 +301,40 @@ function ore(px: number, py: number, noise: number, color: number, seed: number,
     const dy = py - cy;
     const distance = cut === "gem" ? Math.abs(dx) + Math.abs(dy) : cut === "nugget" ? Math.hypot(dx, dy) : Math.max(Math.abs(dx), Math.abs(dy) * 1.3);
     if (distance > size + 1) continue;
-    if (distance > size) return solid(0x4a505c, 0.95 + noise * 0.1);
+    if (distance > size) return solid(rim, 0.95 + noise * 0.1);
     if (dx <= 0 && dy <= 0 && distance > size - 1.1) return solid(color, 1.25);
     return solid(color, 0.92 + (noise - 0.5) * 0.06 + (dx + dy > 0 ? -0.12 : 0));
   }
-  return rock(px, py, noise);
+  return ground(px, py, noise);
 }
+
+/** Basalt: dark columns split by narrow joints, each with a lit left edge. */
+function basalt(px: number, py: number, noise: number): Pixel {
+  const column = Math.floor((px + (py >> 3) * 2) / 4);
+  const x = (px + (py >> 3) * 2) % 4;
+  if (x === 3 || (py % 8 === 7 && hash2(column, py >> 3, 961) < 0.5)) return solid(0x23262e, 0.95 + noise * 0.08);
+  const tone = 0.88 + hash2(column, py >> 3, 962) * 0.22;
+  return solid(0x474d5a, tone * (x === 0 ? 1.12 : 1) + (noise - 0.5) * 0.05);
+}
+
+const EMBERCAP = sprite([
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  ".....AAAA.......",
+  "....AHAAAA......",
+  "...AAAAHAAA.....",
+  "...DDDDDDDD.....",
+  ".....SS...AAA...",
+  ".....SS..AHAAA..",
+  ".....SS..DDDDD..",
+  ".....SS...SS....",
+  "....SSS...SS....",
+  "................",
+], { A: 0xf29a2e, H: 0xffe08a, D: 0xb85a1c, S: 0xe9dcc0 }, { shade: 0.04 });
 
 function cracks(stage: number): Painter {
   // Ten random walks from near the centre; stage s reveals walks 0..s, each a little longer than the last.
@@ -1191,6 +1219,10 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     const value = Math.max(0, Math.min(255, (lit + needle + (hash2(tuft.id, 2, 951) - 0.5) * 0.12 + (noise - 0.5) * 0.04) * 255));
     return [value, value, value, 255];
   },
+  [TILE.basalt]: basalt,
+  [TILE.basaltBricks]: (px, py, noise) => dressed(px, py, noise, 0x4d5361),
+  [TILE.amberOre]: (px, py, noise) => ore(px, py, noise, 0xf2a23a, 29, "gem", basalt, 0x1c1f26),
+  [TILE.embercap]: EMBERCAP,
   [TILE.glowstone]: lumen,
   [TILE.bookshelf]: overlay((px, py, noise) => planks(px, py, noise, 0x9a6c3e), BOOKS),
   [TILE.ice]: ice,
@@ -1480,6 +1512,24 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     ".....GGGGGG.....",
     "................",
   ], { G: 0xb0b0b0, W: 0x3f76e4 }),
+  [ITEM_TILE.emberStew]: item([
+    "................",
+    "................",
+    "................",
+    "................",
+    "....EeEEeEEE....",
+    "...BEEeEEhEEB...",
+    "...BBBBBBBBBB...",
+    "....BBBBBBBB....",
+    ".....BBBBBB.....",
+    "......BBBB......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ], { B: 0x8b6a3e, E: 0xd9822e, e: 0xb85a1c, h: 0xffe08a }),
   [ITEM_TILE.berryTart]: item([
     "................",
     "................",

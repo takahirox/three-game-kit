@@ -364,8 +364,12 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
     const x = x0 + lx;
     const z = z0 + lz;
     const biome = chunk.biomes[lz * CHUNK + lx] ?? BIOME.plains;
+    // Things that give off light are drawn at least as bright as their own glow, so an embercap or an
+    // amber vein shows in the dark rather than only lighting what is around it.
+    const glow = definition.light > 0 ? Math.min(15, definition.light + 6) / 15 : 0;
     if (definition.shape === "cross") {
-      cutout.cross(x, y, z, tileUv(definition.tiles.top), blockLightSample(world, x, y, z), tintFor(definition, lx, lz, x, y, z, "top"));
+      const sampled = blockLightSample(world, x, y, z);
+      cutout.cross(x, y, z, tileUv(definition.tiles.top), glow > sampled[1] ? [sampled[0], glow] : sampled, tintFor(definition, lx, lz, x, y, z, "top"));
       continue;
     }
     if (definition.shape === "torch") {
@@ -436,7 +440,8 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       for (let corner = 0; corner < 4; corner += 1) {
         const spec = face.ao[corner]!;
         ao[corner] = vertexAo(world, x, y, z, spec[0], spec[1]);
-        light.push(vertexLight(world, x, y, z, face.normal, spec[0], spec[1]));
+        const sampled = vertexLight(world, x, y, z, face.normal, spec[0], spec[1]);
+        light.push(glow > sampled[1] ? [sampled[0], glow] : sampled);
       }
       let tile = face.tile === "top" ? definition.tiles.top : face.tile === "bottom" ? definition.tiles.bottom : face.tile === "front" ? definition.tiles.front : definition.tiles.side;
       if (snowy) tile = face.tile === "top" ? TILE.snow : face.tile === "bottom" ? TILE.dirt : TILE.grassSideSnow;

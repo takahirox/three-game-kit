@@ -3,7 +3,7 @@
  * (seed, x, z) so any runtime — browser or a future authoritative server — generates identical chunks.
  */
 import {
-  AIR, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
+  AIR, AMBER_ORE, BASALT, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
 } from "./blocks.js";
 import { fbm2, hash2, hash3, valueNoise3 } from "./noise.js";
 import { STRUCTURE_CELL, planStructure, stampStructure, structureCovers, structureLoot, type LootStack, type Structure, type StructureKind } from "./structures.js";
@@ -173,8 +173,10 @@ export class TerrainGenerator {
       const sandy = biome === BIOME.desert || biome === BIOME.beach || (biome === BIOME.ocean && height > SEA_LEVEL - 6) || (biome === BIOME.river && height >= SEA_LEVEL - 3);
       const rocky = biome === BIOME.mountains && height > SEA_LEVEL + 26;
       const surfaceDepth = 3 + Math.floor(hash2(x, z, seed + 3) * 2);
+      // The deep rock is basalt, meeting the slate above along a ragged line.
+      const basaltTop = 16 + Math.floor(hash2(x >> 2, z >> 2, seed + 41) * 4) + (hash2(x, z, seed + 42) < 0.5 ? 1 : 0);
       for (let y = 0; y <= height; y += 1) {
-        let id = STONE;
+        let id = y < basaltTop && y < height - surfaceDepth ? BASALT : STONE;
         if (y <= 1 + Math.floor(hash3(x, y, z, seed + 1) * 3) && y < 5) id = BEDROCK;
         else if (y === height) id = rocky ? STONE : sandy ? SAND : biome === BIOME.snowy ? GRASS : biome === BIOME.ocean ? (hash2(x, z, seed + 5) < 0.3 ? GRAVEL : hash2(x, z, seed + 6) < 0.15 ? CLAY : DIRT) : GRASS;
         else if (y >= height - surfaceDepth) id = rocky ? STONE : sandy ? (y < height - 2 ? SANDSTONE : SAND) : DIRT;
@@ -197,12 +199,35 @@ export class TerrainGenerator {
       if (biome === BIOME.snowy && height > SEA_LEVEL && height + 1 < HEIGHT && blocks[chunkIndex(lx, height + 1, lz)] === AIR) blocks[chunkIndex(lx, height + 1, lz)] = SNOW_LAYER;
     }
     this.placeOres(cx, cz, blocks);
+    this.growEmbercaps(cx, cz, blocks, biomes);
     this.decorate(cx, cz, blocks);
+  }
+
+  /** Embercaps: small glowing mushrooms that gather in patches on the floors of deep caves. */
+  private growEmbercaps(cx: number, cz: number, blocks: Uint8Array, biomes: Uint8Array): void {
+    const x0 = cx * CHUNK;
+    const z0 = cz * CHUNK;
+    void biomes;
+    for (let lz = 0; lz < CHUNK; lz += 1) for (let lx = 0; lx < CHUNK; lx += 1) {
+      const x = x0 + lx;
+      const z = z0 + lz;
+      const top = Math.min(56, this.column(x, z).height - 8);
+      let below = blocks[chunkIndex(lx, 5, lz)]!;
+      for (let y = 6; y <= top; y += 1) {
+        const index = chunkIndex(lx, y, lz);
+        const id = blocks[index]!;
+        if (id === AIR && (below === STONE || below === BASALT || below === DIRT || below === GRAVEL)) {
+          const patch = valueNoise3(x * 0.11, y * 0.11, z * 0.11, this.seed + 48) > 0.6;
+          if (hash3(x, y, z, this.seed + 47) < (patch ? 0.14 : 0.003)) blocks[index] = EMBERCAP;
+        }
+        below = id;
+      }
+    }
   }
 
   private placeOres(cx: number, cz: number, blocks: Uint8Array): void {
     const veins: readonly (readonly [id: number, attempts: number, minY: number, maxY: number, size: number, salt: number])[] = [
-      [COAL_ORE, 18, 6, 110, 10, 101], [IRON_ORE, 14, 4, 60, 6, 103], [GOLD_ORE, 3, 4, 30, 5, 107], [DIAMOND_ORE, 2, 3, 15, 4, 109],
+      [COAL_ORE, 18, 6, 110, 10, 101], [IRON_ORE, 14, 4, 60, 6, 103], [GOLD_ORE, 3, 4, 30, 5, 107], [DIAMOND_ORE, 2, 3, 15, 4, 109], [AMBER_ORE, 2, 4, 22, 4, 113],
     ];
     for (const [id, attempts, minY, maxY, size, salt] of veins) for (let attempt = 0; attempt < attempts; attempt += 1) {
       const rx = Math.floor(hash3(cx, attempt, cz, this.seed + salt) * CHUNK);
@@ -215,7 +240,7 @@ export class TerrainGenerator {
       for (let step = 0; step < count; step += 1) {
         if (x >= 0 && x < CHUNK && z >= 0 && z < CHUNK && y > 1 && y < HEIGHT) {
           const index = chunkIndex(x, y, z);
-          if (blocks[index] === STONE) blocks[index] = id;
+          if (blocks[index] === STONE || blocks[index] === BASALT) blocks[index] = id;
         }
         const roll = hash3(x, y + step * 7, z, this.seed + salt + 4);
         if (roll < 0.33) x += roll < 0.16 ? 1 : -1; else if (roll < 0.66) z += roll < 0.5 ? 1 : -1; else y += roll < 0.83 ? 1 : -1;
