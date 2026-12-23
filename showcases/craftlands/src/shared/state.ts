@@ -166,7 +166,9 @@ export interface CraftlandsSnapshot {
   readonly hasSave: boolean;
   readonly lastSaveTick: number | null;
   readonly deaths: number;
-  readonly stats: Readonly<{ readonly mined: number; readonly placed: number; readonly crafted: number; readonly kills: number; readonly minedByKey: Readonly<Record<string, number>> }>;
+  readonly stats: Readonly<{ readonly mined: number; readonly placed: number; readonly crafted: number; readonly kills: number; readonly deaths: number; readonly eaten: number; readonly minedByKey: Readonly<Record<string, number>> }>;
+  /** Kinds of creature the wayfarer has come close to, for the journal. */
+  readonly met: readonly string[];
   readonly chatLog: readonly string[];
   readonly biome: string;
   /** Which realm the wayfarer is in, and how far a stillpool has drawn them under (0 to 1) on the way to the other. */

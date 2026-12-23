@@ -62,6 +62,8 @@ const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
 const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch", delving: "track", court: "wellstone", spire: "dusk_bricks", barge: "planks" });
 
+const MOB_KIND_COUNT = Object.keys(MOB_DEFINITIONS).length;
+
 export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string; icon?: string }>[] = Object.freeze([
   // In the order a new wayfarer is nudged through them; the HUD shows the first one still open as the next goal.
   { id: "wood", title: "First Timber", description: "Bring down a tree and pocket the log", item: "oak_log" },
@@ -338,6 +340,7 @@ type SaveShape = Readonly<{
   readonly stats: Readonly<{ mined: number; placed: number; crafted: number; kills: number; deaths: number; eaten?: number; minedByKey: Readonly<Record<string, number>> }>;
   readonly unlocked?: SaveValue;
   readonly discovered?: SaveValue;
+  readonly met?: SaveValue;
   readonly timeTicks: number;
   readonly weather?: SaveValue;
   readonly armor?: SaveValue;
@@ -482,6 +485,9 @@ class Game implements CraftlandsGame {
   private toast: Readonly<{ title: string; description: string; item: string; label: string; until: number }> | null = null;
   /** Structure cells whose landmark the wayfarer has already come across. */
   private readonly discovered = new Set<string>();
+  /** Kinds of creature met so far: the journal keeps a note on each. */
+  private readonly met = new Set<MobKind>();
+  private metList: readonly string[] = Object.freeze([]);
   /** Where the wayfarer last fell in survival, until they walk back to it. */
   private lastFall: Vec3 | null = null;
   /** The stillpool in the Gloam the wayfarer last came or went by: the way home from there. */
@@ -648,6 +654,7 @@ class Game implements CraftlandsGame {
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
+      met: [...this.met],
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
       peaceful: this.peaceful,
@@ -791,6 +798,9 @@ class Game implements CraftlandsGame {
     if (Array.isArray(data.unlocked)) for (const id of data.unlocked) if (typeof id === "string") this.unlocked.add(id);
     this.discovered.clear();
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
+    this.met.clear();
+    if (Array.isArray(data.met)) for (const kind of data.met) if (typeof kind === "string" && MOB_DEFINITIONS[kind as MobKind] !== undefined) this.met.add(kind as MobKind);
+    this.metList = Object.freeze([...this.met]);
     this.peaceful = data.peaceful === true;
     const star = data.daybreak;
     this.daybreak = Array.isArray(star) && star.length === 3 && star.every((value) => typeof value === "number" && Number.isFinite(value)) ? vec3(star[0] as number, star[1] as number, star[2] as number) : null;
@@ -864,6 +874,8 @@ class Game implements CraftlandsGame {
     this.stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} };
     this.unlocked.clear();
     this.discovered.clear();
+    this.met.clear();
+    this.metList = Object.freeze([]);
     this.lastFall = null;
     this.wayBack = null;
     this.peaceful = false;
@@ -1093,6 +1105,7 @@ class Game implements CraftlandsGame {
     } else { this.miningProgress = 0; this.eating = 0; }
     this.stepItems(tick);
     this.stepMobs(tick);
+    if (tick % 20 === 0) this.noteCreatures();
     this.stepQuills(tick);
     this.stepBobber(tick);
     this.stepKegs(tick);
@@ -2880,6 +2893,20 @@ class Game implements CraftlandsGame {
 
   // --- Mobs -----------------------------------------------------------------------------
 
+  /** A creature within a dozen blocks, alive, is one the wayfarer has met: the journal takes a note of its kind. */
+  private noteCreatures(): void {
+    if (this.met.size === MOB_KIND_COUNT) return;
+    const at = this.player.position;
+    for (const mob of this.mobs) {
+      if (this.met.has(mob.kind) || mob.deadTicks > 0) continue;
+      if (Math.abs(mob.position.x - at.x) > 12 || Math.abs(mob.position.z - at.z) > 12 || Math.abs(mob.position.y - at.y) > 8) continue;
+      this.met.add(mob.kind);
+      this.metList = Object.freeze([...this.met]);
+      this.dirtySinceSave = true;
+      this.emit("creature-met", mob.kind, this.met.size);
+    }
+  }
+
   private stepMobs(tick: number): void {
     const daylight = this.daylight();
     const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, squalls: this.daybreak !== null ? "still" as const : this.kindling !== null ? "gale" as const : "wild" as const, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null, sneaking: this.player.sneaking }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump, pitch: this.player.pitch } };
@@ -4592,7 +4619,8 @@ class Game implements CraftlandsGame {
       hasSave: this.hasSave,
       lastSaveTick: this.lastSaveTick,
       deaths: this.stats.deaths,
-      stats: Object.freeze({ mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, minedByKey: Object.freeze({ ...this.stats.minedByKey }) }),
+      stats: Object.freeze({ mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: Object.freeze({ ...this.stats.minedByKey }) }),
+      met: this.metList,
       chatLog: Object.freeze([...this.chatLog]),
       biome: BIOME_NAMES[this.world.biomeAt(Math.floor(player.position.x), Math.floor(player.position.z))] ?? "Meadow",
       realm: realmAt(player.position.z),

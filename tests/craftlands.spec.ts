@@ -5172,3 +5172,55 @@ test("Craftlands glow: each small light that can be seen carries a halo, one wal
   expect(await carried("cobblestone")).toBe(0);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands journal: milestones reached, creatures met and the journey's figures, kept with the world", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // Nothing is met until it is near: a creature a dozen blocks off is noted, once, by its kind.
+  const met = await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/peace on"); game().command("/clear"); game().advance(0.5);
+    const before = [...game().snapshot().met];
+    game().setLook(0, 0); game().advance(0.05);
+    game().command("/spawn mossback"); game().command("/spawn mossback"); game().command("/spawn thornback"); game().give("oak_log", 1);
+    game().advance(1);
+    return { before, after: [...game().snapshot().met], noted: game().events().filter((event) => event.kind === "creature-met").length };
+  });
+  expect(met.before).toEqual([]);
+  expect([...met.after].sort()).toEqual(["mossback", "thornback"]);
+  expect(met.noted).toBe(2);
+
+  // The journal opens over the pause menu (J, or its button there) and Escape puts it away again.
+  await page.keyboard.press("KeyJ");
+  const journal = page.locator("#journal");
+  await expect(journal).toBeVisible();
+  await expect(page.locator("#journal-creature-count")).toHaveText("2 of 15");
+  await expect(page.locator("#journal-milestone-count")).toHaveText(/^1 of \d+$/);
+  await expect(page.locator("#journal-creatures li")).toHaveCount(15);
+  await expect(page.locator("#journal-creatures li.unmet")).toHaveCount(13);
+  await expect(page.locator("#journal-creatures li:not(.unmet) b")).toHaveText(["Mossback", "Thornback"]);
+  await expect(page.locator("#journal-creatures li:not(.unmet) span").first()).toContainText("Its treat: sungrain.");
+  await expect(page.locator("#journal-milestones li:not(.open) b")).toHaveText(["First Timber"]);
+  await expect(page.locator("#journal-stats dd").first()).toHaveText("1");
+  await page.keyboard.press("Escape");
+  await expect(journal).toBeHidden();
+  expect(await page.evaluate(() => { game().advance(0.1); return game().snapshot().phase; })).toBe("paused");
+  await page.click('[data-journal="open"]');
+  await expect(journal).toBeVisible();
+  await page.click('[data-journal="close"]');
+  await expect(journal).toBeHidden();
+
+  // What has been met is kept with the world.
+  await page.evaluate(() => { game().press("continue"); game().advance(0.2); game().press("save"); game().advance(0.2); });
+  await expect.poll(() => page.evaluate(() => { game().advance(0.1); return game().inspectSave().lastSave; })).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.1); game().press("quit"); game().advance(0.2); });
+  await page.click('.title [data-hud-action="continue"]');
+  await expect.poll(() => page.evaluate(() => { game().advance(0.1); return game().snapshot().phase; })).toBe("playing");
+  expect(await page.evaluate(() => [...game().snapshot().met].sort())).toEqual(["mossback", "thornback"]);
+  expect(pageErrors).toEqual([]);
+});

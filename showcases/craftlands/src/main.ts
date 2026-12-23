@@ -13,6 +13,8 @@ import { GLOAM_Z } from "./shared/terrain.js";
 import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
+import { MOB_DEFINITIONS, MOB_NOTES, type MobKind } from "./shared/mobs.js";
+import { MOB_TILE } from "./shared/mob-tiles.js";
 import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRendererInspection } from "./client/renderer.js";
 import { CHIME_NOTES, MILESTONES, createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
 import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory.js";
@@ -122,7 +124,7 @@ const removers: Array<() => void> = [];
 /** Blocks along each side of the wayfinder's chart. */
 const CHART_SIZE = 96;
 const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-const GAME_KEYS = new Set([...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F3", "F5"]);
+const GAME_KEYS = new Set(["KeyJ", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F3", "F5"]);
 let game: CraftlandsGame | null = null;
 let renderer: CraftlandsRenderer | null = null;
 let icons: IconPainter | null = null;
@@ -700,7 +702,8 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "KeyE") { const open = snapshot?.screen !== "none"; game?.press("inventory"); if (mode === "normal") { if (!open && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } else if (open) lockPointer(); } }
   else if (event.code === "KeyF") game?.press("save");
   else if (event.code === "KeyT" || event.code === "Slash") { if (snapshot?.phase === "playing" && snapshot.screen === "none") { requireElement<HTMLInputElement>("#chat-input").dataset["prefill"] = event.code === "Slash" ? "/" : ""; game?.press("chat"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } } }
-  else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
+  else if (event.code === "KeyJ") { if (!closeJournal()) { if (snapshot?.phase === "paused") openJournal(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } openJournal(); } } }
+  else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (closeJournal()) { /* back to the pause menu */ } else if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
   else if (event.code === "F1") game?.press("toggle-hud");
   else if (event.code === "F3") game?.press("toggle-debug");
   else if (event.code === "F5") game?.press("toggle-perspective");
@@ -1160,6 +1163,59 @@ const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "mus
 /** Settings that are a switch, not an amount, and what each position is called. */
 const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"] };
 const OPTIONS_KEY = "craftlands:options";
+/** Fills the journal from the world as it stands and shows it over the pause menu. */
+function openJournal(): void {
+  const screen = document.querySelector<HTMLElement>("#journal");
+  const snapshot = game?.snapshot();
+  if (screen === null || snapshot === undefined) return;
+  const entry = (list: HTMLElement, image: string, title: string, text: string, state: string): void => {
+    const row = document.createElement("li");
+    if (state !== "") row.className = state;
+    const slot = document.createElement("i"); slot.className = "slot"; if (image !== "") slot.style.backgroundImage = `url("${image}")`;
+    const words = document.createElement("div");
+    const name = document.createElement("b"); name.textContent = title;
+    const note = document.createElement("span"); note.textContent = text;
+    words.append(name, note); row.append(slot, words); list.append(row);
+  };
+  const milestones = requireElement<HTMLElement>("#journal-milestones");
+  milestones.replaceChildren();
+  let done = 0;
+  for (const milestone of MILESTONES) {
+    const reached = snapshot.milestones.includes(milestone.id);
+    if (reached) done += 1;
+    entry(milestones, icons?.icon(milestone.icon ?? milestone.item) ?? "", milestone.title, milestone.description, reached ? "" : "open");
+  }
+  requireElement<HTMLElement>("#journal-milestone-count").textContent = `${done} of ${MILESTONES.length}`;
+  const creatures = requireElement<HTMLElement>("#journal-creatures");
+  creatures.replaceChildren();
+  const kinds = Object.keys(MOB_NOTES) as MobKind[];
+  let met = 0;
+  for (const kind of kinds) {
+    const definition = MOB_DEFINITIONS[kind];
+    if (!snapshot.met.includes(kind)) { entry(creatures, "", "???", definition.hostile ? "Something of the dark, not yet met" : "Not yet met", "unmet"); continue; }
+    met += 1;
+    const treat = definition.favourite === null ? "" : ` Its treat: ${(itemByKey(definition.favourite)?.name ?? definition.favourite).toLowerCase()}.`;
+    entry(creatures, icons?.tile(MOB_TILE[`${kind}Face` as keyof typeof MOB_TILE]) ?? "", definition.name, MOB_NOTES[kind] + treat, "");
+  }
+  requireElement<HTMLElement>("#journal-creature-count").textContent = `${met} of ${kinds.length}`;
+  const stats = requireElement<HTMLElement>("#journal-stats");
+  stats.replaceChildren();
+  const figures: readonly (readonly [string, number | string])[] = [
+    ["Day", snapshot.day], ["Landmarks found", snapshot.discovered], ["Blocks broken", snapshot.stats.mined], ["Blocks set", snapshot.stats.placed],
+    ["Things made", snapshot.stats.crafted], ["Meals eaten", snapshot.stats.eaten], ["Creatures felled", snapshot.stats.kills], ["Times fallen", snapshot.stats.deaths],
+  ];
+  for (const [label, value] of figures) { const term = document.createElement("dt"); term.textContent = label; const figure = document.createElement("dd"); figure.textContent = String(value); stats.append(term, figure); }
+  screen.hidden = false;
+}
+
+/** Puts the journal away. Returns whether it was open. */
+function closeJournal(): boolean {
+  const screen = document.querySelector<HTMLElement>("#journal");
+  if (screen === null || screen.hidden) return false;
+  screen.hidden = true;
+  return true;
+}
+
 const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1, music: 100, invert: 0, bob: 1 };
 
 function loadOptions(): void {
@@ -1210,6 +1266,9 @@ function showWorldOptions(): void {
 }
 
 function wireOptions(): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-journal]")) {
+    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["journal"] === "open") openJournal(); else closeJournal(); }) as EventListener);
+  }
   const screen = requireElement<HTMLElement>("#options");
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-options]")) {
     listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); screen.hidden = button.dataset["options"] !== "open"; if (screen.hidden) saveOptions(); else showWorldOptions(); }) as EventListener);
@@ -1283,6 +1342,7 @@ function boot(): void {
       look: (yaw, pitch) => bound.look(yaw, options.invert >= 1 ? -pitch : pitch),
       sensitivity: () => options.sensitivity / 100,
       back: () => {
+        if (closeJournal()) return;
         const optionsScreen = document.querySelector<HTMLElement>("#options");
         if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); return; }
         const snapshot = bound.snapshot();

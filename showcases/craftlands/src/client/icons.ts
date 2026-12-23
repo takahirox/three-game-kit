@@ -11,7 +11,7 @@ import { renderBoxes, type Box } from "../shared/shapes.js";
 /** Representative meadow tints for inventory icons (the world blends them per biome). */
 const TINTS: Readonly<Record<string, readonly [number, number, number]>> = Object.freeze({ grass: [0.61, 0.82, 0.35], foliage: [0.44, 0.75, 0.29], amber: [0.93, 0.6, 0.22], pine: [0.24, 0.52, 0.44] });
 
-export interface IconPainter { readonly icon: (key: string) => string; readonly soil: () => string; }
+export interface IconPainter { readonly icon: (key: string) => string; readonly soil: () => string; /** One atlas tile, flat: a creature's face for the journal. */ readonly tile: (index: number) => string; }
 
 /** Copies one atlas tile, multiplying tinted pixels by `tint`; pixels flagged untinted keep their own colour. */
 function tileCanvas(atlas: HTMLCanvasElement, tile: number, tint: readonly [number, number, number] | null): HTMLCanvasElement {
@@ -132,6 +132,13 @@ export function createIconPainter(atlas: HTMLCanvasElement): IconPainter {
       else if (item !== undefined) url = paintFlat(atlas, item.tile, null);
       else url = "";
       cache.set(key, url);
+      return url;
+    },
+    tile(index: number): string {
+      const cached = cache.get(`__tile${index}`);
+      if (cached !== undefined) return cached;
+      const url = paintFlat(atlas, index, null);
+      cache.set(`__tile${index}`, url);
       return url;
     },
     soil(): string {

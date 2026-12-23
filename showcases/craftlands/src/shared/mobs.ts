@@ -40,6 +40,25 @@ export interface MobDefinition {
   readonly boss: boolean;
 }
 
+/** What a wayfarer's journal says of each creature once they have met one, in the order the journal lists them. */
+export const MOB_NOTES: Readonly<Record<MobKind, string>> = Object.freeze({
+  mossback: "Grazes the meadows under a shell of living moss. Slow and mild.",
+  snuffler: "A quick striped burrower with its nose always down. One won over with dewberries will keep at heel.",
+  tuftram: "Shaggy, horned and hill-bred. Shears take its fleece without harm, and it grows back.",
+  pipwing: "A small crested ground bird that flutters down from heights rather than fall.",
+  loper: "Long-legged and proud. A patient hand makes a mount of it.",
+  finlet: "Shoals in rivers and shallow seas, silver with an amber back. Takes a baited line.",
+  stiltwader: "Stands in the Reedmire's shallows on legs like reeds. Shy of a careless step: go softly.",
+  paddleback: "A lone shell rowing the deep sea bed. It will tow a swimmer a while, and share its air.",
+  peddler: "Walks between the hamlets under a pack taller than its hat, with things to trade.",
+  gloomkin: "Comes out when the light goes, closes in and swipes. Withers in the open day.",
+  thornback: "Bark-skinned. Holds its range and flings quills; withers in the open day.",
+  sporecap: "A walking mushroom that swells when it is close, and then bursts. What stood near it is gone too.",
+  stonewake: "What a wake idol is an idol of. Roused, it is the size of a doorway and does not tire.",
+  driftling: "A soft bell hanging in the Gloam's air, trailing ribbons. Mild, and good company.",
+  squall: "A dark ray of the Gloam's air, fast and low. It knocks things off edges.",
+});
+
 /** Ticks a newborn takes to grow up, a fed adult stays fond, and a parent rests before pairing again. */
 export const YOUNG_TICKS = 14400;
 export const FOND_TICKS = 900;
