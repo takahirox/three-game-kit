@@ -9,7 +9,8 @@ import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
 import { TUNING } from "../shared/state.js";
 import type { Vec3, World } from "../shared/world.js";
 import { ATLAS_SIZE, paintAtlas, tileUv } from "./atlas.js";
-import { meshChunk, type ChunkGeometry, hasModel, meshBlockModel } from "./mesher.js";
+import { meshChunk, type ChunkGeometry, type ChunkMeshes, hasModel, meshBlockModel } from "./mesher.js";
+import { createMeshPool, type MeshPool } from "./mesh-pool.js";
 import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
 import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
@@ -33,6 +34,9 @@ export interface CraftlandsRendererInspection {
   readonly chunks: number;
   readonly chunkRebuilds: number;
   readonly dirtyChunks: number;
+  /** Whether streaming chunks are meshed off the main thread, and how many have been so far. */
+  readonly meshWorkers: boolean;
+  readonly workerMeshes: number;
   readonly renderDistance: number;
   readonly particles: Readonly<{ readonly active: number; readonly emitted: number; readonly capacity: number }>;
   readonly mobModels: number;
@@ -108,6 +112,11 @@ class Renderer implements CraftlandsRenderer {
   private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number } };
   private readonly skyDome: THREE.Mesh;
   private readonly skyMaterial: THREE.ShaderMaterial;
+  /** Worker pool for streaming chunks (absent in test mode, where meshing stays inline and deterministic). */
+  private pool: MeshPool | null = null;
+  private readonly meshing = new Set<string>();
+  private readonly meshVersion = new Map<string, number>();
+  private workerMeshes = 0;
   private readonly clouds: THREE.Mesh;
   private readonly precipitation: THREE.Mesh;
   private readonly precipitationMaterial: THREE.ShaderMaterial;
@@ -348,6 +357,21 @@ class Renderer implements CraftlandsRenderer {
       blending: "additive",
     });
     this.resize(testMode ? 1280 : innerWidth, testMode ? 720 : innerHeight);
+    if (!testMode) this.pool = createMeshPool(
+      (result) => {
+        this.meshing.delete(result.key);
+        // A result for a chunk that has since been unloaded, or meshed again inline, is dropped.
+        if (this.isDisposed || this.meshVersion.get(result.key) !== result.version) return;
+        this.applyMeshes(result.key, result.meshes);
+        this.workerMeshes += 1;
+      },
+      () => {
+        // A dead worker hands everything it held back to the inline mesher.
+        for (const key of this.meshing) this.dirty.add(key);
+        this.meshing.clear();
+        this.pool = null;
+      },
+    );
   }
 
   private geo<T extends THREE.BufferGeometry>(geometry: T): T { this.geometries.push(geometry); return geometry; }
@@ -421,10 +445,11 @@ class Renderer implements CraftlandsRenderer {
     for (const entry of this.chunks.values()) this.dropChunk(entry);
     this.chunks.clear();
     this.dirty.clear();
+    this.meshVersion.clear();
     this.world = world;
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
-      if (kind === "unloaded") { const entry = this.chunks.get(key); if (entry !== undefined) { this.dropChunk(entry); this.chunks.delete(key); } this.dirty.delete(key); return; }
+      if (kind === "unloaded") { const entry = this.chunks.get(key); if (entry !== undefined) { this.dropChunk(entry); this.chunks.delete(key); } this.dirty.delete(key); this.meshVersion.delete(key); return; }
       this.dirty.add(key);
     });
     for (const chunk of world.loadedChunks()) this.dirty.add(chunkKey(chunk.cx, chunk.cz));
@@ -462,10 +487,20 @@ class Renderer implements CraftlandsRenderer {
     const [cx, cz] = key.split(",").map(Number) as [number, number];
     const chunk = this.world.chunkAt(cx, cz);
     this.dirty.delete(key);
+    // Whatever a worker is still building for this chunk is now out of date.
+    this.meshVersion.set(key, (this.meshVersion.get(key) ?? 0) + 1);
+    if (chunk === undefined) { const previous = this.chunks.get(key); if (previous !== undefined) { this.dropChunk(previous); this.chunks.delete(key); } return; }
+    this.applyMeshes(key, meshChunk(this.world, chunk, tileUv));
+  }
+
+  /** Swaps a chunk's meshes for freshly built geometry, from the inline mesher or a worker. */
+  private applyMeshes(key: string, meshes: ChunkMeshes): void {
+    if (this.world === null || this.isDisposed) return;
+    const [cx, cz] = key.split(",").map(Number) as [number, number];
+    const chunk = this.world.chunkAt(cx, cz);
     const previous = this.chunks.get(key);
     if (previous !== undefined) { this.dropChunk(previous); this.chunks.delete(key); }
     if (chunk === undefined) return;
-    const meshes = meshChunk(this.world, chunk, tileUv);
     const opaque = new THREE.Mesh(this.toGeometry(meshes.opaque), this.opaqueMaterial);
     const cutout = new THREE.Mesh(this.toGeometry(meshes.cutout), this.cutoutMaterial);
     const water = new THREE.Mesh(this.toGeometry(meshes.water), this.waterMaterial);
@@ -493,7 +528,21 @@ class Renderer implements CraftlandsRenderer {
     });
     let count = 0;
     for (const key of keys) {
-      if (count >= limit) break;
+      if (this.meshing.has(key)) continue;
+      if (this.pool !== null && this.world !== null) {
+        // Streaming chunks are built by the workers. An edit beside the wayfarer rebuilds inline so a
+        // broken or placed block never lags a frame behind the hand.
+        const [cx, cz] = key.split(",").map(Number) as [number, number];
+        const beside = Math.max(Math.abs(cx - ecx), Math.abs(cz - ecz)) <= 1 && this.chunks.has(key);
+        if (!beside) {
+          if (this.pool.free <= 0) continue;
+          const version = (this.meshVersion.get(key) ?? 0) + 1;
+          this.meshVersion.set(key, version);
+          if (this.pool.submit(this.world, cx, cz, key, version)) { this.meshing.add(key); this.dirty.delete(key); }
+          continue;
+        }
+      }
+      if (count >= limit) continue;
       this.rebuildChunk(key);
       count += 1;
     }
@@ -922,7 +971,9 @@ class Renderer implements CraftlandsRenderer {
       shadows: this.shadowsEnabled,
       chunks: this.chunks.size,
       chunkRebuilds: this.chunkRebuilds,
-      dirtyChunks: this.dirty.size,
+      dirtyChunks: this.dirty.size + this.meshing.size,
+      meshWorkers: this.pool !== null,
+      workerMeshes: this.workerMeshes,
       renderDistance: this.renderDistance,
       particles: Object.freeze({ active: particles.activeParticleCount, emitted: particles.emittedParticleCount, capacity: particles.capacity }),
       mobModels: this.mobs.inspect().models,
@@ -945,6 +996,9 @@ class Renderer implements CraftlandsRenderer {
     for (const entry of this.chunks.values()) this.dropChunk(entry);
     this.chunks.clear();
     this.dirty.clear();
+    this.pool?.dispose();
+    this.pool = null;
+    this.meshing.clear();
     for (const entry of this.items.values()) this.dropItem(entry);
     this.items.clear();
     for (const mesh of this.quills.values()) this.scene.remove(mesh);

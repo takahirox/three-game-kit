@@ -470,6 +470,19 @@ test("Craftlands liquids: flows thin out, dry up, well up and set", async ({ pag
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands streams chunks through meshing workers outside test mode", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  expect(await page.evaluate(() => window.__CRAFTLANDS__!.mode)).toBe("normal");
+  await page.click('[data-hud-action="start"]');
+  // Every chunk in view arrives from the pool: nothing is left dirty and the scene has geometry.
+  await expect.poll(() => page.evaluate(() => { const renderer = window.__CRAFTLANDS__!.inspectRenderer()!; return renderer.meshWorkers && renderer.workerMeshes > 20 && renderer.dirtyChunks === 0 && renderer.triangles > 10_000; }), { timeout: 60_000 }).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
 

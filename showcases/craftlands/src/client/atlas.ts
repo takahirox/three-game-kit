@@ -9,9 +9,9 @@ import { ITEM_TILE } from "../shared/items.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 import { hash2 } from "../shared/noise.js";
 
-export const TILE_SIZE = 16;
-export const TILES_PER_ROW = 16;
-export const ATLAS_SIZE = TILE_SIZE * TILES_PER_ROW;
+import { ATLAS_SIZE, TILES_PER_ROW, TILE_SIZE, tileUv } from "./tile-uv.js";
+
+export { ATLAS_SIZE, TILES_PER_ROW, TILE_SIZE, tileUv };
 
 type Pixel = readonly [number, number, number, number];
 type Painter = (px: number, py: number, noise: number) => Pixel;
@@ -1521,19 +1521,6 @@ export function paintAtlas(canvas: HTMLCanvasElement): HTMLCanvasElement {
   }
   context.putImageData(image, 0, 0);
   return canvas;
-}
-
-/** UV rectangle for a tile with a half-texel inset so nearest sampling never bleeds into neighbours. */
-export function tileUv(tile: number): readonly [u0: number, v0: number, u1: number, v1: number] {
-  const inset = 0.5 / ATLAS_SIZE;
-  const column = tile % TILES_PER_ROW;
-  const row = Math.floor(tile / TILES_PER_ROW);
-  const u0 = column / TILES_PER_ROW + inset;
-  const u1 = (column + 1) / TILES_PER_ROW - inset;
-  // Canvas rows grow downward while UV v grows upward.
-  const v1 = 1 - row / TILES_PER_ROW - inset;
-  const v0 = 1 - (row + 1) / TILES_PER_ROW + inset;
-  return [u0, v0, u1, v1];
 }
 
 /** Pixel rectangle of a tile inside the atlas canvas, for 2D icon drawing. */
