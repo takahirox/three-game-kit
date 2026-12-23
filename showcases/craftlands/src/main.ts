@@ -103,6 +103,8 @@ let mouseX = 0;
 let mouseY = 0;
 /** Intentional pointer-lock exits (inventory, chat) must not read as the user pressing Esc. */
 let suppressPauseUntil = 0;
+/** The screen the HUD last saw open, to tell a panel opening from one that is merely still open. */
+let screenSeen = "none";
 
 function statusLine(snapshot: CraftlandsSnapshot): string {
   if (snapshot.phase === "title") return "Craftlands · choose New World, then click the world to look around";
@@ -495,7 +497,9 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const signOpen = snapshot.phase === "playing" && snapshot.screen === "sign";
       if (signForm.hidden === signOpen) { signForm.hidden = !signOpen; if (signOpen) { signInput.value = (snapshot.writing?.lines ?? []).join("\n"); signInput.focus(); signInput.setSelectionRange(signInput.value.length, signInput.value.length); } }
       // A panel opened from the world (a workbench, a chest, a signpost) needs the pointer back.
-      if (mode === "normal" && snapshot.phase === "playing" && snapshot.screen !== "none" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); }
+      // Only as the panel opens: a key that closes one locks the pointer a beat before the game reports the panel gone.
+      if (mode === "normal" && snapshot.phase === "playing" && snapshot.screen !== "none" && screenSeen === "none" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); }
+      screenSeen = snapshot.phase === "playing" ? snapshot.screen : "none";
       const chatText = snapshot.chatLog.join("\n");
       if (chatText !== lastChat) { lastChat = chatText; chatLog.replaceChildren(...snapshot.chatLog.map((line) => { const div = document.createElement("div"); div.textContent = line; return div; })); }
       debug.hidden = !snapshot.debug || snapshot.phase !== "playing";
