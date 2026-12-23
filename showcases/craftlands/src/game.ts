@@ -310,6 +310,7 @@ type SaveShape = Readonly<{
   readonly armor?: SaveValue;
   readonly lastFall?: SaveValue;
   readonly wayBack?: SaveValue;
+  readonly peaceful?: SaveValue;
   readonly skiffs?: SaveValue;
   readonly trundles?: SaveValue;
   readonly kegs?: SaveValue;
@@ -449,6 +450,8 @@ class Game implements CraftlandsGame {
   private lastFall: Vec3 | null = null;
   /** The stillpool in the Gloam the wayfarer last came or went by: the way home from there. */
   private wayBack: Vec3 | null = null;
+  /** Set with /peace: nothing hostile comes of its own accord, and what was abroad is gone. */
+  private peaceful = false;
   private waymarks: readonly Waymark[] = Object.freeze([]);
   private waymarkTick = -1;
   private hasSave = false;
@@ -601,6 +604,7 @@ class Game implements CraftlandsGame {
       discovered: [...this.discovered],
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
+      peaceful: this.peaceful,
       timeTicks: this.timeTicks,
       weather: { kind: this.weatherKind, timer: this.weatherTimer, index: this.weatherIndex },
       playTicks: this.playTicks,
@@ -740,6 +744,7 @@ class Game implements CraftlandsGame {
     if (Array.isArray(data.unlocked)) for (const id of data.unlocked) if (typeof id === "string") this.unlocked.add(id);
     this.discovered.clear();
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
+    this.peaceful = data.peaceful === true;
     const back = data.wayBack;
     this.wayBack = Array.isArray(back) && back.length === 3 && back.every((value) => typeof value === "number" && Number.isFinite(value)) ? vec3(back[0] as number, back[1] as number, back[2] as number) : null;
     const fall = data.lastFall;
@@ -809,6 +814,7 @@ class Game implements CraftlandsGame {
     this.discovered.clear();
     this.lastFall = null;
     this.wayBack = null;
+    this.peaceful = false;
     this.poolTicks = 0;
     this.waymarkTick = -1;
     this.toast = null;
@@ -2621,17 +2627,18 @@ class Game implements CraftlandsGame {
 
   private stepMobs(tick: number): void {
     const daylight = this.daylight();
-    const context = { world: this.world, tick, dt: DT, daylight, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump } };
+    const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump } };
     const events = [...stepMobs(this.mobs, context, () => this.nextEntityId++), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
-      if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit(mob.kind === "stonewake" ? "wake-rears" : "sporecap-swell", mob.kind, mob.id); }
+      if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit(mob.kind === "stonewake" ? "wake-rears" : mob.kind === "squall" ? "squall-stoops" : "sporecap-swell", mob.kind, mob.id); }
       else if (mob.swell === 0 && this.swelling.has(mob.id)) this.swelling.delete(mob.id);
       if (tick % 60 === mob.id % 60 && mob.deadTicks === 0 && Math.hypot(mob.position.x - this.player.position.x, mob.position.z - this.player.position.z) < 20 && this.mobRng(tick, mob.id * 977 + 5) < (MOB_DEFINITIONS[mob.kind].hostile ? 0.05 : 0.09) && !MOB_DEFINITIONS[mob.kind].aquatic) this.emit("mob-say", mob.kind, mob.id);
     }
     for (const event of events) {
       if (event.kind === "attack-player") {
         this.hurt(event.damage, `mob:${event.mobId}`, 20);
-        this.player.velocity = vec3(this.player.velocity.x + event.knockbackX * 6, Math.max(this.player.velocity.y, 4), this.player.velocity.z + event.knockbackZ * 6);
+        const shove = 6 * (event.shove ?? 1);
+        this.player.velocity = vec3(this.player.velocity.x + event.knockbackX * shove, Math.max(this.player.velocity.y, 4), this.player.velocity.z + event.knockbackZ * shove);
         this.player.grounded = false;
         this.emit("mob-attack", String(event.mobId), event.damage);
       } else if (event.kind === "mob-born") {
@@ -4043,8 +4050,17 @@ class Game implements CraftlandsGame {
       }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
-      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|driftling|peddler|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
-      case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /xp <levels>, /tp x y z, /setblock x y z <block>, /spawn <mob>, /seed, /kill"); break;
+      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|driftling|peddler|squall|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
+      case "peace": {
+        if (args[0] !== "on" && args[0] !== "off") { this.chat("Usage: /peace <on|off>"); break; }
+        this.peaceful = args[0] === "on";
+        if (this.peaceful) for (let index = this.mobs.length - 1; index >= 0; index -= 1) { const definition = MOB_DEFINITIONS[this.mobs[index]!.kind]; if (definition.hostile && !definition.boss) this.mobs.splice(index, 1); }
+        this.dirtySinceSave = true;
+        this.chat(this.peaceful ? "The dusk keeps to itself" : "The dusk is abroad again");
+        break;
+      }
+      case "clear": { const before = this.mobs.length; for (let index = this.mobs.length - 1; index >= 0; index -= 1) if (!this.mobs[index]!.kept && !MOB_DEFINITIONS[this.mobs[index]!.kind].steadfast) this.mobs.splice(index, 1); this.chat(`Cleared ${before - this.mobs.length} creatures`); break; }
+      case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /xp <levels>, /tp x y z, /setblock x y z <block>, /spawn <mob>, /clear, /peace <on|off>, /seed, /kill"); break;
       default: this.chat(`Unknown command: /${name}`);
     }
     if (this.screen === "chat") this.closeScreen();
@@ -4227,6 +4243,7 @@ class Game implements CraftlandsGame {
       realm: realmAt(player.position.z),
       sinking: this.poolTicks / STILLPOOL_TICKS,
       gliding: this.gliding,
+      peaceful: this.peaceful,
       explosions: Object.freeze([...this.explosions]),
       milestones: Object.freeze([...this.unlocked]),
       toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item, label: this.toast.label }),

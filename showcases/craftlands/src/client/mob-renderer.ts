@@ -5,7 +5,7 @@
  */
 import * as THREE from "three";
 import { MOB_TILE } from "../shared/mob-tiles.js";
-import { MOB_DEFINITIONS, type MobKind } from "../shared/mobs.js";
+import { MOB_DEFINITIONS, STOOP_WINDUP, type MobKind } from "../shared/mobs.js";
 import type { Vec3 } from "../shared/world.js";
 
 export interface MobRendererInspection {
@@ -110,6 +110,13 @@ const T = MOB_TILE;
  * every other role is a fixed ornament (shell, horns, crest, quills, cap) that gives the silhouette.
  */
 const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.freeze({
+  // Squall: a flat dark body, two long wings that beat, a pale belly and a whip of a tail.
+  squall: [
+    part("body", null, [0, 0.22, 0], [0.5, 0.2, 0.8], [0, 0, 0], withFront(T.squallFace, T.squallBack, T.squallBelly)),
+    part("wingL", "body", [0.25, 0.02, 0.02], [0.75, 0.06, 0.56], [0.375, 0, 0], withFront(T.squallBack, T.squallBack, T.squallBelly)),
+    part("wingR", "body", [-0.25, 0.02, 0.02], [0.75, 0.06, 0.56], [-0.375, 0, 0], withFront(T.squallBack, T.squallBack, T.squallBelly)),
+    part("tail", "body", [0, 0, 0.4], [0.07, 0.07, 0.8], [0, 0, 0.4], uniform(T.squallBack)),
+  ],
   // Driftling: a soft bell hung in the air, a pale crown, a frilled hem, and four ribbons trailing under it.
   driftling: [
     part("body", null, [0, 0.5, 0], [0.5, 0.34, 0.5], [0, 0.17, 0], withFront(T.driftlingFace, T.driftlingBell)),
@@ -424,9 +431,19 @@ class Renderer implements MobRenderer {
       const cap = model.parts.get("cap");
       if (cap !== undefined) { const grow = 1 + Math.min(1, view.swell / 90) * 0.45 + (view.swell > 0 ? Math.sin(timeSeconds * 22) * 0.03 : 0); cap.scale.set(grow, 1 + (grow - 1) * 1.6, grow); }
       const flash = view.kind === "sporecap" && view.swell > 0 && Math.floor(view.swell / 6) % 2 === 0;
+      // A squall's wings beat slow when it wheels, sweep back when it hangs, and fold when it stoops.
+      if (view.kind === "squall") {
+        const stoop = view.swell > STOOP_WINDUP; const hang = view.swell > 0 && !stoop;
+        const beat = view.deadTicks > 0 ? 0.5 : stoop ? -0.55 : hang ? 0.45 + Math.sin(timeSeconds * 22) * 0.08 : Math.sin(timeSeconds * 5 + view.id) * 0.45;
+        const left = model.parts.get("wingL"); const right = model.parts.get("wingR"); const tail = model.parts.get("tail");
+        if (left !== undefined) left.rotation.z = beat;
+        if (right !== undefined) right.rotation.z = -beat;
+        if (tail !== undefined) tail.rotation.y = Math.sin(timeSeconds * 3 + view.id) * 0.3;
+        model.root.rotation.x = stoop ? -0.7 : hang ? -0.35 : 0;
+      }
       // A driftling carries its own soft light, and bobs where it hangs.
       const lit = brightnessAt(view.position.x, view.position.y + definition.height * 0.5, view.position.z);
-      const brightness = view.kind === "driftling" ? Math.max(lit, 0.85) : lit;
+      const brightness = view.kind === "driftling" ? Math.max(lit, 0.85) : view.kind === "squall" ? Math.max(lit, 0.6) : lit;
       if (view.kind === "driftling" && view.deadTicks === 0) model.root.position.y += Math.sin(timeSeconds * 1.7 + view.id * 1.3) * 0.08;
       this.tint(model, brightness, view.hurtTicks > 0, view.sunstruck, flash, view.deadTicks);
     }

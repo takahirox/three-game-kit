@@ -25,4 +25,6 @@ export const MOB_TILE = Object.freeze({
   stonewakeBody: 183, stonewakeFace: 184, stonewakeCore: 185,
   // Driftling: a soft bell that hangs in the Gloam's air, trailing ribbons.
   driftlingBell: 315, driftlingFace: 316, driftlingRibbon: 317,
+  // Squall: a dark ray of the Gloam's air, pale underneath, with a whip of a tail.
+  squallBack: 320, squallBelly: 321, squallFace: 322,
 });

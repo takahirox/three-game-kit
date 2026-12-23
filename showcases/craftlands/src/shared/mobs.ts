@@ -5,10 +5,10 @@
 import { AIR, GLOAM_TURF, GRASS, WATER, blockById } from "./blocks.js";
 import { hash3 } from "./noise.js";
 import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
-import { HEIGHT } from "./terrain.js";
+import { HEIGHT, realmAt } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake" | "driftling";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake" | "driftling" | "squall";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -30,6 +30,8 @@ export interface MobDefinition {
   readonly favourite: string | null;
   /** Lives in water: swims instead of walking, and cannot last long out of it. */
   readonly aquatic: boolean;
+  /** Goes where it likes through the air. */
+  readonly flies: boolean;
   /** Hangs in the air a little way over the ground, and never falls. */
   readonly floats: boolean;
   /** Keeps to a post, turns to face a visitor, and cannot be harmed. */
@@ -45,8 +47,8 @@ export const REST_TICKS = 7200;
 /** How long a clipped tuftram takes to grow its fleece back. */
 export const SHORN_TICKS = 7200;
 
-function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic" | "steadfast" | "boss" | "floats"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean; readonly floats?: boolean; readonly steadfast?: boolean; readonly boss?: boolean }): MobDefinition {
-  return Object.freeze({ kind, name, aquatic: false, steadfast: false, boss: false, floats: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
+function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic" | "steadfast" | "boss" | "floats" | "flies"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean; readonly floats?: boolean; readonly flies?: boolean; readonly steadfast?: boolean; readonly boss?: boolean }): MobDefinition {
+  return Object.freeze({ kind, name, aquatic: false, steadfast: false, boss: false, floats: false, flies: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
 }
 
 export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.freeze({
@@ -61,6 +63,7 @@ export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.
   sporecap: define("sporecap", "Sporecap", { halfWidth: 0.3, height: 1.5, eyeHeight: 0.8, maxHealth: 18, speed: 2.5, hostile: true, drops: [{ key: "spore_powder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3, favourite: null }),
   stonewake: define("stonewake", "Stonewake", { halfWidth: 0.7, height: 2.8, eyeHeight: 2.35, maxHealth: 150, speed: 1.8, hostile: true, drops: [{ key: "wakeheart", min: 1, max: 1 }, { key: "amber_shard", min: 4, max: 8 }], xp: 60, attackDamage: 9, attackReach: 4, favourite: null, boss: true }),
   driftling: define("driftling", "Driftling", { halfWidth: 0.3, height: 0.9, eyeHeight: 0.6, maxHealth: 6, speed: 0.9, hostile: false, drops: [{ key: "drift_silk", min: 1, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "starbloom", floats: true }),
+  squall: define("squall", "Squall", { halfWidth: 0.4, height: 0.45, eyeHeight: 0.25, maxHealth: 12, speed: 5, hostile: true, drops: [{ key: "feather", min: 1, max: 3 }, { key: "drift_silk", min: 0, max: 1 }], xp: 6, attackDamage: 3, attackReach: 1.4, favourite: null, flies: true }),
   thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6, favourite: null }),
 });
 
@@ -114,10 +117,12 @@ export interface Mob {
   home: Readonly<{ x: number; z: number }> | null;
   /** Ticks a swimmer has spent out of water. */
   dryTicks: number;
+  /** Stoops a squall has made at the wayfarer: after its third it has had enough and goes. */
+  passes: number;
 }
 
 export type MobEvent = Readonly<
-  | { readonly kind: "attack-player"; readonly mobId: number; readonly damage: number; readonly knockbackX: number; readonly knockbackZ: number }
+  | { readonly kind: "attack-player"; readonly mobId: number; readonly damage: number; readonly knockbackX: number; readonly knockbackZ: number; /** How hard the blow throws, where 1 is an ordinary one. */ readonly shove?: number }
   | { readonly kind: "mob-died"; readonly mobId: number; readonly mobKind: MobKind; readonly x: number; readonly y: number; readonly z: number; readonly drops: readonly Readonly<{ readonly key: string; readonly count: number }>[]; readonly xp: number }
   | { readonly kind: "explosion"; readonly mobId: number; readonly x: number; readonly y: number; readonly z: number; readonly radius: number }
   | { readonly kind: "shoot"; readonly mobId: number; readonly x: number; readonly y: number; readonly z: number; readonly vx: number; readonly vy: number; readonly vz: number }
@@ -150,6 +155,8 @@ export interface MobWorldContext {
   /** Deterministic 0–1 roll for this tick and salt. */
   rng(salt: number): number;
   /** The wayfarer in the saddle, if they are riding: which creature, where they face, and what they ask of it. */
+  /** The dusk keeps to itself: nothing hostile comes of its own accord. */
+  readonly peaceful?: boolean;
   readonly rider?: Readonly<{ readonly mobId: number; readonly yaw: number; readonly forward: number; readonly strafe: number; readonly jump: boolean }> | null;
 }
 
@@ -173,6 +180,18 @@ const JUMP_SPEED = 8.9;
 const DEATH_TICKS = 20;
 const SWELL_TICKS = 90;
 const CHASE_RANGE = 20;
+/** A squall hangs this long before it stoops, holds its stoop at most this long, and comes this fast. */
+export const STOOP_WINDUP = 40;
+const STOOP_TICKS = 55;
+const STOOP_SPEED = 14;
+/** How hard a stoop that lands throws the wayfarer along its line, against the 1 of an ordinary blow. */
+const STOOP_SHOVE = 5;
+const SQUALL_CAP = 2;
+/** After a stoop, hit or miss, a squall is spent: it hangs where it ended up until its cooldown runs down to this. */
+const STOOP_SPENT = 100;
+const SPENT_TICKS = 100;
+/** A squall makes this many stoops and is gone, back up into the dark. */
+const SQUALL_PASSES = 3;
 /** A roused stonewake keeps after the wayfarer from further off, rears this long before its fists land, and strikes this wide. */
 const BOSS_CHASE_RANGE = 30;
 export const SLAM_WINDUP = 36;
@@ -217,6 +236,7 @@ export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
     drift: 0,
     home: null,
     dryTicks: 0,
+    passes: 0,
   };
 }
 
@@ -337,10 +357,71 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
 
     let wishX = 0;
     let wishZ = 0;
+    /** A flier's wish in the third direction. */
+    let wishY = 0;
     let exploded = false;
     const chasing = definition.hostile && player.alive && !player.creative && distance <= (definition.boss ? BOSS_CHASE_RANGE : CHASE_RANGE);
     const rider = context.rider !== undefined && context.rider !== null && context.rider.mobId === mob.id ? context.rider : null;
-    if (rider !== null) {
+    if (definition.flies) {
+      // A squall wheels round the wayfarer out of reach, hangs a moment with its head down, then stoops in a straight
+      // line through where they stood. A stoop that lands is more shove than wound: the danger is the edge behind.
+      const aimY = dy + 0.9 - definition.height / 2;
+      const stooping = mob.swell > STOOP_WINDUP;
+      if (!chasing && !stooping) mob.swell = 0;
+      const leaving = mob.passes >= SQUALL_PASSES && !stooping && mob.attackCooldown <= STOOP_SPENT;
+      if (leaving) {
+        // It has had enough: up and away from the wayfarer, and gone once it is out of sight.
+        const flat = Math.max(1e-4, horizontal);
+        wishX = -dx / flat * definition.speed * 1.4; wishZ = -dz / flat * definition.speed * 1.4; wishY = definition.speed * 0.6;
+        mob.yaw = Math.atan2(-wishX, -wishZ);
+        if (distance > 40) { mobs.splice(index, 1); events.push(Object.freeze({ kind: "mob-despawned" as const, mobId: mob.id })); continue; }
+      } else if (stooping) {
+        mob.swell += 1;
+        if (player.alive && !player.creative && Math.hypot(dx, aimY, dz) < definition.attackReach) {
+          const flat = Math.max(1e-4, Math.hypot(mob.velocity.x, mob.velocity.z));
+          events.push(Object.freeze({ kind: "attack-player" as const, mobId: mob.id, damage: definition.attackDamage, knockbackX: mob.velocity.x / flat, knockbackZ: mob.velocity.z / flat, shove: STOOP_SHOVE }));
+          mob.swell = 0; mob.attackCooldown = STOOP_SPENT + SPENT_TICKS;
+        } else if (mob.swell > STOOP_WINDUP + STOOP_TICKS) { mob.swell = 0; mob.attackCooldown = STOOP_SPENT + SPENT_TICKS; }
+      } else if (mob.swell > 0) {
+        // Struck while it hangs, it loses its nerve and breaks off.
+        if (mob.hurtTicks > 0) { mob.swell = 0; mob.attackCooldown = 90; }
+        else {
+          mob.swell += 1;
+          mob.yaw = Math.atan2(-dx, -dz);
+          if (mob.swell > STOOP_WINDUP) { mob.passes += 1; const length = Math.max(1e-4, Math.hypot(dx, aimY, dz)); mob.velocity = vec3(dx / length * STOOP_SPEED, aimY / length * STOOP_SPEED, dz / length * STOOP_SPEED); }
+        }
+      } else if (mob.attackCooldown > STOOP_SPENT) {
+        // Spent: it hangs where its stoop left it, low and slow, which is the time to answer it.
+        mob.yaw = Math.atan2(-dx, -dz);
+      } else if (chasing) {
+        // Wheeling: the place it makes for runs round the wayfarer, nine blocks out and a little overhead.
+        mob.wanderYaw += (mob.id % 2 === 0 ? 0.011 : -0.011);
+        const tx = player.position.x + Math.cos(mob.wanderYaw) * 9 - mob.position.x;
+        const ty = player.position.y + 5.5 - mob.position.y;
+        const tz = player.position.z + Math.sin(mob.wanderYaw) * 9 - mob.position.z;
+        const length = Math.max(1, Math.hypot(tx, ty, tz));
+        wishX = tx / length * definition.speed; wishY = ty / length * definition.speed; wishZ = tz / length * definition.speed;
+        mob.yaw = Math.atan2(-wishX, -wishZ);
+        if (mob.attackCooldown === 0 && distance > 5 && distance < 16 && aimY < -1.5) mob.swell = 1;
+      } else {
+        // With nobody to harry it quarters the isles, some way up.
+        mob.wanderTicks -= 1;
+        if (mob.wanderTicks <= 0) { mob.wanderTicks = 100 + Math.floor(roll(1) * 200); mob.wanderYaw = roll(3) * Math.PI * 2; mob.drift = (roll(5) - 0.5) * 2; }
+        const ground = world.heightAt(Math.floor(mob.position.x), Math.floor(mob.position.z));
+        if (world.heightAt(Math.floor(mob.position.x - Math.sin(mob.wanderYaw) * 8), Math.floor(mob.position.z - Math.cos(mob.wanderYaw) * 8)) < 0) mob.wanderYaw += 0.03;
+        wishX = -Math.sin(mob.wanderYaw) * definition.speed * 0.6; wishZ = -Math.cos(mob.wanderYaw) * definition.speed * 0.6;
+        wishY = ground < 0 ? 0 : Math.max(-1, Math.min(1, ground + 8 + mob.drift * 2 - mob.position.y)) * 1.5;
+        mob.yaw = mob.wanderYaw;
+        if (distance > 32 && context.tick % 60 === 0 && roll(9) < 0.02) {
+          mobs.splice(index, 1);
+          events.push(Object.freeze({ kind: "mob-despawned" as const, mobId: mob.id }));
+          continue;
+        }
+      }
+      mob.moving = true;
+      mob.headYaw = mob.yaw;
+      mob.headPitch = 0;
+    } else if (rider !== null) {
       // Under the saddle it goes where it is pointed: no wandering, no bolting, no balking at edges.
       mob.panicTicks = 0; mob.fondTicks = 0;
       mob.yaw = rider.yaw; mob.wanderYaw = rider.yaw; mob.headYaw = rider.yaw; mob.headPitch = 0;
@@ -557,7 +638,11 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     const control = mob.grounded || mob.inWater ? 0.45 : 0.15;
     vx += (wishX - vx) * control;
     vz += (wishZ - vz) * control;
-    if (mob.inWater && definition.aquatic) {
+    if (definition.flies) {
+      // A flier answers to nothing but its own wish; in a stoop it holds its line.
+      if (mob.swell > STOOP_WINDUP) { vx = mob.velocity.x; vy = mob.velocity.y; vz = mob.velocity.z; }
+      else { const ease = mob.swell > 0 ? 0.2 : 0.08; vx = mob.velocity.x + (wishX - mob.velocity.x) * ease; vy = mob.velocity.y + (wishY - mob.velocity.y) * ease; vz = mob.velocity.z + (wishZ - mob.velocity.z) * ease; }
+    } else if (mob.inWater && definition.aquatic) {
       vy += (mob.drift * definition.speed - vy) * 0.2;
     } else if (definition.floats) {
       // A floater holds a height of its own choosing over whatever is under it, and goes up out of reach when struck.
@@ -585,7 +670,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       if (vy < 0) {
         mob.grounded = true;
         const fall = mob.fallStart - mob.position.y - 3;
-        if (fall > 0 && !mob.inWater && mob.kind !== "pipwing" && !definition.aquatic && !definition.floats) hurt(mob, Math.floor(fall));
+        if (fall > 0 && !mob.inWater && mob.kind !== "pipwing" && !definition.aquatic && !definition.floats && !definition.flies) hurt(mob, Math.floor(fall));
       }
       vy = 0;
     } else {
@@ -593,7 +678,9 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     }
     if (mob.grounded || mob.inWater) mob.fallStart = mob.position.y;
     else mob.fallStart = Math.max(mob.fallStart, mob.position.y);
-    if ((resolved.hitX || resolved.hitZ) && (mob.grounded || mob.inWater) && (mob.moving || chasing) && !definition.aquatic) {
+    // A stoop that meets stone is over.
+    if (definition.flies && mob.swell > STOOP_WINDUP && (resolved.hitX || resolved.hitY || resolved.hitZ)) { mob.swell = 0; mob.attackCooldown = STOOP_SPENT + SPENT_TICKS; }
+    if ((resolved.hitX || resolved.hitZ) && (mob.grounded || mob.inWater) && (mob.moving || chasing) && !definition.aquatic && !definition.flies) {
       vy = mob.inWater ? 3 : JUMP_SPEED;
       mob.grounded = false;
     }
@@ -751,7 +838,17 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
     }
   }
 
-  if (player.creative) return events;
+  if (player.creative || context.peaceful === true) return events;
+  // The Gloam's open air has squalls in it: never many, never often, and never close when they come.
+  if (realmAt(pz) === "gloam" && context.rng(4000) < 0.025 && mobs.filter((mob) => mob.kind === "squall" && mob.deadTicks === 0).length < SQUALL_CAP) {
+    const angle = context.rng(4001) * Math.PI * 2;
+    const radius = 26 + context.rng(4002) * 14;
+    const x = Math.floor(px + Math.cos(angle) * radius);
+    const z = Math.floor(pz + Math.sin(angle) * radius);
+    const ground = world.isLoaded(x, z) ? world.heightAt(x, z) : -1;
+    const y = Math.min(HEIGHT - 4, Math.floor(Math.max(ground, player.position.y) + 8 + context.rng(4003) * 6));
+    if (world.isLoaded(x, z) && !world.isSolid(x, y, z) && !world.isSolid(x, y + 1, z)) spawn("squall", x, y, z, context.rng(4004) * Math.PI * 2);
+  }
   for (let attempt = 0; attempt < 4 && hostile < HOSTILE_CAP; attempt += 1) {
     const salt = 2000 + attempt * 10;
     const angle = context.rng(salt) * Math.PI * 2;

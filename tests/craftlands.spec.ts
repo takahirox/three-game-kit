@@ -3507,10 +3507,10 @@ test("Craftlands driftlings: the Gloam's floating herd trades silk for starbloom
 
   // Left to itself the Gloam fills with driftlings and nothing else gentle, hanging clear of the ground.
   const herd = await page.evaluate(() => {
-    game().loadScenario("gloam"); game().advance(0.5);
+    game().loadScenario("gloam"); game().command("/peace on"); game().advance(0.5);
     for (let round = 0; round < 3; round += 1) game().advance(20);
     const snapshot = game().snapshot();
-    const gentle = snapshot.mobs.filter((mob) => !["gloomkin", "sporecap", "thornback"].includes(mob.kind));
+    const gentle = snapshot.mobs.filter((mob) => !["gloomkin", "sporecap", "thornback", "squall"].includes(mob.kind));
     const kinds = [...new Set(gentle.map((mob) => mob.kind))];
     const heights = gentle.map((mob) => {
       let ground = Math.floor(mob.position.y);
@@ -3747,5 +3747,160 @@ test("Craftlands gloam landmarks: a quiet court keeps a dry well that water and 
   expect(spire.chest).toBe("chest");
   expect(spire.marks).toContain("Lodestar Spire");
   expect(spire.marks).toContain("Quiet Court");
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands squalls: the Gloam's air has a hunter that wheels, hangs and stoops, and a stoop that lands is more shove than wound", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      // A fresh isle and one squall overhead; returns its id.
+      fresh: (mode: string) => {
+        const game = window.__CRAFTLANDS__!;
+        game.loadScenario("gloam"); game.advance(0.3); game.command(`/gamemode ${mode}`); game.command("/clear"); game.advance(0.05); game.setLook(0, 0.5); game.advance(0.05);
+        const before = game.snapshot().mobs.map((mob) => mob.id);
+        game.command("/spawn squall"); game.advance(0.1);
+        return game.snapshot().mobs.find((mob) => !before.includes(mob.id))!.id;
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // Squalls come of themselves in the Gloam, out of the open air, and never more than two at once.
+  const wild = await page.evaluate(() => {
+    game().loadScenario("gloam"); game().advance(0.3); game().command("/gamemode survival");
+    let most = 0;
+    let first = -1;
+    for (let second = 0; second < 90 && game().snapshot().phase === "playing" && game().snapshot().realm === "gloam"; second += 1) {
+      game().advance(1);
+      const squalls = game().snapshot().mobs.filter((mob) => mob.kind === "squall");
+      if (squalls.length > 0 && first < 0) { first = second; const at = game().snapshot().player.position; most = Math.max(most, squalls.length); if (Math.hypot(squalls[0]!.position.x - at.x, squalls[0]!.position.z - at.z) < 20) return { most, first, near: true }; }
+      most = Math.max(most, squalls.length);
+    }
+    return { most, first, near: false };
+  });
+  expect(wild.first).toBeGreaterThanOrEqual(0);
+  expect(wild.near).toBe(false);
+  expect(wild.most).toBeGreaterThanOrEqual(1);
+  expect(wild.most).toBeLessThanOrEqual(2);
+
+  // Standing still under one: it climbs away to wheel, cries, hangs for two thirds of a second, comes down the line, and the blow throws.
+  const stooped = await page.evaluate(() => {
+    const fresh = (window as unknown as { fresh: (mode: string) => number }).fresh;
+    const id = fresh("survival");
+    const start = game().events().length;
+    const health = game().snapshot().player.health;
+    let hit = -1;
+    let highest = 0;
+    let farthest = 0;
+    for (let tick = 0; tick < 600 && hit < 0; tick += 1) {
+      game().advance(1 / 60);
+      const mob = game().snapshot().mobs.find((entry) => entry.id === id)!;
+      const at = game().snapshot().player.position;
+      highest = Math.max(highest, mob.position.y - at.y);
+      farthest = Math.max(farthest, Math.hypot(mob.position.x - at.x, mob.position.z - at.z));
+      if (game().events().slice(start).some((event) => event.kind === "mob-attack")) hit = tick;
+    }
+    const at = game().snapshot().player.position;
+    const speed = Math.hypot(game().snapshot().player.velocity.x, game().snapshot().player.velocity.z);
+    game().advance(1);
+    const after = game().snapshot().player.position;
+    const events = game().events().slice(start);
+    const cry = events.find((event) => event.kind === "squall-stoops")!;
+    const blow = events.find((event) => event.kind === "mob-attack")!;
+    return { hit, highest, farthest, lost: health - game().snapshot().player.health - 0, harm: blow.value, wait: blow.tick - cry.tick, speed, thrown: Math.hypot(after.x - at.x, after.z - at.z), id };
+  });
+  expect(stooped.hit).toBeGreaterThan(0);
+  expect(stooped.highest).toBeGreaterThan(2);
+  expect(stooped.farthest).toBeGreaterThan(4);
+  expect(stooped.harm).toBe(3);
+  // Forty ticks hanging, then the stoop itself.
+  expect(stooped.wait).toBeGreaterThan(40);
+  expect(stooped.wait).toBeLessThan(96);
+  expect(stooped.speed).toBeGreaterThan(25);
+  expect(stooped.thrown).toBeGreaterThan(2.2);
+
+  // After a stoop it hangs spent where it ended up for a second and a half or so. Walked up to and struck then, two good blows bring it down:
+  // feathers, and now and then a skein of silk.
+  const felled = await page.evaluate((id) => {
+    game().give("diamond_sword", 1); game().advance(0.05);
+    game().press(`select-${game().snapshot().hotbar.findIndex((entry) => entry?.key === "diamond_sword") + 1}` as never); game().advance(0.05);
+    const find = () => game().snapshot().mobs.find((mob) => mob.id === id);
+    let blows = 0;
+    for (let step = 0; step < 600 && find() !== undefined && find()!.deadTicks === 0; step += 1) {
+      const mob = find()!; const eye = game().snapshot().player.position;
+      const dx = mob.position.x - eye.x; const dz = mob.position.z - eye.z; const dy = mob.position.y + 0.2 - (eye.y + 1.62);
+      game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+      const near = Math.hypot(dx, dy, dz) < 3.2;
+      game().setMove({ x: 0, z: !near && Math.hypot(dx, dz) < 7 && mob.position.y - eye.y < 3 ? -1 : 0 });
+      if (near) { game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); blows += 1; }
+      game().advance(near ? 0.3 : 0.1);
+    }
+    game().setMove({ x: 0, z: 0 });
+    game().advance(1.5);
+    const lying = game().snapshot().items.map((item) => item.key);
+    const kept = Object.keys(game().inspectInventory());
+    return { blows, dead: find() === undefined || find()!.deadTicks > 0, killed: game().events().filter((event) => event.kind === "mob-killed").map((event) => event.subject), spoils: [...new Set([...lying, ...kept])].filter((key) => key === "feather" || key === "drift_silk").sort() };
+  }, stooped.id);
+  expect(felled.dead).toBe(true);
+  expect(felled.blows).toBeLessThanOrEqual(4);
+  expect(felled.killed).toEqual(["squall"]);
+  expect(felled.spoils).toContain("feather");
+
+  // Keeping on the move spoils its aim more often than not.
+  const dodged = await page.evaluate(() => {
+    const fresh = (window as unknown as { fresh: (mode: string) => number }).fresh;
+    const id = fresh("survival");
+    const start = game().events().length;
+    game().setMove({ x: 1, z: 0 });
+    for (let second = 0; second < 20; second += 1) {
+      const mob = game().snapshot().mobs.find((entry) => entry.id === id);
+      const at = game().snapshot().player.position;
+      if (mob !== undefined) game().setLook(Math.atan2(-(mob.position.x - at.x), -(mob.position.z - at.z)), 0);
+      game().advance(1);
+    }
+    game().setMove({ x: 0, z: 0 });
+    const events = game().events().slice(start);
+    return { stoops: events.filter((event) => event.kind === "squall-stoops").length, hits: events.filter((event) => event.kind === "mob-attack").length };
+  });
+  expect(dodged.stoops).toBe(3);
+  expect(dodged.hits).toBeLessThan(dodged.stoops / 2);
+
+  // Three stoops and it has had enough: it climbs away and is gone.
+  const left = await page.evaluate(() => {
+    const fresh = (window as unknown as { fresh: (mode: string) => number }).fresh;
+    game().command("/peace on");
+    const id = fresh("survival");
+    const start = game().events().length;
+    let gone = -1;
+    for (let second = 0; second < 60 && gone < 0; second += 1) { game().advance(1); if (game().snapshot().mobs.every((mob) => mob.id !== id)) gone = second; }
+    const events = game().events().slice(start);
+    return { gone, stoops: events.filter((event) => event.kind === "squall-stoops").length, others: game().snapshot().mobs.filter((mob) => mob.kind === "squall").length, peaceful: game().snapshot().peaceful, alive: game().snapshot().phase };
+  });
+  expect(left.stoops).toBe(3);
+  expect(left.gone).toBeGreaterThan(5);
+  // (With /peace on none came to take its place: a summoned one is the wayfarer's own doing.)
+  expect(left.others).toBe(0);
+  expect(left.peaceful).toBe(true);
+
+  // It has no quarrel with a wayfarer who cannot be harmed.
+  const idle = await page.evaluate(() => {
+    const fresh = (window as unknown as { fresh: (mode: string) => number }).fresh;
+    fresh("creative");
+    const start = game().events().length;
+    game().advance(15);
+    const quiet = game().events().slice(start).filter((event) => event.kind === "squall-stoops" || event.kind === "mob-attack").length;
+    // Back in the waking world the ones left behind are forgotten, and none come.
+    game().loadScenario("basin"); game().command("/gamemode survival"); game().advance(0.3);
+    for (let round = 0; round < 3; round += 1) game().advance(20);
+    return { quiet, waking: game().snapshot().mobs.filter((mob) => mob.kind === "squall" || mob.kind === "driftling").length };
+  });
+  expect(idle.quiet).toBe(0);
+  expect(idle.waking).toBe(0);
   expect(pageErrors).toEqual([]);
 });

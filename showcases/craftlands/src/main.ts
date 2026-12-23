@@ -991,6 +991,7 @@ function wireSounds(target: CraftlandsGame): void {
       case "bow-empty": playSound("click", 0.4, 0.7); break;
       case "wake-roused": playSound("slam", 0.9, 0.7); playSound("mob.stonewake", 1, 0.8); break;
       case "wake-rears": playSound("mob.stonewake", 0.9, 1.25, mobAt(event.value)); break;
+      case "squall-stoops": playSound("mob.squall", 1, 1.2, mobAt(event.value)); break;
       case "wake-slam": playSound("slam", 1, 1, mobAt(Number(event.subject))); break;
       case "wake-hurl": playSound("dig.stone", 0.9, 0.6, mobAt(Number(event.subject))); break;
       case "boulder-burst": playSound("dig.stone", 1, 0.5); playSound("fall", 0.6, 0.7); break;

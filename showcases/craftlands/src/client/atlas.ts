@@ -1144,6 +1144,25 @@ const PIPWING_FACE = [
   "................",
 ];
 
+const SQUALL_FACE = [
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "KKKK........KKKK",
+  "KYYK........KYYK",
+  "KYYK........KYYK",
+  "KKKK........KKKK",
+  "................",
+  "................",
+  "....MMMMMMMM....",
+  "....M.M..M.M....",
+  "................",
+  "................",
+  "................",
+];
+
 const DRIFTLING_FACE = [
   "................",
   "................",
@@ -2465,6 +2484,9 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [MOB_TILE.peddlerPack]: (px, py, noise) => py === 4 || py === 11 ? speckle(0x5a4630, noise, 0.06) : px === 3 || px === 12 ? speckle(0x6b5338, noise, 0.06) : speckle(0x9c7f55, noise, 0.1),
   [MOB_TILE.peddlerRoll]: (px, _py, noise) => px % 5 === 2 ? speckle(0x5a4630, noise, 0.06) : speckle(0xa8473a, noise, 0.1),
   // Finlet: silver flanks under an amber back, scales picked out in a staggered grid.
+  [MOB_TILE.squallBack]: (px, py, noise) => solid((px * 3 + py * 5) % 11 === 0 ? 0x4a5a8c : 0x1d2440, 0.9 + noise * 0.2),
+  [MOB_TILE.squallBelly]: (px, py, noise) => solid(py % 4 === 0 ? 0x9fb4c8 : 0xc9d8e4, 0.9 + noise * 0.1 - (px === 0 || px === 15 ? 0.2 : 0)),
+  [MOB_TILE.squallFace]: mobFace((px, py, noise) => solid((px * 3 + py * 5) % 11 === 0 ? 0x4a5a8c : 0x1d2440, 0.9 + noise * 0.2), SQUALL_FACE, { Y: 0xfff3a8, K: 0x0b0e1a, M: 0xc9d8e4 }),
   [MOB_TILE.driftlingBell]: (px, py, noise) => solid(0xcbb8f6, 0.78 + (15 - py) * 0.012 + noise * 0.08 + (px % 4 === 0 ? -0.07 : 0)),
   [MOB_TILE.driftlingFace]: mobFace((px, py, noise) => solid(0xcbb8f6, 0.78 + (15 - py) * 0.012 + noise * 0.08 + (px % 4 === 0 ? -0.07 : 0)), DRIFTLING_FACE, { K: 0x1c2a44, W: 0xffffff, M: 0x8f78c9 }),
   [MOB_TILE.driftlingRibbon]: (_px, py, noise) => solid(py % 4 < 2 ? 0xf5eeff : 0xddd0fb, 0.9 + noise * 0.1),

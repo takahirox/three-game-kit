@@ -137,6 +137,8 @@ const CLIPS: readonly ClipSpec[] = [
   tone("mob.tuftram", 0.6, 0.32, (t) => saw(t * (210 - t * 60)) * (0.6 + 0.4 * Math.sin(t * 2 * Math.PI * 9)) * attack(t, 0.06) * decay(t, 3.5)),
   tone("mob.pipwing", 0.3, 0.3, (t) => { const local = t % 0.15; return Math.sin(2 * Math.PI * (1500 + local * 3800) * local) * decay(local, 22) * attack(local, 0.004); }),
   tone("mob.peddler", 0.34, 0.3, (t) => { const second = t > 0.16; const local = second ? t - 0.16 : t; return (Math.sin(2 * Math.PI * (second ? 196 : 165) * t) + 0.4 * Math.sin(2 * Math.PI * (second ? 392 : 330) * t)) * attack(local, 0.02) * decay(local, 14) * 0.6; }),
+  tone("mob.driftling", 0.7, 0.26, (t) => (Math.sin(2 * Math.PI * (620 + Math.sin(t * 2 * Math.PI * 4) * 40) * t) + 0.3 * Math.sin(2 * Math.PI * 1240 * t)) * attack(t, 0.12) * decay(t, 3.2) * 0.6),
+  tone("mob.squall", 0.55, 0.36, (t, n) => (saw(t * (980 - t * 900)) * 0.45 + Math.sin(2 * Math.PI * (1500 - t * 1500) * t) * 0.35 + n * 0.2) * attack(t, 0.015) * decay(t, 4.5)),
   tone("mob.finlet", 0.16, 0.22, (t, n) => (n * 0.5 * decay(t, 40) + Math.sin(2 * Math.PI * (620 - t * 1400) * t) * 0.4 * decay(t, 18)) * attack(t, 0.004)),
   // Stonewake: stone grinding on stone, far down in the chest.
   tone("mob.stonewake", 1.2, 0.5, (t, n) => (Math.sin(2 * Math.PI * (46 + Math.sin(t * 2 * Math.PI * 1.5) * 5) * t) * 0.7 + saw(t * 61) * 0.18 + n * 0.25 * (0.5 + 0.5 * Math.sin(t * 2 * Math.PI * 9))) * attack(t, 0.15) * decay(t, 1.8)),
