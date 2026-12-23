@@ -768,10 +768,10 @@ test("Craftlands ambience: the mix follows daylight, height, depth and water", a
   expect(mixes.aloft.wind).toBeCloseTo(0.85, 5);
   expect(mixes.aloft.night).toBe(0);
   // Under the surface only the water is heard; on it, the lap of the sea.
-  expect(mixes.under).toEqual({ wind: 0, night: 0, deep: 0, under: 1, shore: 0, birds: 0 });
+  expect(mixes.under).toEqual({ wind: 0, night: 0, deep: 0, under: 1, shore: 0, birds: 0, frogs: 0 });
   expect(mixes.afloat).toMatchObject({ under: 0, shore: 1, birds: 0 });
   // Far under the ground the outdoors is gone and the stone hums.
-  expect(mixes.deep).toEqual({ wind: 0, night: 0, deep: 1, under: 0, shore: 0, birds: 0 });
+  expect(mixes.deep).toEqual({ wind: 0, night: 0, deep: 1, under: 0, shore: 0, birds: 0, frogs: 0 });
   // The Gloam keeps only its wind.
   expect(mixes.gloam).toMatchObject({ night: 0, deep: 0, under: 0, birds: 0 });
   expect(mixes.gloam.wind).toBeGreaterThanOrEqual(0.4);
@@ -4813,5 +4813,126 @@ test("Craftlands paddleback: one rows alone along a deep sea bed, and for ribbon
   expect(spent.said).toBe("The paddleback shrugs you off and rows on");
   expect(spent.left).toBe(0);
   expect(spent.alive).toBe("playing");
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands reedmire: wet lowland breaks into peat pools with floatleaf, rushes and mirewillows, fireflies by night and frogs", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+
+  // The generator: on the default seed a broad reedmire lies far to the east; its ground keeps within two blocks of the waterline.
+  const land = await page.evaluate(async () => {
+    const terrain = await import("/showcases/craftlands/src/shared/terrain.ts" as string) as typeof import("../showcases/craftlands/src/shared/terrain");
+    const items = await import("/showcases/craftlands/src/shared/items.ts" as string) as typeof import("../showcases/craftlands/src/shared/items");
+    const generator = new terrain.TerrainGenerator(8675309);
+    let fen = 0; let wet = 0; let low = 99; let high = 0;
+    for (let z = -304; z <= -208; z += 4) for (let x = 1088; x <= 1184; x += 4) {
+      const column = generator.column(x, z);
+      if (column.biome !== terrain.BIOME.fen) continue;
+      fen += 1; if (column.height < terrain.SEA_LEVEL) wet += 1;
+      low = Math.min(low, column.height); high = Math.max(high, column.height);
+    }
+    let home = 0;
+    for (let z = -328; z <= -8; z += 4) for (let x = -120; x <= 200; x += 4) if (generator.column(x, z).biome === terrain.BIOME.fen) home += 1;
+    return { fen, wet, low, high, home, name: terrain.BIOME_NAMES[terrain.BIOME.fen], sea: terrain.SEA_LEVEL, fuel: items.itemByKey("peat")?.fuel ?? 0, sapling: terrain.treeKindFor(terrain.BIOME.fen, 0.5) };
+  });
+  expect(land.name).toBe("Reedmire");
+  expect(land.fen).toBeGreaterThan(200);
+  expect(land.wet / land.fen).toBeGreaterThan(0.25);
+  expect(land.wet / land.fen).toBeLessThan(0.75);
+  expect(land.low).toBeGreaterThanOrEqual(land.sea - 2);
+  expect(land.high).toBeLessThanOrEqual(land.sea + 2);
+  expect(land.home).toBe(0);
+  expect(land.fuel).toBe(40);
+  expect(land.sapling).toBe("willow");
+
+  await page.click('[data-hud-action="start"]');
+  // On the ground there: pads on the pools, peat under the turf, rushes at the margins, willows weeping to head height.
+  const mire = await page.evaluate(() => {
+    game().command("/time set noon"); game().command("/peace on"); game().command("/gamemode creative"); game().advance(0.1);
+    game().press("fly-toggle"); game().advance(0.1);
+    game().command("/tp 1136.5 70 -255.5"); game().advance(1);
+    const count: Record<string, number> = {}; let pad: [number, number] | null = null; let curtain = 0; let padsUnderSky = 0;
+    for (let z = -296; z <= -216; z += 1) for (let x = 1096; x <= 1176; x += 1) {
+      const top = game().blockAt(x, 62, z);
+      if (top === "floatleaf") { count["floatleaf"] = (count["floatleaf"] ?? 0) + 1; if (game().blockAt(x, 63, z) === "air") padsUnderSky += 1; if (pad === null && game().blockAt(x + 3, 62, z) === "water" && game().blockAt(x + 3, 63, z) === "air" && game().blockAt(x + 3, 61, z) !== "water") pad = [x, z]; }
+      for (const y of [61, 62, 63, 64, 65]) { const key = game().blockAt(x, y, z); if (key === "peat" || key === "rushes" || key === "oak_log") count[key] = (count[key] ?? 0) + 1; if (key === "oak_leaves" && y <= 65) curtain += 1; }
+    }
+    return { biome: game().snapshot().biome, count, pad, curtain, padsUnderSky };
+  });
+  expect(mire.biome).toBe("Reedmire");
+  expect(mire.count["floatleaf"]).toBeGreaterThan(20);
+  expect(mire.padsUnderSky).toBe(mire.count["floatleaf"]);
+  expect(mire.count["peat"]).toBeGreaterThan(500);
+  expect(mire.count["rushes"]).toBeGreaterThan(10);
+  expect(mire.count["oak_log"]).toBeGreaterThan(5);
+  expect(mire.curtain).toBeGreaterThan(10);
+  expect(mire.pad).not.toBeNull();
+
+  // A floatleaf bears the wayfarer's weight; struck, it comes away and leaves the water it lay in.
+  const pads = await page.evaluate(([x, z]) => {
+    game().command("/gamemode survival"); game().advance(0.1);
+    game().command(`/tp ${x + 0.5} 63.4 ${z + 0.5}`); game().advance(1);
+    const stood = { y: game().snapshot().player.position.y, grounded: game().snapshot().player.grounded, wet: game().snapshot().player.inWater };
+    game().setLook(0, -Math.PI / 2); game().advance(0.1);
+    const aimed = game().snapshot().target?.blockKey ?? null;
+    game().setHeld({ attack: true }); game().advance(0.1); game().setHeld({ attack: false }); game().advance(1.5);
+    const broken = { block: game().blockAt(x, 62, z), have: game().inspectInventory()!["floatleaf"] ?? 0, wet: game().snapshot().player.inWater };
+    // Laid again from above, on open water three blocks along; never against a block, and never under one.
+    game().command("/gamemode creative"); game().advance(0.1);
+    if (!game().snapshot().player.flying) { game().press("fly-toggle"); game().advance(0.1); }
+    const slot = game().snapshot().hotbar.findIndex((entry) => entry?.key === "floatleaf"); game().press(`select-${slot + 1}` as never); game().advance(0.05);
+    game().command(`/tp ${x + 3.5} 64 ${z + 0.5}`); game().advance(0.3); game().setLook(0, -Math.PI / 2); game().advance(0.1);
+    game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1);
+    const laid = game().blockAt(x + 3, 62, z);
+    game().command(`/setblock ${x + 3} 63 ${z} stone`); game().advance(0.3);
+    const sunk = game().blockAt(x + 3, 62, z);
+    const before = game().events().length;
+    game().command(`/tp ${x + 3.5} 66 ${z + 0.5}`); game().advance(0.3); game().setLook(0, -Math.PI / 2); game().advance(0.1);
+    const onto = game().snapshot().target?.blockKey ?? null;
+    game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1);
+    return { stood, aimed, broken, laid, sunk, onto, refused: game().events().slice(before).some((event) => event.kind === "place-blocked"), above: game().blockAt(x + 3, 64, z) };
+  }, mire.pad!);
+  expect(pads.stood.y).toBeCloseTo(63, 1);
+  expect(pads.stood.grounded).toBe(true);
+  expect(pads.stood.wet).toBe(false);
+  expect(pads.aimed).toBe("floatleaf");
+  expect(pads.broken).toEqual({ block: "water", have: 1, wet: true });
+  expect(pads.laid).toBe("floatleaf");
+  expect(pads.sunk).toBe("water");
+  expect(pads.onto).toBe("stone");
+  expect(pads.refused).toBe(true);
+  expect(pads.above).toBe("air");
+
+  // By night the fireflies are out and the frogs speak; by day neither, though rain will start the frogs at any hour.
+  const air = await page.evaluate(() => {
+    game().command("/tp 1136.5 64.5 -247.5"); game().advance(0.5);
+    const read = () => ({ fireflies: game().inspectRenderer()!.fireflies, motes: game().inspectRenderer()!.motes, frogs: game().inspectAmbience()!.frogs, birds: game().inspectAmbience()!.birds });
+    const noon = read();
+    game().command("/time set midnight"); game().advance(0.5);
+    const midnight = read();
+    game().command("/weather rain"); for (let second = 0; second < 12; second += 1) game().advance(1);
+    const wetNight = read();
+    game().command("/time set noon"); game().advance(0.5);
+    const wetNoon = read();
+    game().command("/weather clear"); game().command("/time set midnight"); for (let second = 0; second < 12; second += 1) game().advance(1);
+    game().loadScenario("basin"); game().advance(0.5);
+    const meadow = read();
+    return { noon, midnight, wetNight, wetNoon, meadow };
+  });
+  expect(air.noon).toEqual({ fireflies: 0, motes: false, frogs: 0, birds: 1 });
+  expect(air.midnight.fireflies).toBeGreaterThan(0.5);
+  expect(air.midnight.motes).toBe(true);
+  expect(air.midnight.frogs).toBe(1);
+  expect(air.wetNight.fireflies).toBeLessThan(0.05);
+  expect(air.wetNight.frogs).toBe(1);
+  expect(air.wetNoon.frogs).toBeGreaterThan(0.5);
+  expect(air.wetNoon.birds).toBe(0);
+  expect(air.meadow.fireflies).toBe(0);
+  expect(air.meadow.frogs).toBe(0);
   expect(pageErrors).toEqual([]);
 });

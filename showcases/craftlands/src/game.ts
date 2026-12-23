@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { CHIME, CHUTE, CONTRARY, COOKFIRE, DAYSTAR, DAYSTAR_LIT, DUSKSTONE, GLOAM_TURF, GLOWSTONE, RIBBONWEED, GLOWLAMP_LIT, STILLPOOL, WELLSTONE, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
+import { CHIME, CHUTE, CONTRARY, COOKFIRE, DAYSTAR, DAYSTAR_LIT, DUSKSTONE, FLOATLEAF, GLOAM_TURF, GLOWSTONE, RIBBONWEED, GLOWLAMP_LIT, STILLPOOL, WELLSTONE, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
@@ -1478,6 +1478,23 @@ class Game implements CraftlandsGame {
     return true;
   }
 
+  /** Lays the floatleaf in hand on the still water under the crosshair, where there is open air over it. */
+  private layFloatleaf(tick: number): boolean {
+    const reach = this.mode === "creative" ? TUNING.creativeReach : TUNING.reach;
+    const hit = this.world.raycast(this.eyePosition(), this.viewDirection(), reach, true);
+    if (hit === null || hit.id !== WATER) return false;
+    if (this.world.get(hit.x, hit.y + 1, hit.z) !== AIR) { this.emit("place-blocked", "floatleaf"); return true; }
+    if (this.mode === "survival" && this.inventory.take(this.selectedSlot, 1) <= 0) return false;
+    this.world.set(hit.x, hit.y, hit.z, FLOATLEAF);
+    this.stats.placed += 1;
+    this.dirtySinceSave = true;
+    this.swing = 1;
+    this.renderer?.emitDebris(vec3(hit.x + 0.5, hit.y + 1, hit.z + 0.5), 0x4f9a4a, 6, tick);
+    this.emit("block-placed", "floatleaf", this.stats.placed);
+    this.updateTarget();
+    return true;
+  }
+
   /** What use does to a paddleback under the crosshair: a ribbon of weed buys a tow; more of it, held out mid-tow, buys a longer one. */
   private handlePaddleback(tick: number): boolean {
     const slot = this.heldStack();
@@ -2245,6 +2262,7 @@ class Game implements CraftlandsGame {
       if (found !== null) { this.riding = found.skiff.id; this.boardedTick = tick; this.drawTicks = 0; this.swing = 1; this.pendingObtained.add("*rowed"); this.emit("skiff-boarded", PLAYER_ID); return; }
     }
     if (pressedUse && item?.key === "skiff" && this.launchSkiff()) return;
+    if (pressedUse && item?.key === "floatleaf" && this.layFloatleaf(tick)) return;
     // A trundle under the crosshair is climbed into; one in hand is set on the track.
     if (pressedUse && this.aboard === null && this.riding === null && this.mounted === null) {
       const found = this.trundleUnderCrosshair(4);
@@ -2698,6 +2716,8 @@ class Game implements CraftlandsGame {
     else if (!existing.replaceable) return;
     const below = blockById(this.world.get(x, y - 1, z));
     const blocked = (): void => { this.emit("place-blocked", base.key); };
+    // A floatleaf is laid on water, never set against a block.
+    if (base.id === FLOATLEAF) { blocked(); return; }
     // Ribbonweed is planted in still water, on a bed or on more of itself, with water left over its head.
     if (base.id === RIBBONWEED && (existing.id !== WATER || this.world.definition(x, y + 1, z).fluid !== "water" || !(isFullCube(below) || below.id === RIBBONWEED))) { blocked(); return; }
     if (!merging) switch (base.shape) {
@@ -3690,6 +3710,8 @@ class Game implements CraftlandsGame {
     if (id === AIR) return;
     const definition = blockById(id);
     // Ribbonweed wants something to root in (a bed, or more of itself) and water over its head.
+    // A floatleaf lies on the surface: water closing over it, or anything set down on it, sinks it.
+    if (id === FLOATLEAF && this.world.get(x, y + 1, z) !== AIR) { this.pop(x, y, z, definition); return; }
     if (id === RIBBONWEED && (!(isFullCube(this.world.definition(x, y - 1, z)) || this.world.get(x, y - 1, z) === RIBBONWEED) || this.world.definition(x, y + 1, z).fluid !== "water")) { this.pop(x, y, z, definition); return; }
     if (definition.fluid !== null) { this.scheduleFluid(x, y, z, definition.fluid); return; }
     const pointing = shuntDirection(id);

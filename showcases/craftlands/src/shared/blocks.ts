@@ -138,6 +138,8 @@ export const DAYSTAR_LIT = 245;
  * swimming and the look of the water round it, while being a plant that can be seen, struck and gathered.
  */
 export const RIBBONWEED = 246;
+export const PEAT = 247;
+export const FLOATLEAF = 248;
 /** Chutes: five ids — one that empties straight down, then one for each side it can empty out of. */
 export const CHUTE = 229;
 /** Which way a chute empties, as a step to the next cell; null for anything else. */
@@ -181,7 +183,7 @@ export const TILE = Object.freeze({
   relay: 277, contrary: 285,
   // Track is drawn running north and south, and its bend joining north to east; the mesher turns them to suit.
   trackStraight: 293, trackBend: 294, driveTrack: 295, driveTrackLit: 296, shelfIcon: 298, chuteTop: 299, chuteSide: 300,
-  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324, ribbonweed: 325,
+  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324, ribbonweed: 325, peat: 330, floatleaf: 331,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -422,6 +424,10 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(STARBLOOM, "starbloom", "Starbloom", { solid: false, opaque: false, shape: "cross", hardness: 0, light: 8, top: TILE.starbloom, color: 0xf4f0c0, sound: "grass" }),
   block(DUSK_BRICKS, "dusk_bricks", "Dusk Bricks", { hardness: 1.5, tool: "pickaxe", tier: 1, top: TILE.duskBricks, color: 0x5c5876 }),
   block(GLOWBOUGH_PLANKS, "glowbough_planks", "Glowbough Planks", { hardness: 2, tool: "axe", top: TILE.glowboughPlanks, color: 0xc9d6dc, sound: "wood" }),
+  // Peat: the black, fibrous soil of the Reedmire. It cuts like turf and burns slow and long.
+  block(PEAT, "peat", "Peat", { hardness: 0.55, tool: "shovel", top: TILE.peat, color: 0x3b2a1e, sound: "gravel" }),
+  // Floatleaf: a pad lying on still water, in the water's own cell, firm enough to cross a pool on.
+  block(FLOATLEAF, "floatleaf", "Floatleaf", { opaque: false, shape: "slab", upper: true, slabHeight: 1 / 16, hardness: 0, lightFilter: 1, top: TILE.floatleaf, color: 0x4f9a4a, sound: "grass", fluid: "water" }),
   block(RIBBONWEED, "ribbonweed", "Ribbonweed", { solid: false, opaque: false, shape: "cross", hardness: 0, lightFilter: 1, top: TILE.ribbonweed, color: 0x2f9a72, sound: "grass", fluid: "water" }),
   block(DAYSTAR, "daystar", "Daystar", { hardness: 1.2, light: 5, top: TILE.daystar, color: 0x9aa6c4, sound: "glass" }),
   block(DAYSTAR_LIT, "daystar_lit", "Daystar", { hardness: 1.2, light: 15, top: TILE.daystarLit, color: 0xfff0b0, sound: "glass", item: "daystar" }),

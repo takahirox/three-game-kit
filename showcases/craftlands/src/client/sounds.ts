@@ -106,6 +106,10 @@ const CLIPS: readonly ClipSpec[] = [
     return { id: "ambient.shore", seconds: 6, gain: 0.4, loop: true, sample: (t) => { const w = (t % 3) / 3; const run = w < 0.35 ? (w / 0.35) ** 2 : Math.exp(-(w - 0.35) * 5); return (wash(0) * 0.6 + body(0) * 1.4) * (0.12 + 0.88 * run); } };
   })(),
   // Birds: three short calls for daylight over green country.
+  // Frogs of the Reedmire: a rasping croak, a pair of rising peeps, and a deep single knock.
+  tone("frog.a", 0.34, 0.3, (t) => (saw(t * (150 - t * 60)) * 0.6 + Math.sin(2 * Math.PI * 300 * t) * 0.3) * (0.5 + 0.5 * Math.sin(2 * Math.PI * 38 * t)) * attack(t, 0.02) * decay(t, 7)),
+  tone("frog.b", 0.4, 0.22, (t) => chirp(t, 1500, 2100, 0.11) + chirp(t - 0.17, 1600, 2250, 0.13)),
+  tone("frog.c", 0.22, 0.32, (t) => Math.sin(2 * Math.PI * (120 - t * 160) * t) * attack(t, 0.008) * decay(t, 16)),
   tone("bird.a", 0.45, 0.3, (t) => chirp(t, 3400, 2600, 0.09) + chirp(t - 0.14, 3300, 2500, 0.09) + chirp(t - 0.28, 3100, 2300, 0.1)),
   tone("bird.b", 0.6, 0.3, (t) => chirp(t, 2000, 2900, 0.18) + chirp(t - 0.22, 2900, 2650, 0.3)),
   tone("bird.c", 0.55, 0.26, (t) => { let sum = 0; for (let k = 0; k < 6; k += 1) sum += chirp(t - k * 0.08, 4200, 3600, 0.05); return sum; }),

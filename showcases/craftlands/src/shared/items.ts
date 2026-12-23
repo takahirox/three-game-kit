@@ -118,7 +118,7 @@ function tool(type: Exclude<ToolType, "none">, tier: number, tile: number): Item
   });
 }
 
-const FUEL_BY_BLOCK: Readonly<Record<string, number>> = Object.freeze({ thatch: 10, thatch_slab: 5, thatch_stairs: 10, oak_gate: 15, oak_hatch: 15, signpost: 10, rushes: 3, planks: 15, oak_log: 15, birch_log: 15, pine_log: 15, crafting_table: 15, bookshelf: 15, sapling: 5, dead_bush: 5, white_wool: 5, oak_slab: 7, oak_stairs: 15, oak_door: 10, oak_fence: 15, ladder: 15 });
+const FUEL_BY_BLOCK: Readonly<Record<string, number>> = Object.freeze({ peat: 40, thatch: 10, thatch_slab: 5, thatch_stairs: 10, oak_gate: 15, oak_hatch: 15, signpost: 10, rushes: 3, planks: 15, oak_log: 15, birch_log: 15, pine_log: 15, crafting_table: 15, bookshelf: 15, sapling: 5, dead_bush: 5, white_wool: 5, oak_slab: 7, oak_stairs: 15, oak_door: 10, oak_fence: 15, ladder: 15 });
 
 /** Items that plant a block with a different key (seeds place the first crop stage). */
 function planter(key: string, name: string, tile: number, color: number, blockKey: string): ItemDefinition {

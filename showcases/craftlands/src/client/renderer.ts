@@ -39,6 +39,9 @@ export interface CraftlandsRendererInspection {
   readonly dirtyChunks: number;
   /** Whether streaming chunks are meshed off the main thread, and how many have been so far. */
   readonly meshWorkers: boolean;
+  /** Whether the air has lights adrift in it: the Gloam's motes, or fireflies over the Reedmire by night (and how thick they are). */
+  readonly motes: boolean;
+  readonly fireflies: number;
   readonly workerMeshes: number;
   readonly renderDistance: number;
   readonly particles: Readonly<{ readonly active: number; readonly emitted: number; readonly capacity: number }>;
@@ -83,6 +86,10 @@ export const SHADOW_LAYER = 1;
 /** The darkest the world is ever drawn, and where brightsight lifts that to. */
 const DARK_FLOOR = new THREE.Color(0.03, 0.032, 0.045);
 const SIGHT_FLOOR = new THREE.Color(0.5, 0.56, 0.6);
+const MOTE_TINT = new THREE.Color(0.5, 1.0, 0.74);
+const FIREFLY_TINT = new THREE.Color(2.6, 2.3, 0.6);
+/** Where round the eye the ground is asked whether it is Reedmire. */
+const FEN_SAMPLES: readonly (readonly [number, number])[] = [[0, 0], [10, 0], [-10, 0], [0, 10], [0, -10]];
 /** The least the sea bed can look to an eye that is under water by day: water scatters what light it has. */
 const WATER_FLOOR = new THREE.Color(0.13, 0.25, 0.3);
 const PALETTE = Object.freeze({
@@ -146,6 +153,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly bolt: THREE.Mesh;
   private boltUntil = -1;
   private wetSight = 0;
+  private fireflies = 0;
   private boltLive = false;
   private flash = 0;
   /** Slow lights adrift in the Gloam's air. */
@@ -366,7 +374,7 @@ class Renderer implements CraftlandsRenderer {
     this.moteMaterial = this.mat(new THREE.ShaderMaterial({
       vertexShader: MOTE_VERTEX,
       fragmentShader: MOTE_FRAGMENT,
-      uniforms: { time: this.lightUniforms.time, eyeWrapped: { value: new THREE.Vector3() }, scale: { value: 600 } },
+      uniforms: { time: this.lightUniforms.time, eyeWrapped: { value: new THREE.Vector3() }, scale: { value: 600 }, rise: { value: 1 }, blink: { value: 0 }, strength: { value: 1 }, tint: { value: MOTE_TINT.clone() } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -1421,11 +1429,18 @@ class Renderer implements CraftlandsRenderer {
       }
       this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast;
       this.updatePrecipitation(snapshot.weather.rain, underwater);
-      this.motes.visible = gloam && !underwater;
+      // Fireflies come out over the Reedmire once the light goes, and keep in when it rains.
+      const mire = gloam || this.world === null ? 0 : FEN_SAMPLES.reduce((sum, [dx, dz]) => sum + (this.world!.biomeAt(Math.floor(eye.x) + dx, Math.floor(eye.z) + dz) === BIOME.fen ? 1 : 0), 0) / FEN_SAMPLES.length;
+      this.fireflies += (mire * (1 - day) * (1 - snapshot.weather.rain) * (eye.y < 96 ? 1 : 0) - this.fireflies) * (this.testMode ? 1 : 0.04);
+      this.motes.visible = (gloam || this.fireflies > 0.02) && !underwater;
       if (this.motes.visible) {
+        this.moteMaterial.uniforms["rise"]!.value = gloam ? 1 : 0.12;
+        this.moteMaterial.uniforms["blink"]!.value = gloam ? 0 : 1;
+        this.moteMaterial.uniforms["strength"]!.value = gloam ? 1 : this.fireflies;
+        (this.moteMaterial.uniforms["tint"]!.value as THREE.Color).copy(gloam ? MOTE_TINT : FIREFLY_TINT);
         const fold = (value: number, size: number): number => ((value % size) + size) % size;
         (this.moteMaterial.uniforms["eyeWrapped"]!.value as THREE.Vector3).set(fold(eye.x, 36), fold(eye.y, 26), fold(eye.z, 36));
-        this.moteMaterial.uniforms["scale"]!.value = this.height * 0.9;
+        this.moteMaterial.uniforms["scale"]!.value = this.height * (gloam ? 0.9 : 1.5);
       }
       const speed = Math.hypot(snapshot.player.velocity.x, snapshot.player.velocity.z);
       const targetFov = this.baseFov + (snapshot.player.sprinting ? this.baseFov * 0.14 : 0) + (snapshot.player.flying ? 6 : 0) + (underwater ? -6 : 0) - snapshot.bowDraw * 9;
@@ -1555,6 +1570,8 @@ class Renderer implements CraftlandsRenderer {
       overcast: this.overcast,
       flash: this.flash,
       bolt: this.boltLive,
+      motes: this.motes.visible,
+      fireflies: this.motes.visible && this.fireflies > 0.02 ? this.fireflies : 0,
       shadows: this.shadowsEnabled,
       chunks: this.chunks.size,
       chunkRebuilds: this.chunkRebuilds,

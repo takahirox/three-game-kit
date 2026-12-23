@@ -6,7 +6,7 @@
  * Vertex layout: position, uv, normal (the shader lights faces from the moving sun), colour (pure
  * biome tint) and light (sky visibility, block light, ambient occlusion).
  */
-import { AIR, BEDROCK, GRASS, TILE, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
+import { AIR, BEDROCK, FLOATLEAF, GRASS, TILE, WATER, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
 import { trackShape } from "../shared/tracks.js";
 import { hash3 } from "../shared/noise.js";
 import { linkMask, renderBoxes, type Box } from "../shared/shapes.js";
@@ -446,11 +446,18 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       const builder = definition.shape === "slab" && definition.doubled !== null || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "fire" || definition.shape === "chute" ? opaque : cutout;
       if (definition.shape === "fire") cutout.flame(x, y, z, tileUv(TILE.flame), world.skyLight(x, y, z) / 15);
       const squash = definition.shape === "slab" && definition.doubled === null;
+      // A plant standing in the top of the water keeps the water's surface round it.
+      if (definition.fluid === "water" && blockById(world.get(x, y + 1, z)).fluid !== "water") {
+        const up = FACES.find((face) => face.normal[1] === 1)!;
+        water.surfaceQuad(x, y, z, up, tileUv(blockById(WATER).tiles.top), blockLightSample(world, x, y + 1, z), WHITE, (cx, cz) => liquidCorner(world, x + cx, y, z + cz, "water"));
+      }
       for (const box of boxes) for (const face of FACES) {
         const axis = face.normal[0] !== 0 ? 0 : face.normal[1] !== 0 ? 1 : 2;
         const positive = face.normal[axis]! > 0;
         // Amber thread is a line on the floor: only its upper face is drawn.
         if (definition.amber === "thread" && !(axis === 1 && positive)) continue;
+        // A floatleaf is a leaf, not a slab: it has an upper side and an under side and no edge to speak of.
+        if (id === FLOATLEAF && axis !== 1) continue;
         const flush = positive ? box[axis + 3]! >= 1 : box[axis]! <= 0;
         const nx = x + face.normal[0];
         const ny = y + face.normal[1];

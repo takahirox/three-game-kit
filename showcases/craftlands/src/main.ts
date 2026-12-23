@@ -911,6 +911,7 @@ const BED_GAIN: Readonly<Record<AmbienceBed, number>> = { wind: 0.5, night: 0.4,
 let nearWater = 0;
 let nearWaterTick = -1;
 let birdBucket = -1;
+let lastFrogBucket = -1;
 
 /** How much open water lies within six blocks at about foot level, sampled a few times a second. */
 function senseWater(snapshot: CraftlandsSnapshot): number {
@@ -951,6 +952,16 @@ function updateAmbience(snapshot: CraftlandsSnapshot): void {
     let playing = voice;
     if (playing === undefined || playing.stopped) { const outcome = audio.playEffect(`ambient.${bed}`, { loop: true, volume: 0 }); if (!outcome.ok) continue; playing = outcome.value; bedVoices.set(bed, playing); }
     playing.setVolume(Math.max(0, Math.min(1, bedLevels[bed] * BED_GAIN[bed] * soundVolume)));
+  }
+  // Frogs answer one another across the Reedmire's pools: the readier they are, the less they wait.
+  const frogBucket = Math.floor(snapshot.tick / 24);
+  if (frogBucket !== lastFrogBucket) {
+    lastFrogBucket = frogBucket;
+    if (ready && mix.frogs > 0 && Math.abs(pitch(frogBucket * 9.31, 1) - 1) < 0.5 * mix.frogs) {
+      const angle = pitch(frogBucket * 4.3, Math.PI) * 2; const reach = 5 + Math.abs(pitch(frogBucket * 6.7, 14) - 1);
+      const p = snapshot.player.position;
+      playSound(["frog.a", "frog.b", "frog.a", "frog.c"][frogBucket % 4]!, 0.5, pitch(frogBucket, 0.22), { x: p.x + Math.cos(angle) * reach, y: p.y, z: p.z + Math.sin(angle) * reach });
+    }
   }
   // A bird calls from somewhere off in the trees every so often, never twice from the same place.
   const bucket = Math.floor(snapshot.tick / 90);

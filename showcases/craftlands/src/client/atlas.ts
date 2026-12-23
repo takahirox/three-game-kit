@@ -1471,6 +1471,23 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.duskBricks]: (px, py, noise) => bricks(px, py, noise, 0x5c5876, 0x38354c),
   [TILE.glowboughPlanks]: (px, py, noise) => planks(px, py, noise, 0xc9d6dc, 0x8f9fae),
   // Ribbonweed: three fronds that sway once over the height of a tile, so a stand of it joins from cell to cell.
+  // Peat: near-black fibrous soil, with pale root threads lying every which way in it.
+  [TILE.peat]: (px, py, noise) => {
+    const thread = (px * 7 + py * 3) % 17 === 0 || (px * 2 + py * 9) % 23 === 0;
+    return thread ? solid(0x7a5c3a, 0.85 + noise * 0.2) : wash((px + py * 3) % 7 < 2 ? 0x2c1f16 : 0x3b2a1e, px, py, noise, 947, 0.1, 0.05);
+  },
+  // Floatleaf: a round pad with a notch cut to its middle, veins fanning from the stalk.
+  [TILE.floatleaf]: (px, py, noise) => {
+    const dx = px - 7.5; const dy = py - 7.5;
+    const reach = Math.hypot(dx, dy);
+    if (reach > 7.2) return CLEAR;
+    // The notch: a wedge open to the south-east.
+    if (dx > 0.5 && dy > 0.5 && Math.abs(dx - dy) < 1.2 + reach * 0.12) return CLEAR;
+    if (reach > 6.2) return solid(0x2f6f3a, 0.9 + noise * 0.12);
+    const angle = Math.atan2(dy, dx);
+    const vein = Math.abs(Math.sin(angle * 4)) < 0.16 && reach > 1.2;
+    return solid(vein ? 0x9bd27a : reach < 1.3 ? 0xd9e88a : 0x4f9a4a, 0.9 + noise * 0.14);
+  },
   [TILE.ribbonweed]: (px, py, noise) => {
     for (const [root, phase, wide] of [[3, 0, 2], [8, 2.1, 3], [12, 4.2, 2]] as const) {
       const lean = Math.round(Math.sin((py / 16) * Math.PI * 2 + phase) * 1.4);

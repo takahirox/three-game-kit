@@ -3,7 +3,7 @@
  * (seed, x, z) so any runtime — browser or a future authoritative server — generates identical chunks.
  */
 import {
-  AIR, AMBER_ORE, BASALT, DUSKSTONE, GLOAM_TURF, GLOWBOUGH_LEAVES, GLOWBOUGH_LOG, STARBLOOM, WISPGRASS, RIBBONWEED, RUSHES, RUSH_STALK, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
+  AIR, AMBER_ORE, BASALT, DUSKSTONE, FLOATLEAF, GLOAM_TURF, GLOWBOUGH_LEAVES, GLOWBOUGH_LOG, PEAT, STARBLOOM, WISPGRASS, RIBBONWEED, RUSHES, RUSH_STALK, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
 } from "./blocks.js";
 import { fbm2, hash2, hash3, valueNoise3 } from "./noise.js";
 import { STRUCTURE_CELL, planStructure, stampStructure, structureCovers, structureLoot, type LootStack, type Structure, type StructureKind } from "./structures.js";
@@ -14,15 +14,15 @@ export const SEA_LEVEL = 62;
 export const LAVA_LEVEL = 10;
 export const CHUNK_VOLUME = CHUNK * HEIGHT * CHUNK;
 
-export const BIOME = Object.freeze({ ocean: 0, beach: 1, plains: 2, forest: 3, birchForest: 4, desert: 5, snowy: 6, mountains: 7, river: 8, gloam: 9 });
+export const BIOME = Object.freeze({ ocean: 0, beach: 1, plains: 2, forest: 3, birchForest: 4, desert: 5, snowy: 6, mountains: 7, river: 8, gloam: 9, fen: 10 });
 export type BiomeId = (typeof BIOME)[keyof typeof BIOME];
-export const BIOME_NAMES: readonly string[] = Object.freeze(["Ocean", "Shore", "Meadow", "Deepwood", "Amber Grove", "Dunes", "Frostfield", "Highlands", "River", "The Gloam"]);
+export const BIOME_NAMES: readonly string[] = Object.freeze(["Ocean", "Shore", "Meadow", "Deepwood", "Amber Grove", "Dunes", "Frostfield", "Highlands", "River", "The Gloam", "Reedmire"]);
 
 /** Grass / foliage tint per biome as packed RGB. */
-export const BIOME_GRASS: readonly number[] = Object.freeze([0x74c78a, 0x9bd06a, 0x9bd05a, 0x4aa871, 0xc4c45a, 0xd0c268, 0xa9dcc4, 0x7fbf95, 0x74c78a, 0x8fd6c8]);
-export const BIOME_FOLIAGE: readonly number[] = Object.freeze([0x5cb879, 0x7cc05a, 0x6fc04a, 0x2f9468, 0x9ab84a, 0xb9b04a, 0x7fc4ae, 0x5fae84, 0x5cb879, 0x5fe0c8]);
+export const BIOME_GRASS: readonly number[] = Object.freeze([0x74c78a, 0x9bd06a, 0x9bd05a, 0x4aa871, 0xc4c45a, 0xd0c268, 0xa9dcc4, 0x7fbf95, 0x74c78a, 0x8fd6c8, 0x7ea653]);
+export const BIOME_FOLIAGE: readonly number[] = Object.freeze([0x5cb879, 0x7cc05a, 0x6fc04a, 0x2f9468, 0x9ab84a, 0xb9b04a, 0x7fc4ae, 0x5fae84, 0x5cb879, 0x5fe0c8, 0x86a55a]);
 
-export type TreeKind = "oak" | "birch" | "pine" | "glow";
+export type TreeKind = "oak" | "birch" | "pine" | "glow" | "willow";
 
 /**
  * The Gloam is a second realm laid in the same world, far to the south: the column that answers to a
@@ -57,13 +57,20 @@ function gloamIsle(seed: number, x: number, z: number, deck: 0 | 1): Isle | null
 }
 
 function treeDensity(biome: BiomeId): number {
-  return biome === BIOME.forest ? 0.055 : biome === BIOME.birchForest ? 0.05 : biome === BIOME.plains ? 0.004 : biome === BIOME.snowy ? 0.022 : biome === BIOME.mountains ? 0.012 : 0;
+  return biome === BIOME.forest ? 0.055 : biome === BIOME.birchForest ? 0.05 : biome === BIOME.plains ? 0.004 : biome === BIOME.snowy ? 0.022 : biome === BIOME.mountains ? 0.012 : biome === BIOME.fen ? 0.014 : 0;
+}
+
+/** Eases 0 → 1 as `t` crosses 0 → 1. */
+function ease(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
 }
 
 /** The kind of tree a sapling grows into in a biome. */
 export function treeKindFor(biome: BiomeId, roll: number): TreeKind {
   if (biome === BIOME.snowy || biome === BIOME.mountains) return "pine";
   if (biome === BIOME.birchForest) return "birch";
+  if (biome === BIOME.fen) return "willow";
   return roll < 0.1 ? "birch" : "oak";
 }
 
@@ -90,6 +97,27 @@ export function stampTree(kind: TreeKind, trunk: number, salt: number, x: number
     }
     put(x, ground + trunk + 1, z, leaves, true);
     put(x, ground + trunk + 2, z, leaves, true);
+    return;
+  }
+  if (kind === "willow") {
+    // A mirewillow: a short bole, a wide low crown, and curtains of leaf hanging from its rim almost to the ground.
+    for (let dy = trunk - 1; dy <= trunk + 1; dy += 1) {
+      const radius = dy === trunk + 1 ? 1 : dy === trunk ? 2 : 3;
+      for (let dx = -radius; dx <= radius; dx += 1) for (let dz = -radius; dz <= radius; dz += 1) {
+        const reach = dx * dx + dz * dz;
+        if (reach > radius * radius + 1) continue;
+        if (dx === 0 && dz === 0 && dy <= trunk) continue;
+        if (radius === 3 && reach >= 9 && hash3(x + dx, dy, z + dz, salt) < 0.3) continue;
+        put(x + dx, ground + dy, z + dz, leaves, true);
+      }
+    }
+    for (let dx = -3; dx <= 3; dx += 1) for (let dz = -3; dz <= 3; dz += 1) {
+      const reach = dx * dx + dz * dz;
+      if (reach < 8 || reach > 10) continue;
+      const roll = hash3(x + dx, 91, z + dz, salt);
+      if (roll >= 0.6) continue;
+      for (let drop = 1; drop <= 1 + Math.floor(roll * 5) && trunk - 1 - drop >= 1; drop += 1) put(x + dx, ground + trunk - 1 - drop, z + dz, leaves, true);
+    }
     return;
   }
   for (let dy = trunk - 2; dy <= trunk + 1; dy += 1) {
@@ -191,9 +219,19 @@ export class TerrainGenerator {
     let height = base + hills + (ridges * ridges) * 14 * erosion;
     let biome: BiomeId = BIOME.plains;
     if (river < 0.018 && land > 0.35) { height = Math.min(height, SEA_LEVEL - 2 - (0.018 - river) * 120); biome = BIOME.river; }
+    // The Reedmire: where low ground is wet enough and mild enough it sinks to the waterline and breaks into pools and hummocks.
+    let mire = 0;
+    if (biome !== BIOME.river) {
+      mire = ease((humidity - 0.585) / 0.05) * (1 - ease((height - (SEA_LEVEL + 5)) / 6)) * ease((height - (SEA_LEVEL - 3)) / 3) * ease((temperature - 0.42) / 0.03) * (1 - ease((erosion - 0.5) / 0.1));
+      if (mire > 0) {
+        const pools = fbm2(x * 0.075 + 310, z * 0.075 - 140, seed + 67, 2);
+        height += (SEA_LEVEL - 2.4 + pools * 3.9 - height) * mire;
+      }
+    }
     height = Math.round(Math.max(8, Math.min(HEIGHT - 10, height)));
     if (biome !== BIOME.river) {
-      if (height < SEA_LEVEL - 1) biome = BIOME.ocean;
+      if (mire > 0.7 && height >= SEA_LEVEL - 2 && height <= SEA_LEVEL + 2) biome = BIOME.fen;
+      else if (height < SEA_LEVEL - 1) biome = BIOME.ocean;
       else if (height <= SEA_LEVEL + 1) biome = BIOME.beach;
       else if (height > SEA_LEVEL + 34 || (erosion > 0.62 && height > SEA_LEVEL + 20)) biome = BIOME.mountains;
       else if (temperature < 0.42) biome = BIOME.snowy;
@@ -225,6 +263,7 @@ export class TerrainGenerator {
       for (let y = 0; y <= height; y += 1) {
         let id = y < basaltTop && y < height - surfaceDepth ? BASALT : STONE;
         if (y <= 1 + Math.floor(hash3(x, y, z, seed + 1) * 3) && y < 5) id = BEDROCK;
+        else if (biome === BIOME.fen && y >= height - 2) id = y === height && height >= SEA_LEVEL ? GRASS : y === height && hash2(x, z, seed + 6) < 0.12 ? CLAY : PEAT;
         else if (y === height) id = rocky ? STONE : sandy ? SAND : biome === BIOME.snowy ? GRASS : biome === BIOME.ocean ? (hash2(x, z, seed + 5) < 0.3 ? GRAVEL : hash2(x, z, seed + 6) < 0.15 ? CLAY : DIRT) : GRASS;
         else if (y >= height - surfaceDepth) id = rocky ? STONE : sandy ? (y < height - 2 ? SANDSTONE : SAND) : DIRT;
         else {
@@ -357,7 +396,9 @@ export class TerrainGenerator {
 
   private treeAt(x: number, z: number): Readonly<{ kind: TreeKind; trunk: number }> | null {
     const { height, biome } = this.column(x, z);
-    if (height <= SEA_LEVEL + 1 || height + 13 >= HEIGHT) return null;
+    // Mirewillows stand on the hummocks, right at the water's edge.
+    if (biome === BIOME.fen ? height < SEA_LEVEL : height <= SEA_LEVEL + 1) return null;
+    if (height + 13 >= HEIGHT) return null;
     const density = treeDensity(biome);
     if (density === 0 || hash2(x, z, this.seed + 7) >= density) return null;
     const structure = this.structureAt(x, z);
@@ -368,12 +409,13 @@ export class TerrainGenerator {
       if (dz < 0 || (dz === 0 && dx < 0)) {
         const other = this.column(x + dx, z + dz);
         const otherDensity = treeDensity(other.biome);
-        if (other.height > SEA_LEVEL + 1 && otherDensity > 0 && hash2(x + dx, z + dz, this.seed + 7) < otherDensity) return null;
+        if ((other.biome === BIOME.fen ? other.height >= SEA_LEVEL : other.height > SEA_LEVEL + 1) && otherDensity > 0 && hash2(x + dx, z + dz, this.seed + 7) < otherDensity) return null;
       }
     }
     const roll = hash2(x, z, this.seed + 8);
     // Frostpines own the cold: every tree of the frostfields, and most of those in the highlands.
     if (biome === BIOME.snowy || (biome === BIOME.mountains && roll < 0.7)) return { kind: "pine", trunk: 6 + Math.floor(hash2(x, z, this.seed + 9) * 4) };
+    if (biome === BIOME.fen) return { kind: "willow", trunk: 4 + Math.floor(hash2(x, z, this.seed + 9) * 2) };
     const birch = biome === BIOME.birchForest ? roll < 0.85 : roll < 0.1;
     return { kind: birch ? "birch" : "oak", trunk: 4 + Math.floor(hash2(x, z, this.seed + 9) * 3) };
   }
@@ -420,6 +462,12 @@ export class TerrainGenerator {
         for (let y = 1; y <= tall && blocks[chunkIndex(lx, height + y, lz)] === WATER; y += 1) blocks[chunkIndex(lx, height + y, lz)] = RIBBONWEED;
         continue;
       }
+      // Floatleaf: rafts of pads on the Reedmire's pools, lying in the top of the water.
+      if (biome === BIOME.fen && height < SEA_LEVEL && blocks[chunkIndex(lx, SEA_LEVEL, lz)] === WATER && blocks[chunkIndex(lx, SEA_LEVEL + 1, lz)] === AIR
+        && fbm2(x * 0.16, z * 0.16, this.seed + 68, 2) > 0.5 && hash2(x, z, this.seed + 69) < 0.34) {
+        blocks[chunkIndex(lx, SEA_LEVEL, lz)] = FLOATLEAF;
+        continue;
+      }
       if (blocks[above] !== AIR) continue;
       const roll = hash2(x, z, this.seed + 13);
       // Rushes: clumps on dry ground at the waterline, wherever a neighbouring column is under water.
@@ -434,7 +482,7 @@ export class TerrainGenerator {
         continue;
       }
       if (top === GRASS) {
-        const grassy = biome === BIOME.plains ? 0.3 : biome === BIOME.forest ? 0.22 : biome === BIOME.birchForest ? 0.2 : biome === BIOME.snowy ? 0 : 0.08;
+        const grassy = biome === BIOME.fen ? 0.42 : biome === BIOME.plains ? 0.3 : biome === BIOME.forest ? 0.22 : biome === BIOME.birchForest ? 0.2 : biome === BIOME.snowy ? 0 : 0.08;
         if (roll < grassy) blocks[above] = TALL_GRASS;
         else if (roll < grassy + 0.012) blocks[above] = hash2(x, z, this.seed + 14) < 0.5 ? DANDELION : POPPY;
         // Dewberry thickets: loose clumps in meadows and woods, about half of them in fruit.

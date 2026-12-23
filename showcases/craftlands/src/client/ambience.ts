@@ -37,14 +37,16 @@ export interface AmbienceMix {
   readonly shore: number;
   /** Whether birds would call here: daylight, open sky, green country, no rain. */
   readonly birds: number;
+  /** How ready the Reedmire's frogs are to speak: by night, and at any hour in the rain. */
+  readonly frogs: number;
 }
 
 export const AMBIENCE_BEDS = ["wind", "night", "deep", "under", "shore"] as const;
 export type AmbienceBed = (typeof AMBIENCE_BEDS)[number];
 
-const SILENT: AmbienceMix = Object.freeze({ wind: 0, night: 0, deep: 0, under: 0, shore: 0, birds: 0 });
+const SILENT: AmbienceMix = Object.freeze({ wind: 0, night: 0, deep: 0, under: 0, shore: 0, birds: 0, frogs: 0 });
 const BARE = new Set(["Frostfield", "Highlands", "Dunes"]);
-const GREEN = new Set(["Meadow", "Deepwood", "Amber Grove", "River", "Shore"]);
+const GREEN = new Set(["Meadow", "Deepwood", "Amber Grove", "River", "Shore", "Reedmire"]);
 const clamp = (value: number): number => Math.max(0, Math.min(1, value));
 
 export function ambienceMix(context: AmbienceContext): AmbienceMix {
@@ -62,5 +64,6 @@ export function ambienceMix(context: AmbienceContext): AmbienceMix {
   const aloft = clamp((context.y - context.surface - 6) / 12);
   const night = clamp(open * (1 - context.daylight) * insects * (1 - context.rain * 0.8) * (1 - aloft));
   const birds = context.exposed && context.daylight > 0.6 && context.rain < 0.2 && GREEN.has(context.biome) ? 1 : 0;
-  return Object.freeze({ wind, night, deep: depth, under: 0, shore: clamp(context.nearWater * open), birds });
+  const frogs = context.biome === "Reedmire" && context.exposed ? clamp(Math.max(1 - context.daylight * 1.8, context.rain * 0.7) * (1 - aloft)) : 0;
+  return Object.freeze({ wind, night, deep: depth, under: 0, shore: clamp(context.nearWater * open), birds, frogs });
 }

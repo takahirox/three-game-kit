@@ -266,11 +266,14 @@ attribute vec3 seed;
 uniform float time;
 uniform vec3 eyeWrapped;
 uniform float scale;
+uniform float rise;
+uniform float blink;
+uniform float strength;
 varying float vAlpha;
 const vec3 BOX = vec3(36.0, 26.0, 36.0);
 void main() {
   vec3 p = seed * BOX;
-  p.y += time * (0.18 + seed.x * 0.3);
+  p.y += time * (0.18 + seed.x * 0.3) * rise + sin(time * 0.4 + seed.y * 31.0) * (1.0 - rise) * 0.8;
   p.x += sin(time * 0.31 + seed.z * 40.0) * 0.9;
   p.z += cos(time * 0.23 + seed.x * 40.0) * 0.9;
   p = mod(p - eyeWrapped, BOX) - BOX * 0.5;
@@ -279,16 +282,19 @@ void main() {
   float twinkle = sin(time * (0.9 + seed.y) + seed.y * 50.0);
   // Fading toward the walls of the box hides the wrap.
   float edge = 1.0 - smoothstep(0.7, 1.0, max(abs(p.x) / (BOX.x * 0.5), max(abs(p.y) / (BOX.y * 0.5), abs(p.z) / (BOX.z * 0.5))));
-  vAlpha = (0.45 + 0.55 * twinkle * twinkle) * edge * smoothstep(0.6, 2.5, -view.z);
+  // Motes shimmer; fireflies are dark most of the time and then, for a moment, not.
+  float flare = pow(max(0.0, sin(time * (1.1 + seed.y * 1.4) + seed.x * 50.0)), 3.0);
+  vAlpha = mix(0.45 + 0.55 * twinkle * twinkle, flare, blink) * strength * edge * smoothstep(0.6, 2.5, -view.z);
   gl_PointSize = clamp(scale * (0.1 + seed.z * 0.1) / max(0.5, -view.z), 2.0, 14.0);
 }`;
 
 export const MOTE_FRAGMENT = /* glsl */ `
 varying float vAlpha;
+uniform vec3 tint;
 void main() {
   float d = length(gl_PointCoord - 0.5);
   float glow = 1.0 - smoothstep(0.05, 0.5, d);
-  gl_FragColor = vec4(vec3(0.5, 1.0, 0.74) * glow * vAlpha, 1.0);
+  gl_FragColor = vec4(tint * glow * vAlpha, 1.0);
 }`;
 
 export const PRECIPITATION_VERTEX = /* glsl */ `
