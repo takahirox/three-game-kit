@@ -19,4 +19,5 @@ export const MOB_TILE = Object.freeze({
   mote: 161,
   // Finlet: a small silver fish with an amber back.
   finletFace: 162, finletScale: 163, finletFin: 164,
+  peddlerFace: 165, peddlerCoat: 166, peddlerPack: 167, peddlerHat: 168, peddlerRoll: 169,
 });

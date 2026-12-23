@@ -8,7 +8,7 @@ import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
 import { HEIGHT } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "gloomkin" | "sporecap" | "thornback";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "peddler" | "gloomkin" | "sporecap" | "thornback";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -30,6 +30,8 @@ export interface MobDefinition {
   readonly favourite: string | null;
   /** Lives in water: swims instead of walking, and cannot last long out of it. */
   readonly aquatic: boolean;
+  /** Keeps to a post, turns to face a visitor, and cannot be harmed. */
+  readonly steadfast: boolean;
 }
 
 /** Ticks a newborn takes to grow up, a fed adult stays fond, and a parent rests before pairing again. */
@@ -37,8 +39,8 @@ export const YOUNG_TICKS = 14400;
 export const FOND_TICKS = 900;
 export const REST_TICKS = 7200;
 
-function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean }): MobDefinition {
-  return Object.freeze({ kind, name, aquatic: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
+function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic" | "steadfast"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean; readonly steadfast?: boolean }): MobDefinition {
+  return Object.freeze({ kind, name, aquatic: false, steadfast: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
 }
 
 export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.freeze({
@@ -46,6 +48,7 @@ export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.
   snuffler: define("snuffler", "Snuffler", { halfWidth: 0.35, height: 0.8, eyeHeight: 0.6, maxHealth: 8, speed: 1.9, hostile: false, drops: [{ key: "raw_shank", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "dewberries" }),
   tuftram: define("tuftram", "Tuftram", { halfWidth: 0.45, height: 1.35, eyeHeight: 1.15, maxHealth: 10, speed: 1.5, hostile: false, drops: [{ key: "raw_rib", min: 1, max: 2 }, { key: "white_wool", min: 1, max: 1 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "sungrain" }),
   pipwing: define("pipwing", "Pipwing", { halfWidth: 0.2, height: 0.8, eyeHeight: 0.7, maxHealth: 4, speed: 1.7, hostile: false, drops: [{ key: "raw_fowl", min: 1, max: 1 }, { key: "feather", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "seeds" }),
+  peddler: define("peddler", "Peddler", { halfWidth: 0.3, height: 1.7, eyeHeight: 1.45, maxHealth: 20, speed: 0.9, hostile: false, drops: [], xp: 0, attackDamage: 0, attackReach: 0, favourite: null, steadfast: true }),
   finlet: define("finlet", "Finlet", { halfWidth: 0.2, height: 0.3, eyeHeight: 0.15, maxHealth: 3, speed: 1.5, hostile: false, drops: [{ key: "raw_finlet", min: 1, max: 1 }], xp: 1, attackDamage: 0, attackReach: 0, favourite: null, aquatic: true }),
   gloomkin: define("gloomkin", "Gloomkin", { halfWidth: 0.35, height: 1.7, eyeHeight: 1.35, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "amber_shard", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6, favourite: null }),
   sporecap: define("sporecap", "Sporecap", { halfWidth: 0.3, height: 1.5, eyeHeight: 0.8, maxHealth: 18, speed: 2.5, hostile: true, drops: [{ key: "spore_powder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3, favourite: null }),
@@ -94,6 +97,8 @@ export interface Mob {
   layTicks: number;
   /** A swimmer's vertical intent, −1 (down) to 1 (up). */
   drift: number;
+  /** Where a steadfast creature keeps its post, if it has one. */
+  home: Readonly<{ x: number; z: number }> | null;
   /** Ticks a swimmer has spent out of water. */
   dryTicks: number;
 }
@@ -178,6 +183,7 @@ export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
     kept: false,
     layTicks: 7200 + (id * 2654435761 >>> 0) % 7200,
     drift: 0,
+    home: null,
     dryTicks: 0,
   };
 }
@@ -213,7 +219,7 @@ function hurt(mob: Mob, amount: number): void {
 
 /** Applies damage with knockback away from (sourceX, sourceZ). Returns true when the hit was lethal. Ignored during invulnerability frames. */
 export function damageMob(mob: Mob, amount: number, sourceX: number, sourceZ: number, knockback = 0.4): boolean {
-  if (mob.hurtTicks > 0 || mob.deadTicks > 0) return false;
+  if (mob.hurtTicks > 0 || mob.deadTicks > 0 || MOB_DEFINITIONS[mob.kind].steadfast) return false;
   mob.health -= amount;
   mob.hurtTicks = 10;
   let dx = mob.position.x - sourceX;
@@ -405,6 +411,9 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
           mate = null;
         }
       }
+      // A steadfast creature drifts back toward its post, and stops to face a visitor.
+      const post = definition.steadfast && mob.home !== null ? mob.home : null;
+      const visited = definition.steadfast && player.alive && distance < 4.5;
       const tempted = !definition.hostile && player.alive && player.heldKey !== undefined && player.heldKey !== null && player.heldKey === definition.favourite && distance < 9;
       if (mob.panicTicks > 0) {
         // Bolting: keep running, veering every half second.
@@ -413,6 +422,15 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         if (mob.panicTicks % 30 === 0) mob.wanderYaw += (roll(4) - 0.5) * 1.6;
       } else if (mate !== null) {
         mob.wanderYaw = Math.atan2(-(mate.position.x - mob.position.x), -(mate.position.z - mob.position.z));
+        mob.moving = true;
+        mob.wanderTicks = 30;
+      } else if (visited) {
+        mob.moving = false;
+        mob.yaw = Math.atan2(-dx, -dz);
+        mob.wanderYaw = mob.yaw;
+        mob.wanderTicks = 40;
+      } else if (post !== null && Math.hypot(post.x - mob.position.x, post.z - mob.position.z) > 5) {
+        mob.wanderYaw = Math.atan2(-(post.x - mob.position.x), -(post.z - mob.position.z));
         mob.moving = true;
         mob.wanderTicks = 30;
       } else if (tempted) {
@@ -640,10 +658,10 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   return events;
 }
 
-export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean }>;
+export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean; readonly home?: readonly [number, number] }>;
 
 export function serializeMobs(mobs: readonly Mob[]): readonly SerializedMob[] {
-  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}) }));
+  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}), ...(mob.home !== null ? { home: [mob.home.x, mob.home.z] as const } : {}) }));
 }
 
 function isMobKind(value: unknown): value is MobKind {
@@ -665,7 +683,8 @@ export function deserializeMobs(data: unknown): Mob[] {
     mob.wanderYaw = yaw as number;
     mob.headYaw = yaw as number;
     mob.health = Math.max(1, Math.min(MOB_DEFINITIONS[kind].maxHealth, health as number));
-    const { age, rest, kept } = record;
+    const { age, rest, kept, home } = record;
+    if (Array.isArray(home) && home.length === 2 && home.every((value) => typeof value === "number" && Number.isFinite(value))) mob.home = Object.freeze({ x: home[0] as number, z: home[1] as number });
     if (typeof age === "number" && Number.isFinite(age)) mob.age = Math.max(-YOUNG_TICKS, Math.min(0, Math.floor(age)));
     if (typeof rest === "number" && Number.isFinite(rest)) mob.restTicks = Math.max(0, Math.min(REST_TICKS, Math.floor(rest)));
     mob.kept = kept === true;

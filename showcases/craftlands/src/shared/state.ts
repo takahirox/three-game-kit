@@ -4,7 +4,7 @@ import type { MobKind } from "./mobs.js";
 import type { Vec3 } from "./world.js";
 
 export type Phase = "title" | "playing" | "paused" | "dead";
-export type Screen = "none" | "inventory" | "crafting" | "furnace" | "chest" | "chat";
+export type Screen = "none" | "inventory" | "crafting" | "furnace" | "chest" | "barter" | "chat";
 export type GameMode = "survival" | "creative";
 export type Action =
   | "jump" | "jump-end" | "attack-start" | "attack-end" | "use-start" | "use-end" | "sprint-start" | "sprint-end" | "sneak-start" | "sneak-end"
@@ -101,6 +101,8 @@ export interface CraftlandsSnapshot {
   readonly heldItem: SlotValue;
   readonly items: readonly ItemEntitySnapshot[];
   readonly orbs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly value: number }>[];
+  /** The peddler being bartered with and what they have set out; `stock` is how many times the pack can cover each swap. */
+  readonly barter: Readonly<{ readonly name: string; readonly offers: readonly Readonly<{ readonly give: Readonly<{ key: string; count: number }>; readonly get: Readonly<{ key: string; count: number }>; readonly stock: number }>[] }> | null;
   /** The angling rod's float while it is out: in the air, riding the water (dipping while a catch is on), or caught on something. */
   readonly bobber: Readonly<{ readonly position: Vec3; readonly state: "flying" | "floating" | "snagged"; readonly biting: boolean }> | null;
   /** Skiffs afloat or beached; `position` is the middle of the hull's underside. */

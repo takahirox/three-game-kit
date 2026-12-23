@@ -24,6 +24,7 @@ import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, same
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
+import { peddlerName, peddlerOffers } from "./shared/barter.js";
 import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
 import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./shared/recipes.js";
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
@@ -72,6 +73,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "amber", title: "Light in the Basalt", description: "Chip an amber shard out of the deep", item: "amber_shard" },
   { id: "honed", title: "A Finer Edge", description: "Hone a tool on a whetstone", item: "*honed", icon: "whetstone" },
   { id: "skiff", title: "Out on the Water", description: "Climb aboard a skiff", item: "*rowed", icon: "skiff" },
+  { id: "barter", title: "Fair Exchange", description: "See what a peddler has set out", item: "*barter", icon: "lantern" },
   { id: "catch", title: "First Catch", description: "Land something with an angling rod", item: "*catch", icon: "angling_rod" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
@@ -98,6 +100,8 @@ export interface CraftlandsGame {
   press(action: Action): void;
   clickSlot(container: SlotContainer, index: number, button: "left" | "right", shift: boolean): void;
   fillRecipe(index: number, all?: boolean): boolean;
+  /** Makes one of the open peddler's swaps (as many times as the pack covers with `all`); false if it cannot be made. */
+  trade(index: number, all?: boolean): boolean;
   command(text: string): void;
   give(key: string, count: number): void;
   setMode(mode: GameMode): void;
@@ -278,6 +282,8 @@ class Game implements CraftlandsGame {
   private quills: Quill[] = [];
   private skiffs: Skiff[] = [];
   private bobber: Bobber | null = null;
+  /** Id of the peddler whose wares are open. */
+  private barterMob: number | null = null;
   /** Id of the skiff the wayfarer is sitting in, if any. */
   private riding: number | null = null;
   private orbs: XpOrb[] = [];
@@ -772,6 +778,8 @@ class Game implements CraftlandsGame {
     this.stepMobs(tick);
     this.stepQuills(tick);
     this.stepBobber(tick);
+    // The wares fold away if the peddler is lost sight of or left behind.
+    if (this.screen === "barter") { const post = this.barterPost(); if (post === null || Math.hypot(post.mob.position.x - this.player.position.x, post.mob.position.z - this.player.position.z) > 6) this.closeScreen(); }
     this.stepOrbs();
     this.stepFurnaces();
     this.stepBlocks(tick);
@@ -801,6 +809,7 @@ class Game implements CraftlandsGame {
     this.emit("screen-closed", this.screen);
     this.screen = "none";
     this.furnacePos = null;
+    this.barterMob = null;
   }
 
   private handleHotbar(): void {
@@ -1260,6 +1269,11 @@ class Game implements CraftlandsGame {
       if (found !== null) { this.riding = found.skiff.id; this.drawTicks = 0; this.swing = 1; this.pendingObtained.add("*rowed"); this.emit("skiff-boarded", PLAYER_ID); return; }
     }
     if (pressedUse && item?.key === "skiff" && this.launchSkiff()) return;
+    // A peddler under the crosshair lays out their wares.
+    if (pressedUse) {
+      const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
+      if (peddler !== null) { this.openScreen("barter"); this.barterMob = peddler.id; this.pendingObtained.add("*barter"); this.emit("barter-opened", String(peddler.id)); return; }
+    }
     // A gentle creature under the crosshair is offered whatever is in hand before anything else.
     if (pressedUse && slot !== null && this.offerTreat(slot.key, tick)) return;
     if (this.held.use && item?.food !== null && item !== undefined && this.eating === 0 && this.player.hunger < TUNING.maximumHunger && pressedUse) { this.eating = TUNING.eatTicks; this.emit("eating", item.key); return; }
@@ -1951,6 +1965,7 @@ class Game implements CraftlandsGame {
     this.dirtySinceSave = true;
     this.toastQueue.push(Object.freeze({ title: structure.name, description: "", item: LANDMARK_ICON[structure.kind], label: "Discovered" }));
     if (this.mode === "survival") this.addXp(6);
+    if (structure.kind === "camp" || structure.kind === "hut") this.postPeddler(structure);
     this.emit("discovered", structure.kind);
   }
 
@@ -2229,6 +2244,51 @@ class Game implements CraftlandsGame {
    * Lays a known recipe out on the open crafting grid from the pack: one set, or with `all` as many sets as
    * the stock and stack sizes allow. Whatever was on the grid goes back to the pack first.
    */
+  /** The peddler whose wares are open, with the post their offers follow from. */
+  private barterPost(): { mob: Mob; x: number; z: number } | null {
+    if (this.screen !== "barter" || this.barterMob === null) return null;
+    const mob = this.mobs.find((candidate) => candidate.id === this.barterMob && candidate.deadTicks === 0);
+    if (mob === undefined) return null;
+    return { mob, x: mob.home?.x ?? mob.position.x, z: mob.home?.z ?? mob.position.z };
+  }
+
+  trade(index: number, all = false): boolean {
+    if (this.isDisposed || this.phase !== "playing") return false;
+    const post = this.barterPost();
+    const offer = post === null ? undefined : peddlerOffers(post.x, post.z, this.world.seed)[index];
+    if (post === null || offer === undefined) return false;
+    const affordable = Math.floor(this.inventory.count(offer.give.key) / offer.give.count);
+    const times = Math.min(affordable, all ? 16 : 1);
+    if (times <= 0) { this.emit("trade-refused", offer.get.key); return false; }
+    this.inventory.remove(offer.give.key, offer.give.count * times);
+    const leftover = this.inventory.add(offer.get.key, offer.get.count * times, HOTBAR);
+    if (leftover > 0) this.spawnItem(offer.get.key, leftover, 0, this.eyePosition(), this.player.yaw, 2);
+    this.pendingObtained.add(offer.get.key);
+    this.dirtySinceSave = true;
+    this.emit("traded", offer.get.key, offer.get.count * times);
+    return true;
+  }
+
+  /** Sets a peddler down beside a newly found camp or hut, where they stay. */
+  private postPeddler(structure: Structure): void {
+    for (let ring = 2; ring <= structure.radius + 3; ring += 1) for (let step = 0; step < 8; step += 1) {
+      const angle = (step / 8) * Math.PI * 2 + ring;
+      const x = Math.floor(structure.x + 0.5 + Math.cos(angle) * ring);
+      const z = Math.floor(structure.z + 0.5 + Math.sin(angle) * ring);
+      if (!this.world.isLoaded(x, z)) continue;
+      const y = this.world.topSolid(x, z) + 1;
+      if (Math.abs(y - 1 - structure.y) > 2 || this.world.isLiquid(x, y, z) || this.world.isLiquid(x, y - 1, z) || this.world.isSolid(x, y + 1, z)) continue;
+      const mob = createMob(this.nextEntityId++, "peddler", vec3(x + 0.5, y, z + 0.5));
+      mob.kept = true;
+      mob.home = Object.freeze({ x: x + 0.5, z: z + 0.5 });
+      mob.yaw = Math.atan2(-(this.player.position.x - mob.position.x), -(this.player.position.z - mob.position.z));
+      mob.wanderYaw = mob.yaw; mob.headYaw = mob.yaw;
+      this.mobs.push(mob);
+      this.emit("peddler-arrived", structure.kind);
+      return;
+    }
+  }
+
   fillRecipe(index: number, all = false): boolean {
     if (this.isDisposed || this.phase !== "playing" || (this.screen !== "inventory" && this.screen !== "crafting") || (this.screen === "inventory" && this.mode === "creative")) return false;
     const recipe = RECIPES[index];
@@ -2387,7 +2447,7 @@ class Game implements CraftlandsGame {
       }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
-      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|gloomkin|sporecap|thornback>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); this.mobs.push(createMob(this.nextEntityId++, kind, spot)); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
+      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|peddler|gloomkin|sporecap|thornback>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
       case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /tp x y z, /spawn <mob>, /seed, /kill"); break;
       default: this.chat(`Unknown command: /${name}`);
     }
@@ -2527,6 +2587,11 @@ class Game implements CraftlandsGame {
       orbs: Object.freeze(this.orbs.map((orb) => Object.freeze({ id: orb.id, position: orb.position, value: orb.value }))),
       skiffs: Object.freeze(this.skiffs.map((skiff) => Object.freeze({ id: skiff.id, position: skiff.position, yaw: skiff.yaw }))),
       riding: this.riding,
+      barter: (() => {
+        const post = this.barterPost();
+        if (post === null) return null;
+        return Object.freeze({ name: peddlerName(post.x, post.z, this.world.seed), offers: Object.freeze(peddlerOffers(post.x, post.z, this.world.seed).map((offer) => Object.freeze({ give: offer.give, get: offer.get, stock: Math.floor(this.inventory.count(offer.give.key) / offer.give.count) }))) });
+      })(),
       bobber: this.bobber === null ? null : Object.freeze({ position: this.bobber.position, state: this.bobber.state, biting: this.bobber.bite > 0 }),
       quills: Object.freeze(this.quills.map((quill) => Object.freeze({ id: quill.id, position: quill.position, velocity: quill.velocity, stuck: quill.stuck }))),
       mobs: Object.freeze(mobs),

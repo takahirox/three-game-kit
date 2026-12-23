@@ -34,6 +34,7 @@ export interface CraftlandsHandle {
   press(action: Action): void;
   clickSlot(container: SlotContainer, index: number, button?: "left" | "right", shift?: boolean): void;
   fillRecipe(index: number, all?: boolean): boolean;
+  trade(index: number, all?: boolean): boolean;
   command(text: string): void;
   give(key: string, count: number): void;
   setMode(mode: GameMode): void;
@@ -260,6 +261,19 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const grid = document.createElement("div"); grid.className = "grid nine";
       for (let index = 0; index < 27; index += 1) grid.append(register(slotElement("chest", index)));
       panelTop.append(grid);
+    } else if (snapshot.screen === "barter") {
+      // A peddler's wares: what they ask on the left, what they hand over on the right. A row is lit when the pack covers it.
+      panelTitle.textContent = snapshot.barter === null ? "Peddler" : `${snapshot.barter.name} the Peddler`;
+      const list = document.createElement("div"); list.className = "offers";
+      (snapshot.barter?.offers ?? []).forEach((offer, index) => {
+        const row = document.createElement("button"); row.type = "button"; row.className = "offer"; row.dataset["offer"] = String(index);
+        const give = document.createElement("div"); give.className = "slot"; paintSlot(give, { key: offer.give.key, count: offer.give.count, damage: 0 });
+        const get = document.createElement("div"); get.className = "slot"; paintSlot(get, { key: offer.get.key, count: offer.get.count, damage: 0 });
+        const label = document.createElement("span"); label.textContent = `${itemByKey(offer.give.key)?.name ?? offer.give.key} for ${itemByKey(offer.get.key)?.name ?? offer.get.key}`;
+        row.append(give, arrow(), get, label);
+        list.append(row);
+      });
+      panelTop.append(list);
     } else if (snapshot.screen === "furnace") {
       panelTitle.textContent = "Furnace";
       const column = document.createElement("div"); column.className = "furnace-column";
@@ -291,8 +305,9 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   };
 
   const paintPanel = (snapshot: CraftlandsSnapshot): void => {
-    const key = `${snapshot.screen}:${snapshot.mode}`;
+    const key = `${snapshot.screen}:${snapshot.mode}:${snapshot.barter?.name ?? ""}`;
     if (key !== builtScreen) { builtScreen = key; buildPanel(snapshot); }
+    if (snapshot.barter !== null) panelTop.querySelectorAll<HTMLElement>(".offer").forEach((row, index) => row.classList.toggle("ready", (snapshot.barter?.offers[index]?.stock ?? 0) > 0));
     snapshot.inventory.forEach((value, index) => { const element = panelSlots.get(`inventory:${index}`); if (element !== undefined) paintSlot(element, value); });
     snapshot.craftGrid.forEach((value, index) => { const element = panelSlots.get(`craft:${index}`); if (element !== undefined) paintSlot(element, value); });
     snapshot.armor.forEach((value, index) => { const element = panelSlots.get(`armor:${index}`); if (element !== undefined) paintSlot(element, value); });
@@ -367,7 +382,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       lockHint.hidden = !(mode === "normal" && snapshot.phase === "playing" && snapshot.screen === "none" && !pointerLocked());
       continueButton.hidden = !snapshot.hasSave;
       const seedText = String(snapshot.seed); if (seedText !== lastSeed) { lastSeed = seedText; seedLabel.textContent = seedText; }
-      const panelOpen = snapshot.phase === "playing" && (snapshot.screen === "inventory" || snapshot.screen === "crafting" || snapshot.screen === "furnace" || snapshot.screen === "chest");
+      const panelOpen = snapshot.phase === "playing" && (snapshot.screen === "inventory" || snapshot.screen === "crafting" || snapshot.screen === "furnace" || snapshot.screen === "chest" || snapshot.screen === "barter");
       panel.hidden = !panelOpen;
       if (panelOpen) paintPanel(snapshot); else { tooltip.hidden = true; cursorItem.hidden = true; }
       const chatOpen = snapshot.phase === "playing" && snapshot.screen === "chat";
@@ -523,6 +538,12 @@ listen(document, "mousemove", ((event: MouseEvent) => {
 }) as EventListener);
 listen(document, "mousedown", ((event: MouseEvent) => {
   unlockAudio();
+  const offerRow = (event.target as HTMLElement | null)?.closest<HTMLElement>(".offer[data-offer]") ?? null;
+  if (offerRow !== null && game !== null) {
+    event.preventDefault();
+    game.trade(Number(offerRow.dataset["offer"]), event.shiftKey);
+    return;
+  }
   const recipeSlot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".slot[data-recipe]") ?? null;
   if (recipeSlot !== null && game !== null) {
     event.preventDefault();
@@ -692,6 +713,9 @@ function wireSounds(target: CraftlandsGame): void {
       case "rod-snagged": playSound("hit.wood", 0.4, 1.6); break;
       case "honed": playSound("hit.stone", 0.6, 1.9); playSound("pop", 0.5, 1.6 + (event.value ?? 1) * 0.15); break;
       case "hone-refused": playSound("hit.stone", 0.35, 0.8); break;
+      case "barter-opened": playSound("mob.peddler", 0.7, 1); break;
+      case "traded": playSound("pop", 0.6, 1.2); playSound("orb", 0.4, 0.9); break;
+      case "trade-refused": playSound("click", 0.3, 0.7); break;
       case "skiff-launched": playSound(event.subject === "water" ? "splash" : "hit.wood", 0.6, 0.9); break;
       case "skiff-boarded": playSound("hit.wood", 0.5, 0.8); break;
       case "skiff-left": playSound("hit.wood", 0.4, 1.1); break;
@@ -877,6 +901,7 @@ const handle: CraftlandsHandle = Object.freeze({
   press(action: Action) { game?.press(action); },
   clickSlot(container: SlotContainer, index: number, button: "left" | "right" = "left", shift = false) { game?.clickSlot(container, index, button, shift); },
   fillRecipe(index: number, all = false) { return game?.fillRecipe(index, all) ?? false; },
+  trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   command(text: string) { game?.command(text); },
   give(key: string, count: number) { game?.give(key, count); },
   setMode(next: GameMode) { game?.setMode(next); },

@@ -973,6 +973,25 @@ function finletScale(px: number, py: number, noise: number): Pixel {
   return speckle(scale ? 0x8fb0bd : py > 12 ? 0xe4f0f2 : 0xbcd6de, noise, 0.06);
 }
 
+const PEDDLER_FACE = [
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "..KK........KK..",
+  "..WK........WK..",
+  "................",
+  "......MMMM......",
+  "....BBBBBBBB....",
+  "...BBBBBBBBBB...",
+  "....BBBBBBBB....",
+  ".....BBBBBB.....",
+  "................",
+  "................",
+  "................",
+];
+
 const FINLET_FACE = [
   "................",
   "................",
@@ -1742,6 +1761,12 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [MOB_TILE.wayfarerTrousers]: (_px, py, noise) => speckle(py > 11 ? 0x4a2e1c : 0x3a3f4a, noise, 0.08),
   [MOB_TILE.wayfarerScarf]: (px, _py, noise) => speckle(px % 4 === 0 ? 0xc9852a : 0xe8a33a, noise, 0.08),
   [MOB_TILE.wayfarerPack]: (px, py, noise) => (py === 5 || py === 6 || px === 3 || px === 12 ? speckle(0x5a4028, noise, 0.08) : speckle(0x8a6a44, noise, 0.1)),
+  // Peddler: a moss-green coat with a stitched hem, a weathered face under a straw hat, and a canvas pack bound in cord.
+  [MOB_TILE.peddlerCoat]: (px, py, noise) => py === 13 && px % 3 !== 0 ? speckle(0xe6c487, noise, 0.06) : px === 7 || px === 8 ? speckle(0x3f5a40, noise, 0.06) : speckle(0x56784f, noise, 0.1),
+  [MOB_TILE.peddlerFace]: mobFace((_px, py, noise) => speckle(py < 3 ? 0xd9b25a : py > 12 ? 0x56784f : 0xc98f62, noise, 0.06), PEDDLER_FACE, { K: 0x2a1c14, W: 0xf3ead8, M: 0x8a4f38, B: 0xe8e4d8 }),
+  [MOB_TILE.peddlerHat]: (px, py, noise) => speckle((px + py * 2) % 4 === 0 ? 0xb8923f : 0xd9b25a, noise, 0.08),
+  [MOB_TILE.peddlerPack]: (px, py, noise) => py === 4 || py === 11 ? speckle(0x5a4630, noise, 0.06) : px === 3 || px === 12 ? speckle(0x6b5338, noise, 0.06) : speckle(0x9c7f55, noise, 0.1),
+  [MOB_TILE.peddlerRoll]: (px, _py, noise) => px % 5 === 2 ? speckle(0x5a4630, noise, 0.06) : speckle(0xa8473a, noise, 0.1),
   // Finlet: silver flanks under an amber back, scales picked out in a staggered grid.
   [MOB_TILE.finletScale]: finletScale,
   [MOB_TILE.finletFace]: mobFace(finletScale, FINLET_FACE, { W: 0xfdf8ec, K: 0x14181a, M: 0x7d97a3 }),

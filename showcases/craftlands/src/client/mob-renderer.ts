@@ -140,6 +140,20 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
     part("legL", null, [0.08, 0.36, 0.02], [0.05, 0.36, 0.05], [0, -0.18, 0], uniform(T.pipwingLeg)),
     part("legR", null, [-0.08, 0.36, 0.02], [0.05, 0.36, 0.05], [0, -0.18, 0], uniform(T.pipwingLeg)),
   ],
+  // Peddler: a stout figure under a wide-brimmed hat, bent a little by a tall pack with a bedroll on top.
+  peddler: [
+    part("upper", null, [0, 0.62, 0], null, [0, 0, 0], uniform(0), [0.08, 0, 0]),
+    part("torso", "upper", [0, 0, 0], [0.58, 0.72, 0.36], [0, 0.36, 0], uniform(T.peddlerCoat)),
+    part("pack", "torso", [0, 0.42, 0.26], [0.5, 0.74, 0.3], [0, 0, 0.04], uniform(T.peddlerPack)),
+    part("roll", "pack", [0, 0.44, 0.04], [0.62, 0.2, 0.22], [0, 0, 0], uniform(T.peddlerRoll)),
+    part("head", "upper", [0, 0.72, 0], [0.46, 0.44, 0.46], [0, 0.22, 0], withFront(T.peddlerFace, T.peddlerHat, T.peddlerCoat, T.peddlerHat)),
+    part("brim", "head", [0, 0.4, 0], [0.86, 0.06, 0.86], [0, 0, 0], uniform(T.peddlerHat)),
+    part("crown", "head", [0, 0.44, 0], [0.4, 0.2, 0.4], [0, 0.08, 0], uniform(T.peddlerHat)),
+    part("armL", "upper", [0.39, 0.62, 0], [0.2, 0.64, 0.24], [0, -0.26, 0], uniform(T.peddlerCoat)),
+    part("armR", "upper", [-0.39, 0.62, 0], [0.2, 0.64, 0.24], [0, -0.26, 0], uniform(T.peddlerCoat)),
+    part("legL", null, [0.14, 0.62, 0], [0.26, 0.62, 0.28], [0, -0.31, 0], uniform(T.peddlerPack)),
+    part("legR", null, [-0.14, 0.62, 0], [0.26, 0.62, 0.28], [0, -0.31, 0], uniform(T.peddlerPack)),
+  ],
   // Finlet: a narrow body with a tail that beats from side to side, a back fin and two small side fins.
   finlet: [
     part("body", null, [0, 0.15, 0], [0.14, 0.2, 0.4], [0, 0, 0], withFront(T.finletFace, T.finletScale)),

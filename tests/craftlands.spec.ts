@@ -427,6 +427,50 @@ test("Craftlands landmarks and weather: discovery, caches, the next-goal card an
   const cleared = await page.evaluate(() => { game().command("/weather clear"); game().advance(0.2); return { rain: game().snapshot().weather.rain, drops: game().inspectRenderer()!.precipitation }; });
   expect(cleared).toEqual({ rain: 0, drops: 0 });
 
+  // --- Finding a camp brings its peddler out; they keep their post, cannot be harmed, and swap goods ---
+  const post = await page.evaluate(() => {
+    game().loadScenario("camp"); game().advance(0.5);
+    const camp = game().nearestLandmark("camp")!;
+    const peddlers = game().snapshot().mobs.filter((mob) => mob.kind === "peddler");
+    const peddler = peddlers[0];
+    return { camp, count: peddlers.length, away: peddler === undefined ? -1 : Math.hypot(peddler.position.x - camp.x - 0.5, peddler.position.z - camp.z - 0.5), id: peddler?.id ?? -1, arrived: game().events().some((event) => event.kind === "peddler-arrived") };
+  });
+  expect(post).toMatchObject({ count: 1, arrived: true });
+  expect(post.away).toBeLessThan(post.camp.radius + 5);
+  const wares = await page.evaluate((id) => {
+    const face = () => {
+      const peddler = game().snapshot().mobs.find((mob) => mob.id === id)!; const here = game().snapshot().player.position;
+      const dx = peddler.position.x - here.x; const dz = peddler.position.z - here.z;
+      game().setLook(Math.atan2(-dx, -dz), Math.atan2(peddler.position.y + 1 - (here.y + 1.62), Math.hypot(dx, dz))); game().advance(1 / 60);
+    };
+    const peddler = game().snapshot().mobs.find((mob) => mob.id === id)!;
+    game().command(`/tp ${peddler.position.x + 1.6} ${peddler.position.y + 0.1} ${peddler.position.z + 0.2}`); game().advance(0.4);
+    face();
+    // A blow glances off.
+    game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(0.3);
+    const health = game().snapshot().mobs.find((mob) => mob.id === id)!.health;
+    face();
+    game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.2);
+    const barter = game().snapshot().barter;
+    const first = barter?.offers[0];
+    if (first !== undefined) game().give(first.give.key, first.give.count * 2);
+    game().advance(0.1);
+    return { health, screen: game().snapshot().screen, name: barter?.name ?? "", offers: barter?.offers.length ?? 0, first, before: first === undefined ? 0 : game().inspectInventory()[first.get.key] ?? 0 };
+  }, post.id);
+  expect(wares).toMatchObject({ health: 20, screen: "barter", offers: 4 });
+  await expect(page.locator("#panel-title")).toContainText(`${wares.name} the Peddler`);
+  await expect(page.locator(".offer")).toHaveCount(4);
+  await expect(page.locator(".offer").first()).toHaveClass(/ready/);
+  await page.locator(".offer").first().click({ modifiers: ["Shift"] });
+  const swapped = await page.evaluate(([give, get]) => { game().advance(0.1); return { gave: game().inspectInventory()[give!] ?? 0, got: game().inspectInventory()[get!] ?? 0, traded: game().events().filter((event) => event.kind === "traded").map((event) => event.value) }; }, [wares.first!.give.key, wares.first!.get.key]);
+  expect(swapped.gave).toBe(0);
+  expect(swapped.got).toBe(wares.before + wares.first!.get.count * 2);
+  expect(swapped.traded).toEqual([wares.first!.get.count * 2]);
+  await expect(page.locator(".offer").first()).not.toHaveClass(/ready/);
+  // Walking off folds the wares away.
+  const folded = await page.evaluate(() => { const here = game().snapshot().player.position; game().command(`/tp ${here.x + 9} ${here.y + 3} ${here.z}`); game().advance(0.2); return game().snapshot().screen; });
+  expect(folded).toBe("none");
+
   // --- The highlands north of spawn grow frostpines: a tall dark trunk under a tapering spire ---
   const pine = await page.evaluate(() => {
     game().command("/gamemode creative"); game().command("/tp 7.5 104 -143.5"); game().advance(0.5);
