@@ -119,7 +119,7 @@ export const DYES: readonly Readonly<{ key: string; name: string; color: number 
   { key: "teal", name: "Teal", color: 0x3f9a96 }, { key: "blue", name: "Blue", color: 0x3f6fc4 }, { key: "purple", name: "Purple", color: 0x8a56b5 }, { key: "black", name: "Black", color: 0x2e2e35 },
 ]);
 
-/** Atlas tile indices: a 16 × 16 grid of 16 px tiles (256 × 256 px), row-major. Rows 0–3 are blocks, 4–7 items, 8–11 mob skins. */
+/** Atlas tile indices: 16 px tiles, sixteen to a row and thirty-two rows deep (256 × 512 px), numbered row by row. Rows 0–3 are blocks, 4–7 items, 8–11 mob skins; rows 16 on took the overflow once the first sixteen filled. */
 export const TILE = Object.freeze({
   stone: 0, grassTop: 1, grassSide: 2, dirt: 3, cobblestone: 4, planks: 5, bedrock: 6, water: 7, lava: 8, sand: 9, gravel: 10, goldOre: 11, ironOre: 12, coalOre: 13, logSide: 14, logTop: 15,
   leaves: 16, glass: 17, diamondOre: 18, craftingTop: 19, craftingSide: 20, craftingFront: 21, furnaceSide: 22, furnaceFront: 23, furnaceFrontLit: 24, furnaceTop: 25, torch: 26, snow: 27, grassSideSnow: 28, sandstoneTop: 29, sandstoneSide: 30, bricks: 31,

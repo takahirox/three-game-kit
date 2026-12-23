@@ -8,7 +8,7 @@ import { BIOME, CHUNK, HEIGHT, chunkKey } from "../shared/terrain.js";
 import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
 import { TUNING } from "../shared/state.js";
 import type { Vec3, World } from "../shared/world.js";
-import { ATLAS_SIZE, paintAtlas, tileUv } from "./atlas.js";
+import { ATLAS_HEIGHT, ATLAS_WIDTH, paintAtlas, tileUv } from "./atlas.js";
 import { meshChunk, type ChunkGeometry, type ChunkMeshes, hasModel, meshBlockModel } from "./mesher.js";
 import { createMeshPool, type MeshPool } from "./mesh-pool.js";
 import { boundsOf } from "../shared/shapes.js";
@@ -414,11 +414,11 @@ class Renderer implements CraftlandsRenderer {
    * and every edge between a painted texel and an empty one gets a rim in that texel's colour.
    */
   private spriteGeometry(tile: number, size: number, tint: readonly [number, number, number] = [1, 1, 1]): THREE.BufferGeometry {
-    if (this.atlasPixels === null) this.atlasPixels = this.atlasCanvas.getContext("2d")!.getImageData(0, 0, ATLAS_SIZE, ATLAS_SIZE).data;
+    if (this.atlasPixels === null) this.atlasPixels = this.atlasCanvas.getContext("2d")!.getImageData(0, 0, ATLAS_WIDTH, ATLAS_HEIGHT).data;
     const pixels = this.atlasPixels;
     const originX = (tile % 16) * 16;
     const originY = Math.floor(tile / 16) * 16;
-    const solid = (px: number, py: number): boolean => px >= 0 && py >= 0 && px < 16 && py < 16 && pixels[((originY + py) * ATLAS_SIZE + originX + px) * 4 + 3]! >= 128;
+    const solid = (px: number, py: number): boolean => px >= 0 && py >= 0 && px < 16 && py < 16 && pixels[((originY + py) * ATLAS_WIDTH + originX + px) * 4 + 3]! >= 128;
     const positions: number[] = [];
     const uvs: number[] = [];
     const colors: number[] = [];
@@ -438,8 +438,8 @@ class Renderer implements CraftlandsRenderer {
       if (!solid(px, py)) continue;
       const x0 = -edge + px * step; const x1 = x0 + step;
       const y1 = edge - py * step; const y0 = y1 - step;
-      const u = (originX + px + 0.5) / ATLAS_SIZE;
-      const v = 1 - (originY + py + 0.5) / ATLAS_SIZE;
+      const u = (originX + px + 0.5) / ATLAS_WIDTH;
+      const v = 1 - (originY + py + 0.5) / ATLAS_HEIGHT;
       const at: readonly (readonly [number, number])[] = [[u, v], [u, v], [u, v], [u, v]];
       if (!solid(px, py - 1)) quad([[x0, y1, half], [x1, y1, half], [x1, y1, -half], [x0, y1, -half]], at, 0.95);
       if (!solid(px, py + 1)) quad([[x0, y0, -half], [x1, y0, -half], [x1, y0, half], [x0, y0, half]], at, 0.6);
@@ -1240,7 +1240,7 @@ class Renderer implements CraftlandsRenderer {
       meshes,
       triangles,
       textures: this.renderer.info.memory.textures,
-      estimatedTextureBytes: ATLAS_SIZE * ATLAS_SIZE * 4,
+      estimatedTextureBytes: ATLAS_WIDTH * ATLAS_HEIGHT * 4,
       shadowMapSize: SHADOW_SIZE,
       precipitation: this.precipitation.visible ? Number(this.precipitationMaterial.uniforms["amount"]!.value) : 0,
       overcast: this.overcast,

@@ -42,7 +42,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(boot.runtime!.scheduleSystemIds).toEqual(expect.arrayContaining(["movement-input-sample", "craftlands.rules.step", "health-damage-client-apply", "craftlands.camera.view", "three-render-frame"]));
   expect(boot.world).toMatchObject({ seed: 8_675_309, editCount: 0, simulationDistance: 3 });
   expect(boot.world!.loadedChunks).toBe(49);
-  expect(boot.renderer).toMatchObject({ backend: "three-webgl", disposed: false, chunks: 49, dirtyChunks: 0, textures: 3, estimatedTextureBytes: 262_144, shadowMapSize: 2048, width: 1280, height: 720, renderDistance: 3 });
+  expect(boot.renderer).toMatchObject({ backend: "three-webgl", disposed: false, chunks: 49, dirtyChunks: 0, textures: 3, estimatedTextureBytes: 524_288, shadowMapSize: 2048, width: 1280, height: 720, renderDistance: 3 });
   // Three GPU textures: the painted atlas plus the colour and depth attachments of the sun's shadow map.
   expect(boot.renderer!.triangles).toBeGreaterThan(100_000);
   expect(boot.save).toMatchObject({ ready: true, lastLoad: "not-found", lastSave: null, hasSave: false });

@@ -10,9 +10,9 @@ import { ITEM_TILE } from "../shared/items.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 import { hash2 } from "../shared/noise.js";
 
-import { ATLAS_SIZE, TILES_PER_ROW, TILE_SIZE, tileUv } from "./tile-uv.js";
+import { ATLAS_HEIGHT, ATLAS_WIDTH, TILES_PER_ROW, TILE_ROWS, TILE_SIZE, tileUv } from "./tile-uv.js";
 
-export { ATLAS_SIZE, TILES_PER_ROW, TILE_SIZE, tileUv };
+export { ATLAS_HEIGHT, ATLAS_WIDTH, TILES_PER_ROW, TILE_ROWS, TILE_SIZE, tileUv };
 
 type Pixel = readonly [number, number, number, number];
 type Painter = (px: number, py: number, noise: number) => Pixel;
@@ -2086,19 +2086,19 @@ function missing(px: number, py: number): Pixel {
 
 /** Paints the whole atlas into a canvas at runtime; no image files are involved. */
 export function paintAtlas(canvas: HTMLCanvasElement): HTMLCanvasElement {
-  canvas.width = ATLAS_SIZE;
-  canvas.height = ATLAS_SIZE;
+  canvas.width = ATLAS_WIDTH;
+  canvas.height = ATLAS_HEIGHT;
   const context = canvas.getContext("2d");
   if (context === null) throw new Error("Craftlands atlas requires a 2D canvas context");
-  const image = context.createImageData(ATLAS_SIZE, ATLAS_SIZE);
-  for (let tile = 0; tile < TILES_PER_ROW * TILES_PER_ROW; tile += 1) {
+  const image = context.createImageData(ATLAS_WIDTH, ATLAS_HEIGHT);
+  for (let tile = 0; tile < TILES_PER_ROW * TILE_ROWS; tile += 1) {
     const painter = PAINTERS[tile] ?? missing;
     const originX = (tile % TILES_PER_ROW) * TILE_SIZE;
     const originY = Math.floor(tile / TILES_PER_ROW) * TILE_SIZE;
     for (let py = 0; py < TILE_SIZE; py += 1) for (let px = 0; px < TILE_SIZE; px += 1) {
       const noise = hash2(px + tile * 17, py + tile * 29, 1);
       const [r, g, b, a] = painter(px, py, noise);
-      const offset = ((originY + py) * ATLAS_SIZE + originX + px) * 4;
+      const offset = ((originY + py) * ATLAS_WIDTH + originX + px) * 4;
       image.data[offset] = Math.max(0, Math.min(255, Math.round(r)));
       image.data[offset + 1] = Math.max(0, Math.min(255, Math.round(g)));
       image.data[offset + 2] = Math.max(0, Math.min(255, Math.round(b)));
