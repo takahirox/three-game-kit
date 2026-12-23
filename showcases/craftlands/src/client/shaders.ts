@@ -309,6 +309,45 @@ void main() {
   gl_FragColor = vec4(tint * glow * vAlpha, 1.0);
 }`;
 
+/** Halos: a soft additive glow round each small light, facing the eye and drawn a little nearer than the light itself. */
+export const HALO_VERTEX = /* glsl */ `
+attribute vec2 corner;
+attribute vec3 tint;
+attribute vec4 halo;
+uniform float time;
+uniform float day;
+uniform float fogNear;
+uniform float fogFar;
+uniform float strength;
+varying vec2 vCorner;
+varying vec3 vTint;
+void main() {
+  vec4 view = modelViewMatrix * vec4(position, 1.0);
+  float distance = length(view.xyz);
+  // Drawn nearer than the light, so the wall or post it sits on does not cut the glow in half.
+  view.xyz -= view.xyz / max(distance, 0.001) * min(0.8, distance * 0.5);
+  float flicker = 1.0 + halo.z * (sin(time * 11.0 + position.x * 7.0 + position.z * 3.0) * 0.6 + sin(time * 23.0 + position.z * 5.0) * 0.4);
+  view.xy += corner * halo.x * (0.94 + 0.06 * flicker);
+  gl_Position = projectionMatrix * view;
+  vCorner = corner;
+  // A light under the open sky shows no glow by day; one in a cave or at night does.
+  float dark = 1.0 - halo.y * day;
+  float near = smoothstep(0.5, 2.2, distance);
+  float far = 1.0 - smoothstep(fogNear * 0.75, fogFar * 0.95, distance);
+  vTint = tint * (halo.w * strength * flicker * dark * dark * near * far);
+}`;
+
+export const HALO_FRAGMENT = /* glsl */ `
+varying vec2 vCorner;
+varying vec3 vTint;
+void main() {
+  float d = length(vCorner);
+  if (d >= 1.0) discard;
+  float soft = 1.0 - d;
+  float glow = soft * soft * 0.55 + pow(soft, 6.0) * 0.6;
+  gl_FragColor = vec4(vTint * glow, 1.0);
+}`;
+
 export const PRECIPITATION_VERTEX = /* glsl */ `
 attribute vec3 seed;
 attribute vec2 corner;

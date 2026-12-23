@@ -13,7 +13,7 @@ import { meshChunk, type ChunkGeometry, type ChunkMeshes, hasModel, meshBlockMod
 import { createMeshPool, type MeshPool } from "./mesh-pool.js";
 import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
-import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, MOTE_FRAGMENT, MOTE_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
+import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, HALO_FRAGMENT, HALO_VERTEX, MOTE_FRAGMENT, MOTE_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 
 export interface CraftlandsRendererInspection {
@@ -46,6 +46,8 @@ export interface CraftlandsRendererInspection {
   readonly viewBob: boolean;
   readonly cameraY: number;
   readonly motes: boolean;
+  /** How many small lights in the loaded chunks carry a glow. */
+  readonly halos: number;
   readonly fireflies: number;
   readonly workerMeshes: number;
   readonly renderDistance: number;
@@ -130,7 +132,24 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
   return t * t * (3 - 2 * t);
 }
 
-interface ChunkEntry { readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; }
+interface ChunkEntry { readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
+
+/** A small light's glow: how high in its cell it sits, how wide the glow reaches (blocks), its colour, how strong, and how much it wavers. */
+interface HaloSpec { readonly lift: number; readonly reach: number; readonly tint: readonly [number, number, number]; readonly power: number; readonly flicker: number; }
+const HALO_SPECS: Readonly<Record<string, HaloSpec>> = {
+  torch: { lift: 0.72, reach: 1.7, tint: [1.0, 0.6, 0.24], power: 0.75, flicker: 0.1 },
+  lantern: { lift: 0.3, reach: 1.9, tint: [1.0, 0.68, 0.3], power: 0.8, flicker: 0.03 },
+  glowjar: { lift: 0.3, reach: 1.6, tint: [0.86, 0.95, 0.36], power: 0.65, flicker: 0.05 },
+  cookfire: { lift: 0.35, reach: 2.1, tint: [1.0, 0.48, 0.18], power: 0.8, flicker: 0.14 },
+  glowlamp_lit: { lift: 0.5, reach: 2.6, tint: [1.0, 0.78, 0.46], power: 0.7, flicker: 0 },
+  glowstone: { lift: 0.5, reach: 2.6, tint: [1.0, 0.8, 0.44], power: 0.7, flicker: 0 },
+  daystar_lit: { lift: 0.5, reach: 3.2, tint: [1.0, 0.94, 0.7], power: 0.8, flicker: 0.02 },
+  embercap: { lift: 0.3, reach: 1.0, tint: [1.0, 0.4, 0.14], power: 0.5, flicker: 0.04 },
+  starbloom: { lift: 0.4, reach: 1.2, tint: [0.56, 0.8, 1.0], power: 0.5, flicker: 0.04 },
+};
+const HALO_NEIGHBOURS: readonly (readonly [number, number, number])[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+const HALO_BY_ID: (HaloSpec | undefined)[] = [];
+for (const [key, spec] of Object.entries(HALO_SPECS)) { const definition = blockByKey(key); if (definition !== undefined) HALO_BY_ID[definition.id] = spec; }
 interface ItemEntry { readonly group: THREE.Group; readonly material: THREE.ShaderMaterial; readonly geometry: THREE.BufferGeometry; key: string; }
 
 class Renderer implements CraftlandsRenderer {
@@ -168,6 +187,7 @@ class Renderer implements CraftlandsRenderer {
   /** Slow lights adrift in the Gloam's air. */
   private readonly motes: THREE.Points;
   private readonly moteMaterial: THREE.ShaderMaterial;
+  private readonly haloMaterial: THREE.ShaderMaterial;
   private readonly precipitationMaterial: THREE.ShaderMaterial;
   private readonly heightMap: THREE.DataTexture;
   private heightMapKey = "";
@@ -384,6 +404,14 @@ class Renderer implements CraftlandsRenderer {
       vertexShader: MOTE_VERTEX,
       fragmentShader: MOTE_FRAGMENT,
       uniforms: { time: this.lightUniforms.time, eyeWrapped: { value: new THREE.Vector3() }, scale: { value: 600 }, rise: { value: 1 }, blink: { value: 0 }, strength: { value: 1 }, tint: { value: MOTE_TINT.clone() } },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    this.haloMaterial = this.mat(new THREE.ShaderMaterial({
+      vertexShader: HALO_VERTEX,
+      fragmentShader: HALO_FRAGMENT,
+      uniforms: { time: this.lightUniforms.time, day: { value: 1 }, fogNear: this.lightUniforms.fogNear, fogFar: this.lightUniforms.fogFar, strength: { value: 1 } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -627,6 +655,7 @@ class Renderer implements CraftlandsRenderer {
 
   private dropChunk(entry: ChunkEntry): void {
     this.scene.remove(entry.opaque, entry.cutout, entry.water);
+    if (entry.halos !== null) { this.scene.remove(entry.halos); entry.halos.geometry.dispose(); }
     entry.opaque.geometry.dispose();
     entry.cutout.geometry.dispose();
     entry.water.geometry.dispose();
@@ -662,8 +691,52 @@ class Renderer implements CraftlandsRenderer {
     this.scene.add(opaque, cutout, water);
     const torches: Vec3[] = [];
     const torchId = blockByKey("torch")!.id;
-    for (let y = 0; y < HEIGHT; y += 1) for (let lz = 0; lz < CHUNK; lz += 1) for (let lx = 0; lx < CHUNK; lx += 1) if (chunk.blocks[(y * CHUNK + lz) * CHUNK + lx] === torchId) torches.push({ x: cx * CHUNK + lx + 0.5, y: y + 0.85, z: cz * CHUNK + lz + 0.5 });
-    this.chunks.set(key, { opaque, cutout, water, torches });
+    // Each small light in the chunk gets a glow: four corners of a card that the shader turns to the eye.
+    const glow: number[] = [];
+    const blocks = chunk.blocks;
+    for (let index = 0; index < blocks.length; index += 1) {
+      const id = blocks[index]!;
+      const spec = HALO_BY_ID[id];
+      if (spec === undefined) continue;
+      const lx = index % CHUNK; const lz = Math.floor(index / CHUNK) % CHUNK; const y = Math.floor(index / (CHUNK * CHUNK));
+      if (id === torchId) torches.push({ x: cx * CHUNK + lx + 0.5, y: y + 0.85, z: cz * CHUNK + lz + 0.5 });
+      // A light walled in on every side shows nothing: no card for it.
+      const wx = cx * CHUNK + lx; const wz = cz * CHUNK + lz;
+      let open = false; let sky = 0;
+      for (const [dx, dy, dz] of HALO_NEIGHBOURS) { if (!this.world.definition(wx + dx, y + dy, wz + dz).opaque) { open = true; sky = Math.max(sky, this.world.skyLight(wx + dx, y + dy, wz + dz)); } }
+      if (!open) continue;
+      glow.push(lx + 0.5, y + spec.lift, lz + 0.5, spec.reach, Math.max(sky, this.world.skyLight(wx, y, wz)) / 15, spec.flicker, spec.power, spec.tint[0], spec.tint[1], spec.tint[2]);
+    }
+    let halos: THREE.Mesh | null = null;
+    const haloCount = glow.length / 10;
+    if (haloCount > 0) {
+      const positions = new Float32Array(haloCount * 12); const corners = new Float32Array(haloCount * 8); const params = new Float32Array(haloCount * 16); const tints = new Float32Array(haloCount * 12);
+      const indices = new Uint16Array(haloCount * 6);
+      for (let h = 0; h < haloCount; h += 1) {
+        for (let corner = 0; corner < 4; corner += 1) {
+          const v = h * 4 + corner;
+          positions[v * 3] = glow[h * 10]!; positions[v * 3 + 1] = glow[h * 10 + 1]!; positions[v * 3 + 2] = glow[h * 10 + 2]!;
+          corners[v * 2] = corner === 0 || corner === 3 ? -1 : 1; corners[v * 2 + 1] = corner < 2 ? -1 : 1;
+          params[v * 4] = glow[h * 10 + 3]!; params[v * 4 + 1] = glow[h * 10 + 4]!; params[v * 4 + 2] = glow[h * 10 + 5]!; params[v * 4 + 3] = glow[h * 10 + 6]!;
+          tints[v * 3] = glow[h * 10 + 7]!; tints[v * 3 + 1] = glow[h * 10 + 8]!; tints[v * 3 + 2] = glow[h * 10 + 9]!;
+        }
+        indices.set([h * 4, h * 4 + 1, h * 4 + 2, h * 4, h * 4 + 2, h * 4 + 3], h * 6);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute("corner", new THREE.BufferAttribute(corners, 2));
+      geometry.setAttribute("halo", new THREE.BufferAttribute(params, 4));
+      geometry.setAttribute("tint", new THREE.BufferAttribute(tints, 3));
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+      geometry.computeBoundingSphere();
+      geometry.boundingSphere!.radius += 3;
+      halos = new THREE.Mesh(geometry, this.haloMaterial);
+      halos.position.set(cx * CHUNK, 0, cz * CHUNK);
+      halos.updateMatrixWorld();
+      halos.renderOrder = 11;
+      this.scene.add(halos);
+    }
+    this.chunks.set(key, { opaque, cutout, water, torches, halos, haloCount });
     this.chunkRebuilds += 1;
   }
 
@@ -1449,6 +1522,9 @@ class Renderer implements CraftlandsRenderer {
       // Fireflies come out over the Reedmire once the light goes, and keep in when it rains.
       const mire = gloam || this.world === null ? 0 : FEN_SAMPLES.reduce((sum, [dx, dz]) => sum + (this.world!.biomeAt(Math.floor(eye.x) + dx, Math.floor(eye.z) + dz) === BIOME.fen ? 1 : 0), 0) / FEN_SAMPLES.length;
       this.fireflies += (mire * (1 - day) * (1 - snapshot.weather.rain) * (eye.y < 96 ? 1 : 0) - this.fireflies) * (this.testMode ? 1 : 0.04);
+      // The Gloam has no day to drown a glow; under water it is the murk that dims it.
+      this.haloMaterial.uniforms["day"]!.value = gloam ? 0.25 : day * (1 - this.overcast * 0.35);
+      this.haloMaterial.uniforms["strength"]!.value = underwater ? 0.6 : 1;
       this.motes.visible = (gloam || this.fireflies > 0.02) && !underwater;
       if (this.motes.visible) {
         this.moteMaterial.uniforms["rise"]!.value = gloam ? 1 : 0.12;
@@ -1592,6 +1668,7 @@ class Renderer implements CraftlandsRenderer {
       viewBob: this.viewBob,
       cameraY: this.camera.position.y,
       motes: this.motes.visible,
+      halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),
       fireflies: this.motes.visible && this.fireflies > 0.02 ? this.fireflies : 0,
       shadows: this.shadowsEnabled,
       chunks: this.chunks.size,

@@ -5125,3 +5125,37 @@ test("Craftlands reedmire life: stiltwaders keep to the shallows and fly from a 
   expect(jar.milestone).toBe(true);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands glow: each small light that can be seen carries a halo, and one walled in carries none", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const halos = () => page.evaluate(() => game().inspectRenderer()?.halos ?? -1);
+  const run = (commands: string[]) => page.evaluate((list) => { for (const command of list) game().command(command); game().advance(0.2); }, commands);
+
+  await page.evaluate(() => { game().loadScenario("basin"); game().command("/gamemode creative"); game().command("/time set midnight"); game().advance(0.3); });
+  await expect.poll(async () => (await page.evaluate(() => game().inspectRenderer()?.dirtyChunks ?? 1))).toBe(0);
+  const base = await halos();
+  expect(base).toBeGreaterThanOrEqual(0);
+
+  // A torch, a lantern, a glowjar and a cookfire: four glows. A plain stone block: none.
+  await run(["/setblock 38 66 -173 torch", "/setblock 40 66 -173 lantern", "/setblock 42 66 -173 glowjar", "/setblock 44 66 -173 cookfire", "/setblock 46 66 -173 stone"]);
+  await expect.poll(halos).toBe(base + 4);
+
+  // A lumen block glows too, until it is walled in on every side.
+  await run(["/setblock 36 66 -171 glowstone"]);
+  await expect.poll(halos).toBe(base + 5);
+  await run(["/setblock 35 66 -171 stone", "/setblock 37 66 -171 stone", "/setblock 36 66 -170 stone", "/setblock 36 66 -172 stone", "/setblock 36 67 -171 stone"]);
+  await expect.poll(halos).toBe(base + 4);
+  await run(["/setblock 36 67 -171 air"]);
+  await expect.poll(halos).toBe(base + 5);
+
+  // Taking a light away takes its glow.
+  await run(["/setblock 40 66 -173 air", "/setblock 42 66 -173 air"]);
+  await expect.poll(halos).toBe(base + 3);
+  expect(pageErrors).toEqual([]);
+});
