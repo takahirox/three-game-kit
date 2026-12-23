@@ -288,6 +288,9 @@ interface Skiff { id: number; position: Vec3; velocity: Vec3; yaw: number; }
 interface Trundle extends Cart { id: number; position: Vec3; yaw: number; pitch: number; }
 /** How high a rider's feet sit above the rails, and how tall and wide a trundle is to the crosshair. */
 const TRUNDLE_SEAT = 0.12;
+/** Two trundles' centres come no nearer than this along a line, and a bump passes on this share of the pace. */
+const TRUNDLE_GAP = 0.98;
+const TRUNDLE_BUMP_KEEP = 0.9;
 const TRUNDLE_HEIGHT = 0.75;
 const TRUNDLE_HALF_WIDTH = 0.5;
 const SKIFF_HALF_WIDTH = 0.55;
@@ -1268,8 +1271,10 @@ class Game implements CraftlandsGame {
     if (this.trundles.length === 0) return;
     const get = (x: number, y: number, z: number): number => this.world.get(x, y, z);
     const lost: Trundle[] = [];
+    const rolled: { trundle: Trundle; x: number; y: number; z: number; s: number; speed: number }[] = [];
     for (const trundle of this.trundles) {
       if (!this.world.isLoaded(trundle.x, trundle.z)) continue;
+      rolled.push({ trundle, x: trundle.x, y: trundle.y, z: trundle.z, s: trundle.s, speed: trundle.speed });
       const ridden = trundle.id === this.aboard && this.phase === "playing";
       let push = 0;
       if (ridden && this.screen === "none" && this.move.z !== 0) {
@@ -1286,6 +1291,25 @@ class Game implements CraftlandsGame {
         if (step.stopped && Math.abs(before) > 1) this.emit("trundle-stopped", `${trundle.x},${trundle.y},${trundle.z}`, Math.round(Math.abs(before) * 10));
       }
       if (trundle.speed !== 0 || before !== 0) this.dirtySinceSave = true;
+    }
+    // Trundles on one line bump: the one closing on the other stays where it was and hands its pace on, a little the poorer.
+    for (let i = 0; i < rolled.length; i += 1) for (let j = i + 1; j < rolled.length; j += 1) {
+      const a = rolled[i]!; const b = rolled[j]!;
+      if (lost.includes(a.trundle) || lost.includes(b.trundle)) continue;
+      const span = (): [number, number, number, number] => { const dx = b.trundle.position.x - a.trundle.position.x; const dy = b.trundle.position.y - a.trundle.position.y; const dz = b.trundle.position.z - a.trundle.position.z; return [dx, dy, dz, Math.hypot(dx, dy, dz)]; };
+      const along = (trundle: Trundle, dx: number, dy: number, dz: number, gap: number): number => { const shape = trackShape(get, trundle.x, trundle.y, trundle.z); if (shape === null) return 0; const point = trackPoint(shape, trundle.s); return (point.dx * dx + point.dy * dy + point.dz * dz) / gap; };
+      let [dx, dy, dz, gap] = span();
+      if (gap >= TRUNDLE_GAP || gap < 1e-6) continue;
+      if (a.trundle.speed * along(a.trundle, dx, dy, dz, gap) - b.trundle.speed * along(b.trundle, dx, dy, dz, gap) <= 0.01) continue;
+      for (const was of [a, b]) { was.trundle.x = was.x; was.trundle.y = was.y; was.trundle.z = was.z; was.trundle.s = was.s; was.trundle.speed = was.speed; this.seatTrundle(was.trundle); }
+      [dx, dy, dz, gap] = span();
+      if (gap < 1e-6) continue;
+      const ka = along(a.trundle, dx, dy, dz, gap); const kb = along(b.trundle, dx, dy, dz, gap);
+      const ua = a.speed * ka; const ub = b.speed * kb;
+      a.trundle.speed = Math.abs(ka) > 0.2 ? ub * TRUNDLE_BUMP_KEEP / ka : 0;
+      b.trundle.speed = Math.abs(kb) > 0.2 ? ua * TRUNDLE_BUMP_KEEP / kb : 0;
+      if (ua - ub > 0.8) this.emit("trundle-bump", `${b.trundle.x},${b.trundle.y},${b.trundle.z}`, Math.round((ua - ub) * 10));
+      this.dirtySinceSave = true;
     }
     for (const trundle of lost) this.breakTrundle(trundle, tick);
   }
@@ -2739,9 +2763,38 @@ class Game implements CraftlandsGame {
       if (other.shape === "door" && other.open === definition.open) this.world.set(x, otherY, z, other.id + flip);
     }
     if (byHand) this.swing = 1;
+    // A leaf does not swing through a body: whoever stands where it comes to rest is shouldered aside, and if there is nowhere
+    // for the wayfarer to go, it stays as it was.
+    if (this.phase === "playing" && this.riding === null && this.aboard === null && this.mounted === null) {
+      const aside = this.shoulderAside(this.player.position, TUNING.halfWidth, this.held.sneak ? TUNING.sneakHeight : TUNING.height);
+      if (aside === null) {
+        this.world.set(x, y, z, definition.id);
+        if (definition.shape === "door") { const otherY = definition.upper ? y - 1 : y + 1; const other = this.world.definition(x, otherY, z); if (other.shape === "door" && other.open !== definition.open) this.world.set(x, otherY, z, other.id - flip); }
+        this.emit(definition.shape, "held");
+        this.updateTarget();
+        return;
+      }
+      this.player.position = aside;
+    }
+    for (const mob of this.mobs) {
+      if (Math.abs(mob.position.x - x - 0.5) > 2 || Math.abs(mob.position.z - z - 0.5) > 2 || Math.abs(mob.position.y - y) > 3) continue;
+      const aside = this.shoulderAside(mob.position, MOB_DEFINITIONS[mob.kind].halfWidth, MOB_DEFINITIONS[mob.kind].height);
+      if (aside !== null) mob.position = aside;
+    }
     this.dirtySinceSave = true;
     this.emit(definition.shape, definition.open ? "closed" : "opened");
     this.updateTarget();
+  }
+
+  /** Where a body can stand clear of whatever solid it now finds itself in: the nearest spot within most of a block to one side, or null if there is none. */
+  private shoulderAside(position: Vec3, halfWidth: number, height: number): Vec3 | null {
+    const stuck = (px: number, pz: number): boolean => overlapsSolid(this.world, px - halfWidth, position.y + 0.01, pz - halfWidth, px + halfWidth, position.y + height, pz + halfWidth);
+    if (!stuck(position.x, position.z)) return position;
+    for (let reach = 0.05; reach <= 0.8001; reach += 0.05) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const px = position.x + dx * reach; const pz = position.z + dz * reach;
+      if (!stuck(px, pz)) return vec3(px, position.y, pz);
+    }
+    return null;
   }
 
   private placeBlock(target: TargetSnapshot, base: BlockDefinition, tick: number): void {

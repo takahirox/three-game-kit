@@ -18,6 +18,8 @@ export interface PadTarget {
   sensitivity(): number;
   /** Closes whatever is open, or pauses when nothing is: what Escape does on a keyboard. */
   back(): void;
+  /** Narrows the view while the right stick is held in. */
+  squint?(on: boolean): void;
   onGesture(): void;
 }
 
@@ -68,6 +70,7 @@ export function installGamepadControls(cursor: HTMLElement, target: PadTarget, r
     if (before[BUTTON.rt]) target.press("attack-end");
     if (before[BUTTON.b]) target.press("sneak-end");
     if (before[BUTTON.a]) target.press("jump-end");
+    if (before[BUTTON.r3]) target.squint?.(false);
   };
 
   const visible = (element: Element): element is HTMLElement => element instanceof HTMLElement && element.getClientRects().length > 0 && !(element as HTMLButtonElement).disabled && element.closest("#touch") === null;
@@ -211,6 +214,8 @@ export function installGamepadControls(cursor: HTMLElement, target: PadTarget, r
     if (rx !== 0 || ry !== 0) { const scale = target.sensitivity() * seconds; target.look(-rx * Math.abs(rx) * LOOK_YAW * scale, -ry * Math.abs(ry) * LOOK_PITCH * scale); }
     if (pressed(BUTTON.a)) target.press("jump");
     if (let_go(BUTTON.a)) target.press("jump-end");
+    if (pressed(BUTTON.r3)) target.squint?.(true);
+    if (let_go(BUTTON.r3)) target.squint?.(false);
     if (pressed(BUTTON.b)) target.press("sneak-start");
     if (let_go(BUTTON.b)) target.press("sneak-end");
     if (pressed(BUTTON.lt)) target.press("use-start");

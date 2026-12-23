@@ -143,7 +143,7 @@ class GeometryBuilder {
    * One face of a block-local box. Texture coordinates follow the face's position inside the cell, so a slab
    * shows the lower half of its tile and a fence rail a thin strip of it; `squash` fits the whole tile instead.
    */
-  boxFace(x: number, y: number, z: number, box: Box, face: FaceSpec, uv: readonly [number, number, number, number], light: readonly [number, number], shade: number, tint: readonly [number, number, number], squash: boolean): void {
+  boxFace(x: number, y: number, z: number, box: Box, face: FaceSpec, uv: readonly [number, number, number, number], light: readonly [number, number], shade: number, tint: readonly [number, number, number], squash: boolean, turn = 0): void {
     const base = this.positions.length / 3;
     const c0 = face.corners[0]!;
     const c1 = face.corners[1]!;
@@ -159,6 +159,8 @@ class GeometryBuilder {
       if (squash && face.normal[1] === 0) v = unit[1];
       u = Math.min(1, Math.max(0, u));
       v = Math.min(1, Math.max(0, v));
+      // Quarter turns of the tile on its face, for things that lie whichever way they fell.
+      for (let quarter = 0; quarter < turn; quarter += 1) { const held = u; u = v; v = 1 - held; }
       this.uvs.push(uv[0] + (uv[2] - uv[0]) * u, uv[1] + (uv[3] - uv[1]) * v);
       this.normals.push(face.normal[0], face.normal[1], face.normal[2]);
       this.colors.push(tint[0], tint[1], tint[2]);
@@ -480,7 +482,9 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
         const tile = definition.shape === "arm" ? (box === boxes[0] ? definition.tiles.top : definition.tiles.side) : face.tile === "top" ? definition.tiles.top : face.tile === "bottom" ? definition.tiles.bottom : definition.tiles.side;
         // Faces tucked inside the cell (a stair's riser, a rail's underside) sit in a little shade.
         const shade = flush ? 1 : axis === 1 && positive ? 0.97 : 0.88;
-        builder.boxFace(x, y, z, box, face, tileUv(tile), light, shade, tintFor(definition, lx, lz, x, y, z, face.tile), squash);
+        // Floatleaves lie on the water each its own way round.
+        const turn = id === FLOATLEAF ? Math.floor(hash3(x, 5, z, 4711) * 4) & 3 : 0;
+        builder.boxFace(x, y, z, box, face, tileUv(tile), light, shade, tintFor(definition, lx, lz, x, y, z, face.tile), squash, turn);
       }
       continue;
     }

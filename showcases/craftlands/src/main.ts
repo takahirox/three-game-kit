@@ -1097,6 +1097,7 @@ function wireSounds(target: CraftlandsGame): void {
       // Value is ten times the speed: the faster it rolls, the brighter and louder each joint in the rails.
       case "trundle-clack": playSound("click", Math.min(0.7, 0.2 + (event.value ?? 0) / 160), 0.55 + Math.min(0.5, (event.value ?? 0) / 200)); break;
       case "trundle-stopped": playSound("hit.wood", Math.min(1, 0.3 + (event.value ?? 0) / 100), 0.6); break;
+      case "trundle-bump": playSound("hit.wood", Math.min(1, 0.35 + (event.value ?? 0) / 80), 0.75); break;
       case "armor-donned": playSound("dig.cloth", 0.7, 0.8); break;
       case "armor-broke": playSound("hit.wood", 0.7, 0.6); break;
       case "bow-draw": playSound("dig.cloth", 0.35, 1.7); break;
@@ -1171,8 +1172,9 @@ const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "mus
 const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"], far: ["off", "on"] };
 const OPTIONS_KEY = "craftlands:options";
 let forcedSquint = false;
+let padSquint = false;
 /** Whether the wayfarer is narrowing their eyes at something far off: C held (or a test holding it for them). */
-function squinting(): boolean { return forcedSquint || held.has("KeyC"); }
+function squinting(): boolean { return forcedSquint || padSquint || held.has("KeyC"); }
 
 /** Fills the journal from the world as it stands and shows it over the pause menu. */
 function openJournal(): void {
@@ -1353,7 +1355,8 @@ function boot(): void {
       setMove: (x, z) => bound.setMove(x, z),
       setHeld: (patch) => bound.setHeld(patch),
       look: (yaw, pitch) => bound.look(yaw, options.invert >= 1 ? -pitch : pitch),
-      sensitivity: () => options.sensitivity / 100,
+      sensitivity: () => options.sensitivity / 100 * (squinting() ? 0.35 : 1),
+      squint: (on) => { padSquint = on; },
       back: () => {
         if (closeJournal()) return;
         const optionsScreen = document.querySelector<HTMLElement>("#options");

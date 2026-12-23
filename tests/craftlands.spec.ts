@@ -5472,3 +5472,109 @@ test("Craftlands frost: snow settles and banks freeze while it snows on the Fros
   expect(sunned.snow).toBe(lit.snow);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands odds and ends: trundles bump and pass their pace on, a door shoulders the wayfarer aside, and a pad's right stick squints", async ({ page }) => {
+  test.setTimeout(150_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    const pad = { connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    Object.defineProperty(navigator, "getGamepads", { configurable: true, value: () => [pad] });
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      pad,
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false }); game.advance(0.2);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // Two trundles on one straight line. The wayfarer punts the southern one north into the other.
+  const bump = await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/peace on");
+    for (let z = -177; z <= -161; z += 1) game().command(`/setblock 40 66 ${z} track`);
+    game().advance(0.3);
+    game().give("trundle", 2);
+    const hold = (): void => { const slot = game().snapshot().hotbar.findIndex((entry) => entry?.key === "trundle"); game().press(`select-${slot + 1}` as never); game().advance(0.05); };
+    hold();
+    useAt([41.5, 66, -167.5], [40.5, 66.05, -167.5]);
+    hold();
+    useAt([40.5, 66, -159.5], [40.5, 66.05, -160.5]);
+    const set = game().snapshot().trundles.map((trundle) => [trundle.position.x, trundle.position.z]);
+    // Climb into the southern one, and punt.
+    game().press("select-9"); game().advance(0.05);
+    useAt([41.5, 66, -160.5], [40.5, 66.45, -160.5]);
+    const aboard = game().snapshot().aboard;
+    game().setLook(0, 0); game().setMove(0, -1);
+    let nearest = 99; let seconds = 0; let struck: number | null = null;
+    while (seconds < 12 && struck === null) {
+      game().advance(1 / 30); seconds += 1 / 30;
+      const [a, b] = game().snapshot().trundles;
+      nearest = Math.min(nearest, Math.abs(a!.position.z - b!.position.z));
+      if (game().events().some((event) => event.kind === "trundle-bump")) struck = seconds;
+    }
+    game().setMove(0, 0);
+    const after = game().snapshot().trundles.map((trundle) => ({ id: trundle.id, z: trundle.position.z, speed: Math.abs(trundle.speed) }));
+    for (let i = 0; i < 30; i += 1) { game().advance(0.1); const [a, b] = game().snapshot().trundles; nearest = Math.min(nearest, Math.abs(a!.position.z - b!.position.z)); }
+    const later = game().snapshot().trundles.map((trundle) => ({ id: trundle.id, z: trundle.position.z }));
+    game().setHeld({ sneak: true }); game().advance(0.1); game().setHeld({ sneak: false }); game().advance(0.3);
+    return { set, aboard, struck, nearest, after, later, value: game().events().find((event) => event.kind === "trundle-bump")?.value ?? 0 };
+  });
+  expect(bump.set).toEqual([[40.5, -167.5], [40.5, -160.5]]);
+  expect(bump.aboard).not.toBeNull();
+  expect(bump.struck).not.toBeNull();
+  expect(bump.value).toBeGreaterThan(15);
+  // They never pass through one another.
+  expect(bump.nearest).toBeGreaterThan(0.9);
+  const ridden = bump.after.find((trundle) => trundle.id === bump.aboard)!;
+  const struck = bump.after.find((trundle) => trundle.id !== bump.aboard)!;
+  // The one that was struck has the pace now; the one that struck it has all but stopped.
+  expect(struck.speed).toBeGreaterThan(1.5);
+  expect(ridden.speed).toBeLessThan(0.6);
+  expect(bump.later.find((trundle) => trundle.id !== bump.aboard)!.z).toBeLessThan(struck.z - 1.5);
+
+  // A door on a lever. Wherever in its doorway the wayfarer stands, the leaf swings and leaves them clear of it.
+  const doorway = await page.evaluate(async () => {
+    const { blockByKey } = await import("/showcases/craftlands/src/shared/blocks.ts" as string);
+    const { collisionBoxes } = await import("/showcases/craftlands/src/shared/shapes.ts" as string);
+    const { boxIntersectsBoxes } = await import("/showcases/craftlands/src/shared/physics.ts" as string);
+    game().command("/setblock 46 66 -165 oak_door"); game().command("/setblock 46 67 -165 oak_door_north_upper"); game().command("/setblock 47 66 -165 amber_thread"); game().command("/setblock 48 66 -165 lever"); game().advance(0.3);
+    const inside = () => { const at = game().snapshot().player.position; return [66, 67].some((y) => boxIntersectsBoxes(at, 0.3, 1.8, 46, y, -165, collisionBoxes(blockByKey(game().blockAt(46, y, -165)), 0))); };
+    let lever = false; let swings = 0; let caught = 0; let shouldered = 0; let furthest = 0;
+    for (let ix = 0; ix < 5; ix += 1) for (let iz = 0; iz < 5; iz += 1) {
+      game().command(`/tp ${46.31 + ix * 0.095} 66 ${-164.69 + iz * 0.095}`); game().advance(0.1);
+      if (inside()) continue;
+      const before = game().snapshot().player.position; const was = game().blockAt(46, 66, -165);
+      lever = !lever; game().command(`/setblock 48 66 -165 ${lever ? "lever_on" : "lever"}`); game().advance(0.3);
+      const after = game().snapshot().player.position;
+      if (game().blockAt(46, 66, -165) !== was) swings += 1;
+      if (inside()) caught += 1;
+      const moved = Math.hypot(after.x - before.x, after.z - before.z);
+      if (moved > 0.01) shouldered += 1;
+      furthest = Math.max(furthest, moved);
+    }
+    return { swings, caught, shouldered, furthest };
+  });
+  expect(doorway.swings).toBeGreaterThan(10);
+  expect(doorway.caught).toBe(0);
+  expect(doorway.shouldered).toBeGreaterThan(2);
+  expect(doorway.furthest).toBeLessThan(0.7);
+
+  // On a pad, holding the right stick in squints, and letting go opens the view again.
+  const fov = () => page.evaluate(() => { game().advance(0.05); return new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()?.fov ?? -1)))); });
+  await page.evaluate(() => { game().command("/tp 40.5 66 -150.5"); const held = (window as unknown as { pad: { buttons: { pressed: boolean; value: number }[] } }).pad; held.buttons[10] = { pressed: true, value: 1 }; game().advance(1 / 60); held.buttons[10] = { pressed: false, value: 0 }; game().advance(1 / 60); });
+  expect(await fov()).toBeCloseTo(70, 3);
+  await page.evaluate(() => { (window as unknown as { pad: { buttons: { pressed: boolean; value: number }[] } }).pad.buttons[11] = { pressed: true, value: 1 }; game().advance(0.1); });
+  expect(await fov()).toBeCloseTo(21, 3);
+  await page.evaluate(() => { (window as unknown as { pad: { buttons: { pressed: boolean; value: number }[] } }).pad.buttons[11] = { pressed: false, value: 0 }; game().advance(0.1); });
+  expect(await fov()).toBeCloseTo(70, 3);
+  expect(pageErrors).toEqual([]);
+});
