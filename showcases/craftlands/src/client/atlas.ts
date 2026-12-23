@@ -5,6 +5,7 @@
  * files, data URLs or remote resources are involved.
  */
 import { DYES, TILE } from "../shared/blocks.js";
+import { EFFECTS, TONICS } from "../shared/tonics.js";
 import { ITEM_TILE } from "../shared/items.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 import { hash2 } from "../shared/noise.js";
@@ -1758,6 +1759,25 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     "................",
     "................",
   ], { S: 0x9a7b4f, D: 0x6b4f2c, G: 0xe8e4d8, R: 0xd9483b, W: 0xf4f1e6 }),
+  // Tonics: a bowl brimming with each draught's colour, a bright bead riding on top.
+  ...Object.fromEntries(TONICS.map((tonic, index) => [ITEM_TILE.tonic + index, item([
+    "................",
+    "................",
+    "................",
+    "................",
+    "......H.........",
+    "................",
+    "..WWWWWWWWWWWW..",
+    "..WLLLLHLLLLLW..",
+    "..BLLLLLLLLDLB..",
+    "..BBLLLLLLDDBB..",
+    "...BBBBBBBBBB...",
+    "....BBBBBBBB....",
+    ".....SSSSSS.....",
+    "................",
+    "................",
+    "................",
+  ], { W: 0xb8935f, B: 0x9a7b4f, S: 0x6b4f2c, L: EFFECTS[tonic.effect].color, H: lighten(EFFECTS[tonic.effect].color, 0.6), D: lighten(EFFECTS[tonic.effect].color, -0.3) })])),
   [ITEM_TILE.wakeheart]: item([
     "................",
     "................",

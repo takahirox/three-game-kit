@@ -77,6 +77,9 @@ const SHADOW_SIZE = 2048;
 export const SHADOW_LAYER = 1;
 
 /** Sky and light palette keyed by time of day; every colour is interpolated on the CPU and fed to the shaders. */
+/** The darkest the world is ever drawn, and where brightsight lifts that to. */
+const DARK_FLOOR = new THREE.Color(0.03, 0.032, 0.045);
+const SIGHT_FLOOR = new THREE.Color(0.5, 0.56, 0.6);
 const PALETTE = Object.freeze({
   zenithDay: new THREE.Color(0x3a8ad8), zenithDusk: new THREE.Color(0x4b4a9c), zenithNight: new THREE.Color(0x060a1a),
   horizonDay: new THREE.Color(0xc4e6f0), horizonDusk: new THREE.Color(0xffa565), horizonNight: new THREE.Color(0x131c38),
@@ -109,7 +112,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly cutoutMaterial: THREE.ShaderMaterial;
   private readonly waterMaterial: THREE.ShaderMaterial;
   private readonly skyUniforms: { zenithColor: { value: THREE.Color }; horizonColor: { value: THREE.Color }; sunDir: { value: THREE.Vector3 }; glowColor: { value: THREE.Color }; fogTint: { value: THREE.Color }; fogTintMix: { value: number } };
-  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number } };
+  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; lightFloor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number } };
   private readonly skyDome: THREE.Mesh;
   private readonly skyMaterial: THREE.ShaderMaterial;
   /** Worker pool for streaming chunks (absent in test mode, where meshing stays inline and deterministic). */
@@ -157,6 +160,8 @@ class Renderer implements CraftlandsRenderer {
   private skiffParts: THREE.BoxGeometry[] | null = null;
   private readonly kegs = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
   private kegGeometry: THREE.BoxGeometry | null = null;
+  /** 0 to 1: how far brightsight has lifted the dark. */
+  private sight = 0;
   private readonly boulders = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
   private boulderGeometry: THREE.BoxGeometry | null = null;
   /** The angling float (a red cap over a pale keel) and the line that runs to it from the rod. */
@@ -221,7 +226,7 @@ class Renderer implements CraftlandsRenderer {
     this.shadowCamera.layers.set(SHADOW_LAYER);
     this.shadowMaterial = this.mat(new THREE.ShaderMaterial({ vertexShader: SHADOW_VERTEX, fragmentShader: SHADOW_FRAGMENT, uniforms: { atlas: { value: this.atlas } }, side: THREE.DoubleSide, colorWrite: false }));
     this.shadowUniforms = { shadowMap: { value: this.shadowTarget.depthTexture }, shadowMatrix: { value: new THREE.Matrix4() }, shadowStrength: { value: 0 }, shadowTexel: { value: 1 / SHADOW_SIZE } };
-    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 } };
+    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, lightFloor: { value: DARK_FLOOR.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 } };
     // The uniform objects are shared by reference, so one update per frame reaches every material.
     const chunkMaterial = (alphaTest: number, transparent: boolean, doubleSide: boolean): THREE.ShaderMaterial => this.mat(new THREE.ShaderMaterial({
       vertexShader: CHUNK_VERTEX,
@@ -991,7 +996,7 @@ class Renderer implements CraftlandsRenderer {
     const curve = (level: number): number => level * level * (0.55 + 0.45 * level);
     const sky = curve(this.world.skyLight(bx, by, bz) / 15) * this.daylight;
     const block = curve(this.world.blockLight(bx, by, bz) / 15);
-    return Math.min(1.1, Math.max(0.05, sky + block * 0.95));
+    return Math.min(1.1, Math.max(0.05 + this.sight * 0.5, sky + block * 0.95));
   }
 
   render(): void {
@@ -1019,6 +1024,9 @@ class Renderer implements CraftlandsRenderer {
       sky.fogTintMix.value = underwater ? 1 : 0;
       // One light direction: the sun while it is up, the moon once it has set; both fade out at the horizon.
       const light = this.lightUniforms;
+      // Brightsight lifts the darkest the world can look, easing in and out over a moment.
+      this.sight += ((snapshot.effects.some((effect) => effect.kind === "brightsight") ? 1 : 0) - this.sight) * 0.08;
+      light.lightFloor.value.copy(DARK_FLOOR).lerp(SIGHT_FLOOR, this.sight);
       if (sunHeight >= 0) {
         sky.sunDir.value.copy(this.sunPosition);
         light.sunColor.value.copy(PALETTE.sunLow).lerp(PALETTE.sunHigh, smoothstep(0.05, 0.5, sunHeight)).multiplyScalar(smoothstep(0, 0.16, sunHeight));

@@ -1,5 +1,6 @@
 /** Crafting and smelting recipes. Authority-neutral: pure data plus matching functions over a grid of item keys. */
 import { DYES } from "./blocks.js";
+import { TONICS } from "./tonics.js";
 
 export interface ItemStack { readonly key: string; readonly count: number; }
 export type Grid = readonly (string | null)[];
@@ -85,6 +86,8 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "skiff", count: 1 }, ["P P", "PPP"], { P: ["planks"] }),
   shaped({ key: "bowl", count: 4 }, ["P P", " P "], { P: ["planks"] }),
   shapeless({ key: "ember_stew", count: 1 }, [["bowl"], ["embercap"], ["embercap"]]),
+  // Tonics: a bowl and the two things that give each its virtue.
+  ...TONICS.map((tonic) => shapeless({ key: tonic.key, count: 1 }, [["bowl"], ...tonic.ingredients.map((ingredient) => [ingredient])])),
   shaped({ key: "basalt_bricks", count: 4 }, ["BB", "BB"], { B: ["basalt"] }),
   // Dyes come from flowers, fruit, fungus and coal; two dyes side by side blend into a third.
   shaped({ key: "red_dye", count: 2 }, ["F"], { F: ["poppy"] }),

@@ -21,6 +21,7 @@ import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
 import { GLOWLAMP_LIT, WAKE_IDOL } from "./shared/blocks.js";
 import { planAmberwork } from "./shared/amberwork.js";
+import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
@@ -79,6 +80,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "catch", title: "First Catch", description: "Land something with an angling rod", item: "*catch", icon: "angling_rod" },
   { id: "roused", title: "What Sleeps in Basalt", description: "Feed amber to a wake idol", item: "*roused", icon: "wake_idol" },
   { id: "stonefall", title: "Stonefall", description: "Bring a stonewake down and take its heart", item: "wakeheart" },
+  { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
@@ -233,6 +235,7 @@ type SaveShape = Readonly<{
   readonly skiffs?: SaveValue;
   readonly kegs?: SaveValue;
   readonly plates?: SaveValue;
+  readonly effects?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -298,6 +301,8 @@ class Game implements CraftlandsGame {
   private bobber: Bobber | null = null;
   private kegs: Keg[] = [];
   private boulders: Boulder[] = [];
+  /** Tonic effects at work, with the ticks each has left. */
+  private readonly effects = new Map<EffectKind, number>();
   /** Ticks until the hearthstone will answer again. */
   private hearthTicks = 0;
   /** Places where amberwork changed and its network has yet to settle. */
@@ -473,6 +478,7 @@ class Game implements CraftlandsGame {
       skiffs: this.skiffs.map((skiff) => [skiff.position.x, skiff.position.y, skiff.position.z, skiff.yaw]),
       kegs: this.kegs.map((keg) => [keg.position.x, keg.position.y, keg.position.z, keg.fuse]),
       plates: [...this.plates.values()].map((plate) => [plate.x, plate.y, plate.z]),
+      effects: [...this.effects].map(([kind, ticks]) => [kind, ticks]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
@@ -527,6 +533,11 @@ class Game implements CraftlandsGame {
     this.bobber = null;
     this.kegs = [];
     this.skiffs = [];
+    this.effects.clear();
+    if (Array.isArray(data.effects)) for (const entry of data.effects) {
+      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[1] !== "number" || !EFFECT_KINDS.includes(entry[0] as EffectKind)) continue;
+      this.effects.set(entry[0] as EffectKind, Math.max(1, Math.min(EFFECTS[entry[0] as EffectKind].ticks, Math.floor(entry[1]))));
+    }
     // Plates that were down spring back on their own once the world wakes with nobody standing on them.
     this.plates.clear();
     this.amberDirty.clear();
@@ -595,6 +606,7 @@ class Game implements CraftlandsGame {
     this.bobber = null;
     this.kegs = [];
     this.boulders = [];
+    this.effects.clear();
     this.hearthTicks = 0;
     this.plates.clear();
     this.amberDirty.clear();
@@ -648,6 +660,7 @@ class Game implements CraftlandsGame {
 
   private die(cause: string): void {
     this.riding = null;
+    this.effects.clear();
     this.stats.deaths += 1;
     this.held = NEUTRAL_HELD;
     this.miningProgress = 0;
@@ -706,6 +719,8 @@ class Game implements CraftlandsGame {
     const met = !UNARMOURED_SOURCES.has(source);
     const defence = met ? this.defence() : 0;
     if (defence > 0) { amount = Math.max(1, Math.round(amount * (1 - armorReduction(defence)))); this.armorStruck = true; }
+    // Stoneskin turns part of any harm the body can brace against; it is no help against hunger, drowning or the void.
+    if (this.effects.has("stoneskin") && source !== "starvation" && source !== "drowning" && source !== "void" && source !== "command" && source !== "restore") amount = Math.max(1, Math.round(amount * STONESKIN_SHARE));
     this.health.requestDamage(PLAYER_ID, amount, { sourceId: source, invulnerabilityTicks });
   }
 
@@ -827,6 +842,7 @@ class Game implements CraftlandsGame {
     this.stepBobber(tick);
     this.stepKegs(tick);
     this.stepBoulders(tick);
+    this.stepEffects(tick);
     if (this.hearthTicks > 0) this.hearthTicks -= 1;
     if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
     // The wares fold away if the peddler is lost sight of or left behind.
@@ -1023,7 +1039,7 @@ class Game implements CraftlandsGame {
     if (this.mode !== "creative") player.flying = false;
     const wantsSprint = (this.held.sprint || player.sprinting) && move.z < -0.1 && !sneaking && !uiOpen && (this.mode === "creative" || player.hunger > 6);
     player.sprinting = wantsSprint && !inWater;
-    const speed = player.flying ? TUNING.flySpeed * (player.sprinting ? 2 : 1) : inWater ? TUNING.waterSpeed : sneaking ? TUNING.sneakSpeed : player.sprinting ? TUNING.sprintSpeed : TUNING.walkSpeed;
+    const speed = player.flying ? TUNING.flySpeed * (player.sprinting ? 2 : 1) : inWater ? TUNING.waterSpeed * (this.effects.has("deepbreath") ? DEEPBREATH_PACE : 1) : (sneaking ? TUNING.sneakSpeed : player.sprinting ? TUNING.sprintSpeed : TUNING.walkSpeed) * (this.effects.has("fleet") ? FLEET_PACE : 1);
     const forwardX = -Math.sin(player.yaw);
     const forwardZ = -Math.cos(player.yaw);
     const rightX = Math.cos(player.yaw);
@@ -1138,7 +1154,7 @@ class Game implements CraftlandsGame {
     const player = this.player;
     if (this.mode === "creative") { player.air = TUNING.maximumAir; return; }
     if (player.eyeInWater) {
-      player.air -= 1;
+      if (!this.effects.has("deepbreath")) player.air -= 1;
       if (player.air <= 0) { player.air = 0; if (tick % 20 === 0) this.hurt(2, "drowning", 0); }
     } else player.air = Math.min(TUNING.maximumAir, player.air + 4);
     if (player.hunger >= 18 && player.health < TUNING.maximumHealth && tick - player.lastDamageTick > 60 && tick - player.regenTick >= (player.hunger >= 20 && player.saturation > 0 ? 30 : TUNING.regenIntervalTicks)) {
@@ -1154,9 +1170,33 @@ class Game implements CraftlandsGame {
     }
   }
 
+  /** Runs down the tonics at work; mending closes a wound every so often while it lasts. */
+  private stepEffects(tick: number): void {
+    if (this.effects.size === 0) return;
+    for (const [kind, left] of this.effects) {
+      if (left <= 1) { this.effects.delete(kind); this.emit("effect-ended", kind); continue; }
+      this.effects.set(kind, left - 1);
+      if (kind === "mending" && left % MENDING_INTERVAL_TICKS === 0 && this.player.health < TUNING.maximumHealth) this.health.requestHealing(PLAYER_ID, 1, "mending");
+    }
+    void tick;
+  }
+
   private finishEating(): void {
     const slot = this.heldStack();
     const item = itemByKey(slot?.key ?? "");
+    const effect = tonicEffect(slot?.key);
+    if (slot !== null && item !== undefined && effect !== null) {
+      // A tonic is drunk whether or not the wayfarer is hungry; the bowl comes back empty.
+      this.inventory.take(this.selectedSlot, 1);
+      const leftover = this.inventory.add("bowl", 1, HOTBAR);
+      if (leftover > 0) this.spawnItem("bowl", leftover, 0, this.eyePosition(), this.player.yaw, 1);
+      this.effects.set(effect, EFFECTS[effect].ticks);
+      this.pendingObtained.add("*tonic");
+      this.dirtySinceSave = true;
+      this.emit("drank", item.key, EFFECTS[effect].ticks);
+      this.renderer?.emitDebris(vec3(this.player.position.x, this.player.position.y + 1.3, this.player.position.z), item.color, 10, this.tick);
+      return;
+    }
     if (slot === null || item === undefined || item.food === null) return;
     this.inventory.take(this.selectedSlot, 1);
     this.player.hunger = Math.min(TUNING.maximumHunger, this.player.hunger + item.food.hunger);
@@ -1333,6 +1373,7 @@ class Game implements CraftlandsGame {
     }
     // A gentle creature under the crosshair is offered whatever is in hand before anything else.
     if (pressedUse && slot !== null && this.offerTreat(slot.key, tick)) return;
+    if (this.held.use && item !== undefined && tonicEffect(item.key) !== null && this.eating === 0 && pressedUse && !this.targetAnswersUse()) { this.eating = TUNING.drinkTicks; this.emit("drinking", item.key); return; }
     if (this.held.use && item?.food !== null && item !== undefined && this.eating === 0 && this.player.hunger < TUNING.maximumHunger && pressedUse) { this.eating = TUNING.eatTicks; this.emit("eating", item.key); return; }
     // The thornbow draws while use is held and looses on release.
     if (item?.key === "thornbow") {
@@ -2887,6 +2928,7 @@ class Game implements CraftlandsGame {
       kegs: Object.freeze(this.kegs.map((keg) => Object.freeze({ id: keg.id, position: keg.position, fuse: keg.fuse }))),
       boulders: Object.freeze(this.boulders.map((boulder) => Object.freeze({ id: boulder.id, position: boulder.position }))),
       boss: this.bossView(),
+      effects: Object.freeze([...this.effects].map(([kind, ticks]) => Object.freeze({ kind, name: EFFECTS[kind].name, ticks, total: EFFECTS[kind].ticks }))),
       barter: (() => {
         const post = this.barterPost();
         if (post === null) return null;

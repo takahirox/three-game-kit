@@ -44,6 +44,7 @@ uniform sampler2D atlas;
 uniform vec3 ambientColor;
 uniform vec3 sunColor;
 uniform vec3 torchColor;
+uniform vec3 lightFloor;
 uniform float fogNear;
 uniform float fogFar;
 uniform float fogDarken;
@@ -108,7 +109,7 @@ void main() {
   vec3 lighting = skyLit + torchColor * block * (1.0 - 0.8 * clamp(dot(skyLit, vec3(0.3333)), 0.0, 1.0));
   vec3 over = max(lighting - 0.82, 0.0);
   lighting = lighting - over + over / (1.0 + over * 2.2);
-  lighting = max(lighting, vec3(0.03, 0.032, 0.045));
+  lighting = max(lighting, lightFloor);
 
   if (liquid > 0.5) {
     // Water: two crossing ripple trains bend the surface normal for a sun glint and a sky-tinted sheen.

@@ -10,6 +10,10 @@ declare global {
   // The amberwork test's circuit reader and lever hand.
   function read(): Record<string, string>;
   function use(): void;
+  // The tonic test's helpers.
+  function drink(key: string): void;
+  function walk(): number;
+  function fall(): number;
 }
 
 test("Craftlands runs a deterministic public-Feature survival sandbox", async ({ page }, testInfo) => {
@@ -1001,6 +1005,102 @@ test("Craftlands stonewake: an idol fed amber wakes a giant that slams, hurls bo
   expect(home.gap).toBeLessThan(0.5);
   expect(home.still).toBeLessThan(0.5);
   expect(home).toMatchObject({ events: ["hearth-return", "hearth-cold"], held: 1 });
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands tonics: draughts from a bowl quicken, harden, mend and let the wayfarer breathe under water", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    const game = () => window.__CRAFTLANDS__!;
+    // Give a tonic, hold it up and drink it down.
+    const drink = (key: string) => {
+      game().give(key, 1); game().advance(0.05);
+      game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === key) + 1}` as never); game().setLook(0, 0.3); game().advance(0.05);
+      game().setHeld({ use: true }); game().advance(1.2); game().setHeld({ use: false }); game().advance(0.1);
+    };
+    // Walk west for a second from where the wayfarer stands, then come back.
+    const walk = () => {
+      const from = game().snapshot().player.position;
+      game().setLook(Math.PI / 2, 0); game().setMove(0, -1); game().advance(1); game().setMove(0, 0); game().advance(0.3);
+      const to = game().snapshot().player.position;
+      game().command(`/tp ${from.x} ${from.y} ${from.z}`); game().advance(0.2);
+      return Math.hypot(to.x - from.x, to.z - from.z);
+    };
+    // Drop from ten blocks up and say how much it hurt.
+    const fall = () => {
+      const from = game().snapshot().player.position;
+      game().command(`/tp ${from.x} ${from.y + 10} ${from.z}`);
+      // Read the wound the moment it lands: rest may close a point on the way down, but never opens one.
+      let last = game().snapshot().player.health;
+      for (let step = 0; step < 80; step += 1) { game().advance(0.05); const now = game().snapshot().player.health; if (now < last) return last - now; last = now; }
+      return 0;
+    };
+    Object.assign(window, { game, drink, walk, fall });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // A bowl, dewberries and sungrain in the pack's own grid make a fleetfoot tonic.
+  await page.evaluate(() => { game().loadScenario("basin"); game().advance(0.2); game().give("bowl", 1); game().give("dewberries", 1); game().give("sungrain", 1); game().advance(0.1); game().press("inventory"); game().advance(0.2); });
+  await page.locator('.slot.recipe.ready[data-key="fleetfoot_tonic"]').click();
+  expect(await page.evaluate(() => game().snapshot().craftResult)).toMatchObject({ key: "fleetfoot_tonic", count: 1 });
+  await page.evaluate(() => { game().clickSlot("craft-result", 0, "left", true); game().advance(0.1); game().press("inventory"); game().advance(0.1); });
+
+  // Drunk, it leaves the bowl and a third more pace for a minute and a half.
+  const fleet = await page.evaluate(() => {
+    const plain = walk();
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "fleetfoot_tonic") + 1}` as never); game().setLook(0, 0.3); game().advance(0.05);
+    game().setHeld({ use: true }); game().advance(0.5);
+    const sipping = game().snapshot().effects.length;
+    game().advance(0.7); game().setHeld({ use: false }); game().advance(0.1);
+    return { plain, sipping, quick: walk(), effects: game().snapshot().effects.map((effect) => ({ kind: effect.kind, name: effect.name, total: effect.total })), pack: game().inspectInventory()!, unlocked: game().snapshot().milestones.includes("tonic") };
+  });
+  expect(fleet.sipping).toBe(0);
+  expect(fleet.effects).toEqual([{ kind: "fleet", name: "Fleetfoot", total: 5400 }]);
+  expect(fleet.pack["bowl"]).toBe(1);
+  expect(fleet.pack["fleetfoot_tonic"]).toBeUndefined();
+  expect(fleet.quick / fleet.plain).toBeGreaterThan(1.25);
+  expect(fleet.quick / fleet.plain).toBeLessThan(1.35);
+  expect(fleet.unlocked).toBe(true);
+  await expect(page.locator('#effects .effect[data-effect="fleet"] b')).toHaveText("Fleetfoot");
+
+  // Stoneskin turns two fifths of a fall; mending then closes the wounds faster than rest alone.
+  const hardened = await page.evaluate(() => {
+    const bare = fall();
+    drink("stoneskin_tonic");
+    const braced = fall();
+    const hurt = game().snapshot().player.health;
+    drink("mending_tonic");
+    game().advance(5);
+    return { bare, braced, mended: game().snapshot().player.health - hurt, kinds: game().snapshot().effects.map((effect) => effect.kind) };
+  });
+  expect(hardened.bare).toBeGreaterThan(4);
+  expect(hardened.braced).toBe(Math.max(1, Math.round(hardened.bare * 0.6)));
+  expect(hardened.mended).toBeGreaterThanOrEqual(6);
+  expect(hardened.kinds).toEqual(["fleet", "stoneskin", "mending"]);
+
+  // Under the sea the breath runs down; with deepbreath it holds, and the tonics at work come back with the save.
+  const dived = await page.evaluate(() => {
+    game().command("/tp 72 59 -121"); game().advance(3);
+    const spent = game().snapshot().player.air;
+    drink("deepbreath_tonic");
+    const held = game().snapshot().player.air;
+    game().advance(3);
+    return { spent, held, after: game().snapshot().player.air, under: game().snapshot().player.eyeInWater };
+  });
+  expect(dived.under).toBe(true);
+  expect(dived.spent).toBeLessThan(250);
+  expect(dived.after).toBeGreaterThanOrEqual(dived.held);
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  const kept = await page.evaluate(() => game().snapshot().effects.map((effect) => effect.kind));
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const restored = await page.evaluate(() => { game().advance(0.1); return game().snapshot().effects.map((effect) => ({ kind: effect.kind, running: effect.ticks > 0 && effect.ticks < effect.total })); });
+  expect(restored).toEqual(kept.map((kind) => ({ kind, running: true })));
   expect(pageErrors).toEqual([]);
 });
 

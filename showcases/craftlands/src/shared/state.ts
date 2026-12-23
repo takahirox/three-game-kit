@@ -107,6 +107,8 @@ export interface CraftlandsSnapshot {
   readonly kegs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly fuse: number }>[];
   /** Boulders in the air. */
   readonly boulders: readonly Readonly<{ readonly id: number; readonly position: Vec3 }>[];
+  /** Tonic effects at work on the wayfarer. */
+  readonly effects: readonly Readonly<{ readonly kind: string; readonly name: string; readonly ticks: number; readonly total: number }>[];
   /** The roused creature near enough to fight, or null. */
   readonly boss: Readonly<{ readonly id: number; readonly name: string; readonly health: number; readonly maxHealth: number }> | null;
   /** The peddler being bartered with and what they have set out; `stock` is how many times the pack can cover each swap. */
@@ -218,6 +220,7 @@ export const TUNING = Object.freeze({
   itemPickupDelayTicks: 20,
   dropPickupDelayTicks: 60 * 2,
   eatTicks: 96,
+  drinkTicks: 64,
   attackCooldownTicks: 30,
 });
 

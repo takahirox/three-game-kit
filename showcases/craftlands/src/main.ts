@@ -7,6 +7,7 @@ import { createInMemorySaveAdapter, type SaveAdapter } from "@three-game-kit/sha
 import { createIconPainter, type IconPainter } from "./client/icons.js";
 import { synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
 import { type GamepadControls, installGamepadControls } from "./client/gamepad.js";
+import { EFFECTS, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
@@ -218,6 +219,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     if (compassCaption.textContent !== caption) compassCaption.textContent = caption;
   };
   const prompt = requireElement<HTMLElement>("#prompt");
+  const effectList = requireElement<HTMLElement>("#effects");
   const bossBar = requireElement<HTMLElement>("#boss");
   const bossName = requireElement<HTMLElement>("#boss b");
   const bossFill = requireElement<HTMLElement>("#boss i");
@@ -444,6 +446,23 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
       updateCompass(snapshot);
       updateChart(snapshot);
+      // Tonics at work: a pill each, draining as the effect runs out.
+      const working = snapshot.phase === "playing" ? snapshot.effects : [];
+      const effectKey = working.map((effect) => effect.kind).join(",");
+      if (effectList.dataset["kinds"] !== effectKey) {
+        effectList.dataset["kinds"] = effectKey;
+        effectList.replaceChildren(...working.map((effect) => { const pill = document.createElement("div"); pill.className = "effect"; pill.dataset["effect"] = effect.kind; pill.style.setProperty("--tone", `#${(EFFECTS[effect.kind as EffectKind]?.color ?? 0xffffff).toString(16).padStart(6, "0")}`); const name = document.createElement("b"); name.textContent = effect.name; pill.append(document.createElement("i"), name, document.createElement("small")); return pill; }));
+        effectList.hidden = working.length === 0;
+      }
+      working.forEach((effect, index) => {
+        const pill = effectList.children[index] as HTMLElement | undefined;
+        if (pill === undefined) return;
+        const seconds = Math.ceil(effect.ticks / 60);
+        const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        const clock = pill.querySelector("small")!;
+        if (clock.textContent !== text) clock.textContent = text;
+        pill.classList.toggle("fading", effect.ticks < 600);
+      });
       const foe = snapshot.phase === "playing" ? snapshot.boss : null;
       if (bossBar.hidden === (foe !== null)) bossBar.hidden = foe === null;
       if (foe !== null) { if (bossName.textContent !== foe.name) bossName.textContent = foe.name; const width = `${Math.round((foe.health / foe.maxHealth) * 100)}%`; if (bossFill.style.width !== width) bossFill.style.width = width; }
@@ -604,7 +623,8 @@ listen(document, "mousemove", ((event: MouseEvent) => {
       tooltip.hidden = false;
       tooltip.replaceChildren(document.createTextNode(item.name));
       const worn = armorOf(item.key);
-      const kind = worn !== null ? `${ARMOR_SLOT_NAMES[worn.slot]} armour · +${worn.defence} defence · ${item.tool?.durability ?? 0} blows` : item.tool !== null ? `${item.tool.type} · ${item.tool.durability} uses` : item.food !== null ? `Food · restores ${item.food.hunger * 5}%` : item.block !== null ? "Block" : "Material";
+      const draught = tonicEffect(item.key);
+      const kind = draught !== null ? `Tonic · ${EFFECTS[draught].summary} · ${Math.round(EFFECTS[draught].ticks / 60)}s` : worn !== null ? `${ARMOR_SLOT_NAMES[worn.slot]} armour · +${worn.defence} defence · ${item.tool?.durability ?? 0} blows` : item.tool !== null ? `${item.tool.type} · ${item.tool.durability} uses` : item.food !== null ? `Food · restores ${item.food.hunger * 5}%` : item.block !== null ? "Block" : "Material";
       const small = document.createElement("small"); small.textContent = kind; tooltip.append(small);
       const grade = Number(slot?.dataset["grade"] ?? 0);
       if (grade > 0 && item.tool !== null) {
@@ -833,6 +853,9 @@ function wireSounds(target: CraftlandsGame): void {
       case "player-died": playSound("death", 1, 1); break;
       case "ate": playSound("burp", 0.7, 1); break;
       case "eating": playSound("eat", 1, pitch(tick, 0.05)); break;
+      case "drinking": playSound("splash", 0.35, 1.9); break;
+      case "drank": playSound("pop", 0.6, 0.8); playSound("orb", 0.5, 0.7); break;
+      case "effect-ended": playSound("click", 0.35, 0.5); break;
       case "item-collected": playSound("pop", 0.7, pitch(tick, 0.2) * 1.1); break;
       case "xp": playSound("orb", 0.5, pitch(tick, 0.25)); break;
       case "level-up": playSound("levelup", 0.8, 1); break;
