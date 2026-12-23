@@ -40,6 +40,10 @@ body:has(.screen.title:not([hidden])) #status { opacity: 0; }
 .chart i { position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -6px 0 0 -5px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 12px solid #fff7e6; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); transform-origin: 5px 7px; }
 #hud:has(> .chart:not([hidden])) > .toast { top: 180px; }
 #hud.hud-hidden > .chart, #hud:has(> .screen:not([hidden])) > .chart { display: none; }
+/* The gamepad's cursor over panels and menus: a ring with an amber centre that never takes a click itself. */
+.pad-cursor { position: fixed; z-index: 60; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 2px solid #fff7e6; background: radial-gradient(circle, var(--amber) 0 3px, transparent 4px); box-shadow: 0 0 0 1px #000a, 0 2px 6px #0008; pointer-events: none; }
+.pad-cursor[hidden] { display: none; }
+body.is-pad .lock-hint { display: none; }
 /* What using the thing under the reticle would do, said quietly just beneath it. */
 .prompt { position: absolute; left: 50%; top: calc(50% + 22px); transform: translateX(-50%); padding: 3px 10px; border-radius: 999px; background: #0f1f24b3; color: var(--cream); font-size: 12px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; text-shadow: 0 1px 0 #0008; pointer-events: none; }
 .prompt.urgent { background: #f6bd55; color: #1a1408; text-shadow: none; }

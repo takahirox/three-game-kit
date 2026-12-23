@@ -1,7 +1,13 @@
 import { expect, test } from "@playwright/test";
 
 type Handle = NonNullable<Window["__CRAFTLANDS__"]>;
-declare global { function game(): Handle; }
+declare global {
+  function game(): Handle;
+  // The gamepad test's hand-moved pad and its helpers.
+  var pad: { connected: boolean; axes: number[]; buttons: { pressed: boolean; value: number }[] };
+  function tap(index: number): void;
+  function over(): string | null;
+}
 
 test("Craftlands runs a deterministic public-Feature survival sandbox", async ({ page }, testInfo) => {
   test.setTimeout(180_000);
@@ -735,6 +741,87 @@ test("Craftlands ambience: the mix follows daylight, height, depth and water", a
   expect(mixes.afloat).toMatchObject({ under: 0, shore: 1, birds: 0 });
   // Far under the ground the outdoors is gone and the stone hums.
   expect(mixes.deep).toEqual({ wind: 0, night: 0, deep: 1, under: 0, shore: 0, birds: 0 });
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands gamepad: sticks walk and look, buttons act, and a cursor works the panels", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    // A standard-mapping pad the test can move by hand.
+    const pad = { connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    Object.defineProperty(navigator, "getGamepads", { configurable: true, value: () => [pad] });
+    const game = () => window.__CRAFTLANDS__!;
+    const tap = (index: number) => { pad.buttons[index] = { pressed: true, value: 1 }; game().advance(1 / 60); pad.buttons[index] = { pressed: false, value: 0 }; game().advance(1 / 60); };
+    const over = () => { const at = game().inspectGamepad()!.cursor!; const slot = document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>(".slot, button"); return slot === null || slot === undefined ? null : `${slot.dataset["container"] ?? "button"}:${slot.dataset["index"] ?? slot.dataset["hudAction"] ?? ""}`; };
+    Object.assign(window, { game, pad, tap, over });
+  });
+  // A pad lying untouched takes nothing over; the first press wakes it with the cursor on the title's main button.
+  const title = await page.evaluate(() => {
+    game().advance(0.1);
+    const idle = game().inspectGamepad()!.connected;
+    tap(0);
+    const woke = { ...game().inspectGamepad()!, over: over(), phase: game().snapshot().phase };
+    tap(0); game().advance(0.2);
+    return { idle, woke, phase: game().snapshot().phase, cursor: game().inspectGamepad()!.cursor };
+  });
+  expect(title.idle).toBe(false);
+  expect(title.woke).toMatchObject({ connected: true, inMenu: true, over: "button:start", phase: "title" });
+  expect(title).toMatchObject({ phase: "playing", cursor: null });
+  await expect(page.locator("#pad-cursor")).toBeHidden();
+
+  // In the world: left stick walks the way the wayfarer faces, right stick turns, bumpers step along the belt.
+  const afield = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    const from = game().snapshot().player.position; const yaw = game().snapshot().player.yaw;
+    pad.axes[1] = -1; game().advance(1); pad.axes[1] = 0; game().advance(0.3);
+    const to = game().snapshot().player.position;
+    pad.axes[2] = 1; game().advance(0.5); pad.axes[2] = 0; game().advance(0.05);
+    const turned = game().snapshot().player.yaw - yaw;
+    // A stick resting inside its dead zone moves nothing.
+    pad.axes[0] = 0.1; pad.axes[3] = -0.12; game().advance(0.3);
+    const rested = { x: game().snapshot().player.position.x - to.x, pitch: game().snapshot().player.pitch };
+    pad.axes[0] = 0; pad.axes[3] = 0;
+    tap(5); const next = game().snapshot().selectedSlot; tap(4);
+    return { dx: to.x - from.x, dz: to.z - from.z, turned, rested, next, back: game().snapshot().selectedSlot };
+  });
+  expect(Math.abs(afield.dx)).toBeLessThan(0.05);
+  expect(afield.dz).toBeLessThan(-3.5);
+  expect(afield.turned).toBeCloseTo(-1.55, 1);
+  expect(Math.abs(afield.rested.x)).toBeLessThan(0.01);
+  expect(afield.next).toBe(1);
+  expect(afield.back).toBe(0);
+
+  // Y opens the pack with a cursor on a slot; the d-pad hops it, A takes and sets down, B closes.
+  const pack = await page.evaluate(() => {
+    tap(3); game().advance(0.1);
+    const opened = { screen: game().snapshot().screen, over: over() };
+    for (let hops = 0; hops < 6; hops += 1) tap(13);
+    for (let hops = 0; hops < 9; hops += 1) tap(14);
+    const corner = over();
+    tap(0); game().advance(0.05);
+    const taken = game().snapshot().cursor?.key ?? null;
+    tap(15); const beside = over();
+    tap(14); tap(0); game().advance(0.05);
+    const set = { cursor: game().snapshot().cursor?.key ?? null, slot: game().snapshot().inventory[0]?.key ?? null };
+    tap(1); game().advance(0.1);
+    return { opened, corner, taken, beside, set, closed: game().snapshot().screen, inMenu: game().inspectGamepad()!.inMenu };
+  });
+  expect(pack.opened.screen).toBe("inventory");
+  expect(pack.opened.over).toMatch(/^inventory:\d+$/);
+  expect(pack).toMatchObject({ corner: "inventory:0", taken: "bucket", beside: "inventory:1", set: { cursor: null, slot: "bucket" }, closed: "none", inMenu: false });
+
+  // Start pauses with the cursor on the way back, and Start again returns to the world.
+  const paused = await page.evaluate(() => {
+    tap(9); game().advance(0.1);
+    const held = { phase: game().snapshot().phase, over: over() };
+    tap(9); game().advance(0.1);
+    return { held, phase: game().snapshot().phase };
+  });
+  expect(paused).toEqual({ held: { phase: "paused", over: "button:continue" }, phase: "playing" });
   expect(pageErrors).toEqual([]);
 });
 

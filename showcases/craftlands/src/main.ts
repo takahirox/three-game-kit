@@ -6,6 +6,7 @@ import type { HudState } from "@three-game-kit/shared/gameplay";
 import { createInMemorySaveAdapter, type SaveAdapter } from "@three-game-kit/shared/genre";
 import { createIconPainter, type IconPainter } from "./client/icons.js";
 import { synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
+import { type GamepadControls, installGamepadControls } from "./client/gamepad.js";
 import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
@@ -54,6 +55,7 @@ export interface CraftlandsHandle {
   inspectSave(): CraftlandsSaveInspection | null;
   /** The ambient mix wanted for where the wayfarer stands: a level from 0 to 1 for each looping bed. */
   inspectAmbience(): AmbienceMix | null;
+  inspectGamepad(): ReturnType<GamepadControls["inspect"]> | null;
   inspectInventory(): Readonly<Record<string, number>> | null;
   inspectLeaks(): Readonly<{ hostListeners: number; rafActive: boolean; pointerLocked: boolean; hostDisposed: boolean; game: CraftlandsLeakInspection | null }>;
   inspectTouch(): Readonly<{ enabled: boolean; moveTouch: boolean; lookTouch: boolean; holding: string | null; sneaking: boolean }>;
@@ -77,6 +79,7 @@ document.body.dataset["mode"] = mode;
 const touchMode = params.get("touch") === "1" || (params.get("touch") !== "0" && detectTouchDevice());
 document.body.classList.toggle("is-touch", touchMode);
 let touchControls: TouchControls | null = null;
+let padControls: GamepadControls | null = null;
 const seedParam = Number(params.get("seed"));
 const distanceParam = Number(params.get("distance"));
 const hostErrors: HostError[] = [];
@@ -954,6 +957,25 @@ function boot(): void {
   });
   game = createCraftlandsGame({ renderer, hudAdapter: adapter, saveAdapter: createSaveAdapter(), testMode: mode === "test", audio, ...(Number.isSafeInteger(seedParam) && seedParam > 0 ? { seed: seedParam } : {}), ...(Number.isSafeInteger(distanceParam) && distanceParam > 0 ? { simulationDistance: distanceParam } : {}) });
   wireSounds(game);
+  {
+    const bound = game;
+    padControls = installGamepadControls(requireElement<HTMLElement>("#pad-cursor"), {
+      snapshot: () => bound.snapshot(),
+      press: (action) => bound.press(action),
+      setMove: (x, z) => bound.setMove(x, z),
+      setHeld: (patch) => bound.setHeld(patch),
+      look: (yaw, pitch) => bound.look(yaw, pitch),
+      sensitivity: () => options.sensitivity / 100,
+      back: () => {
+        const optionsScreen = document.querySelector<HTMLElement>("#options");
+        if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); return; }
+        const snapshot = bound.snapshot();
+        if (snapshot.phase === "paused") bound.press("continue");
+        else if (snapshot.phase === "playing") bound.press("escape");
+      },
+      onGesture: () => unlockAudio(),
+    });
+  }
   if (touchMode) {
     const bound = game;
     touchControls = installTouchControls(requireElement<HTMLElement>("#touch"), canvas, {
@@ -979,6 +1001,7 @@ function boot(): void {
     const seconds = Math.min(0.1, Math.max(0, (time - lastTime) / 1_000));
     frameSeconds = frameSeconds * 0.9 + seconds * 0.1;
     lastTime = time;
+    padControls?.poll(seconds);
     game.advance(seconds);
     game.present(time);
     const snapshot = game.snapshot();
@@ -1007,6 +1030,8 @@ const handle: CraftlandsHandle = Object.freeze({
     if (pointerLocked()) document.exitPointerLock();
     touchControls?.dispose();
     touchControls = null;
+    padControls?.dispose();
+    padControls = null;
     game?.dispose();
     for (const remove of removers.splice(0)) remove();
     held.clear();
@@ -1024,7 +1049,7 @@ const handle: CraftlandsHandle = Object.freeze({
   give(key: string, count: number) { game?.give(key, count); },
   setMode(next: GameMode) { game?.setMode(next); },
   setOption(key: keyof Options, value: number) { options[key] = value; applyOptions(); stepTestFrame(); },
-  advance(seconds: number) { const steps = game?.advance(seconds) ?? 0; renderNow(); return steps; },
+  advance(seconds: number) { padControls?.poll(seconds); const steps = game?.advance(seconds) ?? 0; renderNow(); return steps; },
   loadScenario(id: Scenario) { game?.loadScenario(id); game?.advance(1 / 60); renderNow(); },
   setTimeOfDay(fraction: number) { game?.setTimeOfDay(fraction); game?.advance(1 / 60); renderNow(); },
   snapshot() { if (game === null) throw new Error("Craftlands is not booted"); return game.snapshot(); },
@@ -1037,6 +1062,7 @@ const handle: CraftlandsHandle = Object.freeze({
   blockAt(x: number, y: number, z: number) { return game?.blockAt(x, y, z) ?? "air"; },
   inspectSave() { return game?.inspectSave() ?? null; },
   inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
+  inspectGamepad() { return padControls?.inspect() ?? null; },
   inspectInventory() { return game?.inspectInventory() ?? null; },
   inspectTouch() { return touchControls === null ? Object.freeze({ enabled: touchMode, moveTouch: false, lookTouch: false, holding: null, sneaking: false }) : Object.freeze({ enabled: true, ...touchControls.inspect() }); },
   inspectLeaks() { return Object.freeze({ hostListeners: removers.length, rafActive: raf !== null, pointerLocked: pointerLocked(), hostDisposed: disposed, game: game?.inspectLeaks() ?? null }); },
