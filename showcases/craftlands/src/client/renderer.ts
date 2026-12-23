@@ -60,6 +60,8 @@ export interface CraftlandsRendererInspection {
   /** Cells of the long view drawn from the skylines changed chunks left behind, and how many of those show something built. */
   readonly farRemembered: number;
   readonly farBuilds: number;
+  /** Lights left burning under the open sky that the long view shows as points of light. */
+  readonly farBeacons: number;
   /** Where the haze closes, in blocks from the eye. */
   readonly fogFar: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
@@ -1860,6 +1862,7 @@ class Renderer implements CraftlandsRenderer {
       farMarks: this.far?.marks ?? 0,
       farRemembered: this.far?.remembered ?? 0,
       farBuilds: this.far?.builds ?? 0,
+      farBeacons: this.far?.beacons ?? 0,
       fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),

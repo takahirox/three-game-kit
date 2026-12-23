@@ -49,6 +49,10 @@ export const SKYLINE_CELLS = 4;
 const STANDS = new Uint8Array(256);
 const TREE_PART = new Uint8Array(256);
 const SEEN_AS = new Uint8Array(256);
+/** Blocks that burn brightly enough to be made out from afar. */
+const BEACON = new Uint8Array(256);
+/** Bytes a skyline keeps for each cell: ground height and id, top height and id, and the height of the highest light burning in the open (0 for none). */
+export const SKYLINE_STRIDE = 5;
 for (let id = 1; id < 256; id += 1) {
   const definition = blockById(id);
   if (definition.id !== id) continue;
@@ -56,15 +60,17 @@ for (let id = 1; id < 256; id += 1) {
   // Things that grow or float in water are the water they stand in, from afar.
   SEEN_AS[id] = definition.fluid === "water" && !definition.liquid ? WATER : id;
   if (SEEN_AS[id] === WATER) STANDS[id] = 1;
+  if (definition.light >= 12 && !definition.liquid) BEACON[id] = 1;
   if (definition.key.endsWith("_leaves") || definition.key.endsWith("_log")) TREE_PART[id] = 1;
 }
 
 /**
  * A chunk as the long view needs to remember it: for each four-block cell, the ground under the cell's middle
- * (height, block id — under any tree standing there) and the tallest thing standing anywhere in the cell (height, block id).
+ * (height, block id — under any tree standing there), the tallest thing standing anywhere in the cell (height, block id),
+ * and how high the highest light stands that burns under the open sky there.
  */
 function skylineOf(chunk: Chunk): Uint8Array {
-  const out = new Uint8Array(SKYLINE_CELLS * SKYLINE_CELLS * 4);
+  const out = new Uint8Array(SKYLINE_CELLS * SKYLINE_CELLS * SKYLINE_STRIDE);
   const stands = (lx: number, lz: number): number => {
     let y = chunk.heights[lz * CHUNK + lx] ?? -1;
     while (y > 0 && STANDS[chunk.blocks[chunkIndex(lx, y, lz)]!] === 0) y -= 1;
@@ -75,13 +81,17 @@ function skylineOf(chunk: Chunk): Uint8Array {
     const sx = a * size + (size >> 1); const sz = b * size + (size >> 1);
     let ground = stands(sx, sz);
     while (ground > 0) { const id = chunk.blocks[chunkIndex(sx, ground, sz)]!; if (STANDS[id] === 1 && TREE_PART[id] === 0) break; ground -= 1; }
-    let top = ground; let topId = chunk.blocks[chunkIndex(sx, ground, sz)]!;
+    let top = ground; let topId = chunk.blocks[chunkIndex(sx, ground, sz)]!; let beacon = 0;
     for (let dz = 0; dz < size; dz += 1) for (let dx = 0; dx < size; dx += 1) {
-      const y = stands(a * size + dx, b * size + dz);
-      if (y > top) { top = y; topId = chunk.blocks[chunkIndex(a * size + dx, y, b * size + dz)]!; }
+      const lx = a * size + dx; const lz = b * size + dz;
+      const y = stands(lx, lz);
+      if (y > top) { top = y; topId = chunk.blocks[chunkIndex(lx, y, lz)]!; }
+      // A light counts where nothing stands over it: the topmost block of its column, or the one a torch is set on.
+      const open = chunk.heights[lz * CHUNK + lx] ?? -1;
+      if (open > beacon && BEACON[chunk.blocks[chunkIndex(lx, open, lz)]!] === 1) beacon = open;
     }
-    const offset = (b * SKYLINE_CELLS + a) * 4;
-    out[offset] = ground; out[offset + 1] = SEEN_AS[chunk.blocks[chunkIndex(sx, ground, sz)]!]!; out[offset + 2] = top; out[offset + 3] = SEEN_AS[topId]!;
+    const offset = (b * SKYLINE_CELLS + a) * SKYLINE_STRIDE;
+    out[offset] = ground; out[offset + 1] = SEEN_AS[chunk.blocks[chunkIndex(sx, ground, sz)]!]!; out[offset + 2] = top; out[offset + 3] = SEEN_AS[topId]!; out[offset + 4] = beacon;
   }
   return out;
 }
@@ -182,7 +192,7 @@ export class World {
     return true;
   }
 
-  /** The skyline a changed chunk left behind, if it has been taken: sixteen cells of [ground height, ground id, top height, top id]. */
+  /** The skyline a changed chunk left behind, if it has been taken: sixteen cells of [ground height, ground id, top height, top id, beacon height]. */
   skyline(cx: number, cz: number): Uint8Array | undefined { return this.skylines.get(chunkKey(cx, cz)); }
 
   /**

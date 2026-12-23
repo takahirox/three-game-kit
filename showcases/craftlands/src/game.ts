@@ -40,7 +40,7 @@ import {
   type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
 } from "./shared/state.js";
 import { BIOME, BIOME_NAMES, CHUNK, GLOAM_Z, HEIGHT, SEA_LEVEL, realmAt, stampTree, treeKindFor, type Realm } from "./shared/terrain.js";
-import { World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
+import { SKYLINE_STRIDE, World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { HAMLET_SIGN } from "./shared/structures.js";
 
@@ -161,7 +161,7 @@ export interface CraftlandsGame {
   nearestLandmark(kind?: StructureKind): Structure | null;
   blockAt(x: number, y: number, z: number): string;
   /** What the long view remembers of the four-block cell round a column in a changed chunk that has been let go: null where nothing is remembered. */
-  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string }> | null;
+  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string; beacon: number }> | null;
   inspectSave(): CraftlandsSaveInspection;
   inspectInventory(): Readonly<Record<string, number>>;
   inspectLeaks(): CraftlandsLeakInspection;
@@ -4967,12 +4967,12 @@ class Game implements CraftlandsGame {
   }
   inspectRenderer(): CraftlandsRendererInspection | null { return this.renderer?.inspect() ?? null; }
   blockAt(x: number, y: number, z: number): string { return this.world.definition(Math.floor(x), Math.floor(y), Math.floor(z)).key; }
-  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string }> | null {
+  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string; beacon: number }> | null {
     const bx = Math.floor(x); const bz = Math.floor(z);
     const skyline = this.world.skyline(Math.floor(bx / CHUNK), Math.floor(bz / CHUNK));
     if (skyline === undefined) return null;
-    const at = ((((bz % CHUNK) + CHUNK) % CHUNK >> 2) * 4 + (((bx % CHUNK) + CHUNK) % CHUNK >> 2)) * 4;
-    return Object.freeze({ ground: skyline[at]!, groundKey: blockById(skyline[at + 1]!).key, top: skyline[at + 2]!, topKey: blockById(skyline[at + 3]!).key });
+    const at = ((((bz % CHUNK) + CHUNK) % CHUNK >> 2) * 4 + (((bx % CHUNK) + CHUNK) % CHUNK >> 2)) * SKYLINE_STRIDE;
+    return Object.freeze({ ground: skyline[at]!, groundKey: blockById(skyline[at + 1]!).key, top: skyline[at + 2]!, topKey: blockById(skyline[at + 3]!).key, beacon: skyline[at + 4]! });
   }
   nearestLandmark(kind?: StructureKind): Structure | null { return this.world.nearestStructure(this.player.position.x, this.player.position.z, kind === undefined ? 3 : 8, kind); }
   inspectWorld(): CraftlandsWorldInspection { return Object.freeze({ seed: this.world.seed, loadedChunks: this.world.loadedChunkCount, editCount: this.world.editCount, spawn: this.spawn, blockEntities: this.world.blockEntities.size, simulationDistance: this.simulationDistance }); }

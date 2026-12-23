@@ -17,6 +17,9 @@ const WATER_TOP = SEA_LEVEL + 0.875;
 
 /** The fourth byte of a vertex's tint says what it is: land, water, or something that gives its own light. */
 const SELF_LIT = 100;
+/** The colour of a flame seen from afar, and the bytes a skyline keeps for each cell. */
+const BEACON_LIGHT: Rgb = [1, 0.82, 0.48];
+const STRIDE = 5;
 /** How many rings of tiles round the eye's own are drawn in the Gloam. */
 const GLOAM_RINGS = 4;
 
@@ -52,7 +55,7 @@ export interface FarStuff { readonly kind: "grass" | "snow" | "water" | "oak" | 
 
 /** What the world remembers of chunks that have been changed, for the long view to draw in place of the survey. */
 export interface FarMemory {
-  /** A changed chunk's skyline: sixteen four-block cells of [ground height, ground id, top height, top id], or nothing if the chunk is as generated. */
+  /** A changed chunk's skyline: sixteen four-block cells of [ground height, ground id, top height, top id, beacon height], or nothing if the chunk is as generated. */
   skyline(cx: number, cz: number): Uint8Array | undefined;
   describe(id: number): FarStuff;
 }
@@ -70,6 +73,8 @@ export interface FarTerrain {
   /** Cells drawn from memory in the tiles as built, and how many of those carry something built. */
   readonly remembered: number;
   readonly builds: number;
+  /** Lights left burning in the open that the tiles show as points of light. */
+  readonly beacons: number;
   setVisible(visible: boolean): void;
   readonly tiles: number;
   readonly pending: number;
@@ -79,7 +84,7 @@ export interface FarTerrain {
   dispose(): void;
 }
 
-interface Tile { readonly mesh: THREE.Mesh | null; readonly step: number; readonly triangles: number; readonly marks: number; readonly remembered: number; readonly builds: number; }
+interface Tile { readonly mesh: THREE.Mesh | null; readonly step: number; readonly triangles: number; readonly marks: number; readonly remembered: number; readonly builds: number; readonly beacons: number; }
 
 const unpack = (hex: number): Rgb => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 const GRASS_TINTS = BIOME_GRASS.map(unpack);
@@ -99,6 +104,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
   let marks = 0;
   let remembered = 0;
   let builds = 0;
+  let beacons = 0;
   let disposed = false;
 
   const drop = (key: string): void => {
@@ -109,6 +115,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     marks -= tile.marks;
     remembered -= tile.remembered;
     builds -= tile.builds;
+    beacons -= tile.beacons;
     tiles.delete(key);
   };
 
@@ -216,8 +223,8 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       box(cx - 1, cz - 1, cx + 2, cz + 2, mark.y, top, palette.duskBricks, palette.duskBricks, 0);
       box(cx - 0.5, cz - 0.5, cx + 1.5, cz + 1.5, top, top + 2, palette.lodestar, palette.lodestar, SELF_LIT);
     }
-    if (indices.length === 0) return { mesh: null, step, triangles: 0, marks: standing.length, remembered: 0, builds: 0 };
-    return { mesh: toMesh(positions, normals, tints, indices, x0, z0), step, triangles: indices.length / 3, marks: standing.length, remembered: 0, builds: 0 };
+    if (indices.length === 0) return { mesh: null, step, triangles: 0, marks: standing.length, remembered: 0, builds: 0, beacons: 0 };
+    return { mesh: toMesh(positions, normals, tints, indices, x0, z0), step, triangles: indices.length / 3, marks: standing.length, remembered: 0, builds: 0, beacons: 0 };
   };
 
   /** One tile's cells as geometry: a top to each cell (runs of open water drawn as one), and a wall wherever a neighbour stands lower. */
@@ -236,10 +243,13 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     const crowns = new Float32Array(side * side * 6);
     let tileRemembered = 0;
     let tileBuilds = 0;
+    let tileBeacons = 0;
     const grassOf = (biome: number): Rgb => { const tint = GRASS_TINTS[biome] ?? GRASS_TINTS[BIOME.plains]!; const { tinted, plain } = palette.grass; return [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; };
     const leavesOf = (biome: number): Rgb => { const tint = FOLIAGE_TINTS[biome] ?? FOLIAGE_TINTS[BIOME.plains]!; const { tinted, plain } = palette.leaves; return [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; };
     const colourOf = (stuff: FarStuff, biome: number): Rgb => stuff.kind === "grass" ? grassOf(biome) : stuff.kind === "snow" ? palette.snow : stuff.kind === "water" ? palette.water : stuff.kind === "oak" ? leavesOf(biome) : stuff.kind === "pine" ? palette.pine : stuff.kind === "birch" ? palette.birch : stuff.colour;
     let heldCx = Number.NaN; let heldCz = Number.NaN; let held: Uint8Array | undefined;
+    /** Lights left burning in the open, as [cell i, cell j, height] triples. */
+    const beacons: number[] = [];
     const canopyChance = (biome: number): number => 1 - Math.pow(1 - (WOODED[biome] ?? 0), step * step * 0.45);
     let land = false;
     for (let j = 0; j < side; j += 1) for (let i = 0; i < side; i += 1) {
@@ -255,10 +265,11 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
         if (held !== undefined) {
           // A changed chunk is drawn as it was left: the ground under the cell's middle, and whatever stands tallest in the cell.
           const a = (x & 15) >> 2; const b = (z & 15) >> 2;
-          const at = (b * 4 + a) * 4;
+          const at = (b * 4 + a) * STRIDE;
           const groundY = held[at]!; const ground = memory.describe(held[at + 1]!);
-          let topY = held[at + 2]!; let topId = held[at + 3]!;
-          if (step === FAR_STEP) for (const [da, db] of [[-1, -1], [0, -1], [-1, 0]] as const) { const other = ((b + db) * 4 + a + da) * 4; if (held[other + 2]! > topY) { topY = held[other + 2]!; topId = held[other + 3]!; } }
+          let topY = held[at + 2]!; let topId = held[at + 3]!; let beacon = held[at + 4]!;
+          if (step === FAR_STEP) for (const [da, db] of [[-1, -1], [0, -1], [-1, 0]] as const) { const other = ((b + db) * 4 + a + da) * STRIDE; if (held[other + 2]! > topY) { topY = held[other + 2]!; topId = held[other + 3]!; } beacon = Math.max(beacon, held[other + 4]!); }
+          if (beacon > 0) beacons.push(i, j, beacon);
           const standing = topY - groundY >= 2 ? memory.describe(topId) : null;
           tileRemembered += 1;
           if (ground.kind === "water" && groundY <= SEA_LEVEL && (standing === null || standing.leaf)) { tops[index] = WATER_TOP; kinds[index] = 1; colours.set(palette.water, index * 3); continue; }
@@ -376,6 +387,19 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       quad(bx, top, az, bx, foot, az, ax, foot, az, ax, top, az, 0, 0, -1, colour[0], colour[1], colour[2], 0);
       quad(ax, top, bz, ax, foot, bz, bx, foot, bz, bx, top, bz, 0, 0, 1, colour[0], colour[1], colour[2], 0);
     };
+    // A light left burning under the open sky is a point of light from afar, whatever the hour.
+    for (let cursor = 0; cursor + 2 < beacons.length; cursor += 3) {
+      const i = beacons[cursor]!; const j = beacons[cursor + 1]!; const y = beacons[cursor + 2]!;
+      if (i < 1 || i > n || j < 1 || j > n) continue;
+      const mx = x0 + (i - 1) * step + step / 2; const mz = z0 + (j - 1) * step + step / 2;
+      const half = step === NEAR_STEP ? 0.75 : 1.25;
+      quad(mx - half - x0, y + 1.5, mz - half - z0, mx - half - x0, y + 1.5, mz + half - z0, mx + half - x0, y + 1.5, mz + half - z0, mx + half - x0, y + 1.5, mz - half - z0, 0, 1, 0, BEACON_LIGHT[0], BEACON_LIGHT[1], BEACON_LIGHT[2], SELF_LIT);
+      quad(mx - half - x0, y + 1.5, mz - half - z0, mx - half - x0, y, mz - half - z0, mx - half - x0, y, mz + half - z0, mx - half - x0, y + 1.5, mz + half - z0, -1, 0, 0, BEACON_LIGHT[0], BEACON_LIGHT[1], BEACON_LIGHT[2], SELF_LIT);
+      quad(mx + half - x0, y + 1.5, mz + half - z0, mx + half - x0, y, mz + half - z0, mx + half - x0, y, mz - half - z0, mx + half - x0, y + 1.5, mz - half - z0, 1, 0, 0, BEACON_LIGHT[0], BEACON_LIGHT[1], BEACON_LIGHT[2], SELF_LIT);
+      quad(mx + half - x0, y + 1.5, mz - half - z0, mx + half - x0, y, mz - half - z0, mx - half - x0, y, mz - half - z0, mx - half - x0, y + 1.5, mz - half - z0, 0, 0, -1, BEACON_LIGHT[0], BEACON_LIGHT[1], BEACON_LIGHT[2], SELF_LIT);
+      quad(mx - half - x0, y + 1.5, mz + half - z0, mx - half - x0, y, mz + half - z0, mx + half - x0, y, mz + half - z0, mx + half - x0, y + 1.5, mz + half - z0, 0, 0, 1, BEACON_LIGHT[0], BEACON_LIGHT[1], BEACON_LIGHT[2], SELF_LIT);
+      tileBeacons += 1;
+    }
     const standing = marksIn(x0, z0, x0 + FAR_TILE, z0 + FAR_TILE);
     for (const mark of standing) {
       const foot = mark.y - 3;
@@ -385,7 +409,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       else if (mark.kind === "hamlet") for (const [dx, dz] of [[-6, -5], [6, -4], [-5, 6]] as const) block(mark.x + dx, mark.z + dz, 2, 2, foot, mark.y + 5, palette.planks, palette.thatch);
     }
     const mesh = toMesh(positions, normals, tints, indices, x0, z0);
-    return { mesh, step, triangles: indices.length / 3, marks: standing.length, remembered: tileRemembered, builds: tileBuilds };
+    return { mesh, step, triangles: indices.length / 3, marks: standing.length, remembered: tileRemembered, builds: tileBuilds, beacons: tileBeacons };
   };
 
   const plan = (tx: number, tz: number): void => {
@@ -426,6 +450,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
         marks += built.marks;
         remembered += built.remembered;
         builds += built.builds;
+        beacons += built.beacons;
       } while (queue.length > 0 && performance.now() - started < budgetMs);
     },
     clear(): void {
@@ -456,6 +481,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     get marks() { return marks; },
     get remembered() { return remembered; },
     get builds() { return builds; },
+    get beacons() { return beacons; },
     dispose(): void {
       if (disposed) return;
       for (const key of [...tiles.keys()]) drop(key);

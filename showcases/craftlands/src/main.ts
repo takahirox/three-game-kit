@@ -64,7 +64,7 @@ export interface CraftlandsHandle {
   inspectWorld(): CraftlandsWorldInspection | null;
   nearestLandmark(kind?: StructureKind): Structure | null;
   blockAt(x: number, y: number, z: number): string;
-  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string }> | null;
+  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string; beacon: number }> | null;
   inspectSave(): CraftlandsSaveInspection | null;
   /** The ambient mix wanted for where the wayfarer stands: a level from 0 to 1 for each looping bed. */
   inspectAmbience(): AmbienceMix | null;

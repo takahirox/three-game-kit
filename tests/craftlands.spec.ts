@@ -5600,7 +5600,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
-  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, pending: r.farPending, remembered: r.farRemembered, builds: r.farBuilds }; });
+  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, pending: r.farPending, remembered: r.farRemembered, builds: r.farBuilds, beacons: r.farBeacons }; });
   const away = (home: { x: number; y: number; z: number }) => page.evaluate((home) => { game().command(`/tp ${home.x + 220.5} ${home.y + 30} ${home.z + 60.5}`); for (let i = 0; i < 5; i += 1) game().advance(1); }, home);
 
   // A tower of sandstone with a brick cap, and a long wall of red wool beside it, raised where the wayfarer starts.
@@ -5610,6 +5610,9 @@ test("Craftlands long memory: what was built stands in the long view once its ch
     let y = 120; while (y > 0 && game().blockAt(x, y, z) === "air") y -= 1;
     for (let dy = 1; dy <= 24; dy += 1) for (let dz = 0; dz < 3; dz += 1) for (let dx = 0; dx < 3; dx += 1) game().command(`/setblock ${x + dx} ${y + dy} ${z + dz} ${dy > 21 ? "bricks" : "sandstone"}`);
     for (let dy = 1; dy <= 8; dy += 1) for (let dx = 6; dx < 22; dx += 1) game().command(`/setblock ${x + dx} ${y + dy} ${z + 1} red_wool`);
+    // A torch on the tower's cap, and another under a roof where the sky cannot see it.
+    game().command(`/setblock ${x + 1} ${y + 25} ${z + 1} torch`);
+    game().command(`/setblock ${x + 12} ${y + 9} ${z + 1} torch`); game().command(`/setblock ${x + 12} ${y + 10} ${z + 1} red_wool`);
     game().advance(0.3);
     return { x, y, z };
   });
@@ -5625,8 +5628,10 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   const memory = () => page.evaluate((home) => ({ tower: game().skylineAt(home.x + 1, home.z + 1), wall: game().skylineAt(home.x + 12, home.z + 1), beside: game().skylineAt(home.x + 12, home.z + 5), loaded: game().blockAt(home.x + 1, home.y + 5, home.z + 1) }), home);
   const remembered = await memory();
   expect(remembered.loaded).toBe("air");
-  expect(remembered.tower).toMatchObject({ top: home.y + 24, topKey: "bricks" });
-  expect(remembered.wall).toMatchObject({ top: home.y + 8, topKey: "red_wool" });
+  // The torch on the cap is a light to be seen from afar; the one roofed over is not.
+  expect(remembered.tower).toMatchObject({ top: home.y + 24, topKey: "bricks", beacon: home.y + 25 });
+  expect(remembered.wall).toMatchObject({ top: home.y + 10, topKey: "red_wool", beacon: 0 });
+  expect(left.beacons).toBe(1);
   // Beside the wall the ground is remembered as it lies, with nothing standing on it taller than a tree.
   expect(remembered.beside!.top).toBeLessThan(home.y + 12);
   expect(remembered.beside!.topKey).not.toBe("red_wool");
@@ -5646,7 +5651,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   // Back home the wall comes down; from afar again, only the tower is left standing.
   await page.evaluate((home) => {
     game().command(`/tp ${home.x + 0.5} ${home.y + 30} ${home.z + 0.5}`); for (let i = 0; i < 3; i += 1) game().advance(1);
-    for (let dy = 1; dy <= 8; dy += 1) for (let dx = 6; dx < 22; dx += 1) game().command(`/setblock ${home.x + dx} ${home.y + dy} ${home.z + 1} air`);
+    for (let dy = 10; dy >= 1; dy -= 1) for (let dx = 6; dx < 22; dx += 1) game().command(`/setblock ${home.x + dx} ${home.y + dy} ${home.z + 1} air`);
     game().advance(0.3);
   }, home);
   expect(await page.evaluate((home) => game().blockAt(home.x + 10, home.y + 4, home.z + 1), home)).toBe("air");
@@ -5656,5 +5661,6 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect(after.tower).toEqual(remembered.tower);
   expect(after.wall!.topKey).not.toBe("red_wool");
   expect(after.wall!.top).toBeLessThan(home.y + 8);
+  expect((await view()).beacons).toBe(1);
   expect(pageErrors).toEqual([]);
 });
