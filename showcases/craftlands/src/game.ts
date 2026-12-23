@@ -18,7 +18,9 @@ import { createDebugDevToolsRuntime, type DebugSnapshot } from "@three-game-kit/
 import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from "@three-game-kit/shared/gameplay";
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
-import { FLUID_REACH, STONE_BRICKS, fluidId, type Fluid } from "./shared/blocks.js";
+import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
+import { GLOWLAMP_LIT } from "./shared/blocks.js";
+import { planAmberwork } from "./shared/amberwork.js";
 import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
@@ -75,6 +77,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "skiff", title: "Out on the Water", description: "Climb aboard a skiff", item: "*rowed", icon: "skiff" },
   { id: "barter", title: "Fair Exchange", description: "See what a peddler has set out", item: "*barter", icon: "lantern" },
   { id: "catch", title: "First Catch", description: "Land something with an angling rod", item: "*catch", icon: "angling_rod" },
+  { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 /** Harm that armour cannot meet. */
@@ -225,6 +228,7 @@ type SaveShape = Readonly<{
   readonly lastFall?: SaveValue;
   readonly skiffs?: SaveValue;
   readonly kegs?: SaveValue;
+  readonly plates?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -289,6 +293,12 @@ class Game implements CraftlandsGame {
   private skiffs: Skiff[] = [];
   private bobber: Bobber | null = null;
   private kegs: Keg[] = [];
+  /** Places where amberwork changed and its network has yet to settle. */
+  private readonly amberDirty = new Map<string, readonly [number, number, number]>();
+  /** Levers and plates that changed this tick, with the state they had before. */
+  private readonly amberWas = new Map<string, boolean>();
+  /** Tread plates pressed down, with the last tick something stood on each. */
+  private readonly plates = new Map<string, { x: number; y: number; z: number; tick: number }>();
   /** The line under the reticle, refreshed a few times a second, and the tick the wayfarer last climbed aboard a skiff. */
   private prompt: Readonly<{ text: string; urgent: boolean }> | null = null;
   private boardedTick = -10_000;
@@ -455,6 +465,7 @@ class Game implements CraftlandsGame {
       mobs: serializeMobs(this.mobs) as SaveValue,
       skiffs: this.skiffs.map((skiff) => [skiff.position.x, skiff.position.y, skiff.position.z, skiff.yaw]),
       kegs: this.kegs.map((keg) => [keg.position.x, keg.position.y, keg.position.z, keg.fuse]),
+      plates: [...this.plates.values()].map((plate) => [plate.x, plate.y, plate.z]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
@@ -509,6 +520,13 @@ class Game implements CraftlandsGame {
     this.bobber = null;
     this.kegs = [];
     this.skiffs = [];
+    // Plates that were down spring back on their own once the world wakes with nobody standing on them.
+    this.plates.clear();
+    this.amberDirty.clear();
+    if (Array.isArray(data.plates)) for (const entry of data.plates) {
+      if (!Array.isArray(entry) || entry.length !== 3 || !entry.every((value) => Number.isSafeInteger(value))) continue;
+      this.plates.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, tick: -100 });
+    }
     // A keg with its fuse lit when the world was saved is still lit when it is opened again.
     if (Array.isArray(data.kegs)) for (const entry of data.kegs) {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isFinite(value))) continue;
@@ -569,6 +587,8 @@ class Game implements CraftlandsGame {
     this.riding = null;
     this.bobber = null;
     this.kegs = [];
+    this.plates.clear();
+    this.amberDirty.clear();
     this.orbs = [];
     this.mobs = [];
     this.nextEntityId = 1;
@@ -802,7 +822,9 @@ class Game implements CraftlandsGame {
     if (this.screen === "barter") { const post = this.barterPost(); if (post === null || Math.hypot(post.mob.position.x - this.player.position.x, post.mob.position.z - this.player.position.z) > 6) this.closeScreen(); }
     this.stepOrbs();
     this.stepFurnaces();
+    this.stepPlates(tick);
     this.stepBlocks(tick);
+    this.settleAmberwork();
     this.stepMilestones(tick);
     if (this.attackCooldown > 0) this.attackCooldown -= 1;
     if (this.swing > 0) this.swing -= 0.1;
@@ -1330,6 +1352,7 @@ class Game implements CraftlandsGame {
         if (blockId === BED) { this.trySleep(target); return; }
         const targeted = blockByKey(target.blockKey);
         if (targeted?.shape === "door") { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
+        if (targeted?.amber === "lever") { this.throwLever(target.x, target.y, target.z, targeted); return; }
         if (blockId === DEWBERRY_BUSH_RIPE) {
           this.world.set(target.x, target.y, target.z, DEWBERRY_BUSH);
           this.spawnItem("dewberries", 1 + Math.floor(hash3(target.x, target.y, target.z, tick) * 3), 0, vec3(target.x + 0.5, target.y + 0.6, target.z + 0.5), this.player.yaw + Math.PI, 0.5);
@@ -1479,13 +1502,62 @@ class Game implements CraftlandsGame {
     this.emit("harvested", "sungrain");
   }
 
-  private toggleDoor(x: number, y: number, z: number, definition: BlockDefinition): void {
+  /** Flips a lever and lets the amberwork around it settle. */
+  private throwLever(x: number, y: number, z: number, definition: BlockDefinition): void {
+    this.amberWas.set(`${x},${y},${z}`, definition.lit);
+    this.world.set(x, y, z, definition.lit ? LEVER : LEVER_ON);
+    this.swing = 1;
+    this.dirtySinceSave = true;
+    this.emit("lever", definition.lit ? "off" : "on");
+    this.updateTarget();
+  }
+
+  /** Tread plates sink under the wayfarer or any creature and spring back a moment after they step off. */
+  private stepPlates(tick: number): void {
+    const tread = (position: Vec3): void => {
+      const x = Math.floor(position.x); const y = Math.floor(position.y + 0.02); const z = Math.floor(position.z);
+      const id = this.world.get(x, y, z);
+      if (id !== TREAD_PLATE && id !== TREAD_PLATE_DOWN) return;
+      const key = `${x},${y},${z}`;
+      const held = this.plates.get(key);
+      if (held !== undefined) { held.tick = tick; return; }
+      this.plates.set(key, { x, y, z, tick });
+      if (id === TREAD_PLATE) { this.amberWas.set(key, false); this.world.set(x, y, z, TREAD_PLATE_DOWN); this.emit("plate", "down"); }
+    };
+    if (this.phase === "playing") tread(this.player.position);
+    for (const mob of this.mobs) if (mob.deadTicks === 0) tread(mob.position);
+    for (const [key, plate] of this.plates) {
+      if (tick - plate.tick < 10) continue;
+      this.plates.delete(key);
+      if (this.world.get(plate.x, plate.y, plate.z) === TREAD_PLATE_DOWN) { this.amberWas.set(key, true); this.world.set(plate.x, plate.y, plate.z, TREAD_PLATE); this.emit("plate", "up"); }
+    }
+  }
+
+  /** Brings every amberwork network that changed to rest: threads and lamps light or go dark, doors swing, kegs catch. */
+  private settleAmberwork(): void {
+    if (this.amberDirty.size === 0) { this.amberWas.clear(); return; }
+    const pending = [...this.amberDirty.values()];
+    this.amberDirty.clear();
+    const get = (x: number, y: number, z: number): number => this.world.get(x, y, z);
+    for (const [x, y, z] of pending.slice(0, 24)) {
+      const plan = planAmberwork(get, x, y, z, this.amberWas);
+      for (const [sx, sy, sz, id] of plan.sets) this.world.set(sx, sy, sz, id);
+      for (const [dx, dy, dz, open] of plan.doors) { const door = this.world.definition(dx, dy, dz); if (door.shape === "door" && door.open !== open) this.toggleDoor(dx, dy, dz, door, false); }
+      for (const [kx, ky, kz] of plan.kegs) this.prime(kx, ky, kz, KEG_FUSE_TICKS);
+      if (plan.sets.length > 0) this.dirtySinceSave = true;
+      if (plan.sets.some(([, , , id]) => id === GLOWLAMP_LIT)) this.pendingObtained.add("*lamp");
+    }
+    for (const at of pending.slice(24)) this.amberDirty.set(`${at[0]},${at[1]},${at[2]}`, at);
+    this.amberWas.clear();
+  }
+
+  private toggleDoor(x: number, y: number, z: number, definition: BlockDefinition, byHand = true): void {
     const otherY = definition.upper ? y - 1 : y + 1;
     const other = this.world.definition(x, otherY, z);
     const flip = definition.open ? -4 : 4;
     this.world.set(x, y, z, definition.id + flip);
     if (other.shape === "door" && other.open === definition.open) this.world.set(x, otherY, z, other.id + flip);
-    this.swing = 1;
+    if (byHand) this.swing = 1;
     this.dirtySinceSave = true;
     this.emit("door", definition.open ? "closed" : "opened");
     this.updateTarget();
@@ -1510,6 +1582,7 @@ class Game implements CraftlandsGame {
     const blocked = (): void => { this.emit("place-blocked", base.key); };
     if (!merging) switch (base.shape) {
       case "slab": {
+        if (base.amber !== null && !isFullCube(below)) { blocked(); return; }
         if (!stackable) break;
         const eye = this.eyePosition();
         const hitY = eye.y + this.viewDirection().y * target.distance - target.y;
@@ -1692,7 +1765,7 @@ class Game implements CraftlandsGame {
     const target = this.target;
     if (target === null || this.player.sneaking) return false;
     const definition = blockByKey(target.blockKey);
-    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || definition.shape === "door");
+    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || definition.shape === "door" || definition.amber === "lever");
   }
 
   /** Looses the drawn quill: the longer the draw, the faster and harder it flies. */
@@ -1737,6 +1810,7 @@ class Game implements CraftlandsGame {
       if (block.id === FURNACE || block.id === FURNACE_LIT) return say("Tend the furnace");
       if (block.id === BED) return say("Rest");
       if (block.shape === "door") return say(block.open ? "Close the door" : "Open the door");
+      if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
       if (block.id === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) return say("Light the fuse");
       if (block.id === WHETSTONE) {
         if (item === undefined || item.tool === null || slot === null) return say("Hold a tool or armour to hone it");
@@ -2176,13 +2250,18 @@ class Game implements CraftlandsGame {
     const visited = new Set<string>();
     for (let cursor = 0; cursor + 2 < queue.length; cursor += 3) {
       const ox = queue[cursor]!; const oy = queue[cursor + 1]!; const oz = queue[cursor + 2]!;
+      let amber = false;
       for (const [dx, dy, dz] of [[0, 0, 0], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const) {
         const x = ox + dx; const y = oy + dy; const z = oz + dz;
+        if (this.world.definition(x, y, z).amber !== null) amber = true;
         const key = `${x},${y},${z}`;
         if (visited.has(key)) continue;
         visited.add(key);
         this.updateBlock(x, y, z);
       }
+      // A change touching amberwork leaves its network to settle; so does one where a thread could step up or down to it.
+      if (!amber) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (this.world.definition(ox + dx, oy + 1, oz + dz).amber === "thread" || this.world.definition(ox + dx, oy - 1, oz + dz).amber === "thread") { amber = true; break; }
+      if (amber) this.amberDirty.set(`${ox},${oy},${oz}`, [ox, oy, oz]);
     }
     // Random ticks: a few loaded columns near the player each tick.
     for (let sample = 0; sample < 3; sample += 1) {
@@ -2246,6 +2325,8 @@ class Game implements CraftlandsGame {
       case "bush": case "lantern": if (!this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition); return;
       default: break;
     }
+    // Thread and tread plates lie on a floor and come up when it goes.
+    if ((definition.amber === "thread" || definition.amber === "plate") && !isFullCube(this.world.definition(x, y - 1, z))) { this.pop(x, y, z, definition); return; }
     if ((id === TILLED_SOIL || id === TILLED_SOIL_WET) && isFullCube(this.world.definition(x, y + 1, z))) { this.world.set(x, y, z, DIRT); return; }
     if (definition.key === "sand" || definition.key === "gravel") {
       const below = blockById(this.world.get(x, y - 1, z));
@@ -2530,6 +2611,17 @@ class Game implements CraftlandsGame {
         if (Number.isFinite(fraction)) { this.setTimeOfDay(fraction); this.chat(`Set the time to ${formatClock(this.timeTicks / DAY_TICKS)}`); } else this.chat("Usage: /time set <day|noon|night|midnight|0-24000>");
         break;
       }
+      case "setblock": {
+        // Sets one block by key; for building test pieces and for tinkering in creative.
+        const [x, y, z] = [Math.floor(Number(args[0])), Math.floor(Number(args[1])), Math.floor(Number(args[2]))];
+        const definition = blockByKey(args[3] ?? "");
+        if (![x, y, z].every(Number.isFinite) || definition === undefined || y < 0 || y >= HEIGHT || !this.world.isLoaded(x, z)) { this.chat("Usage: /setblock <x> <y> <z> <block>"); break; }
+        this.world.set(x, y, z, definition.id);
+        if (definition.shape === "door" && !definition.upper) this.world.set(x, y + 1, z, definition.id + 8);
+        this.dirtySinceSave = true;
+        this.chat(`Set ${definition.name} at ${x}, ${y}, ${z}`);
+        break;
+      }
       case "xp": { const levels = Math.max(0, Math.min(100, Math.floor(Number(args[0] ?? 1)) || 0)); this.player.level += levels; this.chat(`Gave ${levels} level${levels === 1 ? "" : "s"}`); break; }
       case "gamemode": { const mode = args[0] === "creative" || args[0] === "1" || args[0] === "c" ? "creative" : "survival"; this.setMode(mode); this.chat(`Set own game mode to ${mode}`); break; }
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
@@ -2545,7 +2637,7 @@ class Game implements CraftlandsGame {
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
       case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|peddler|gloomkin|sporecap|thornback>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
-      case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /tp x y z, /spawn <mob>, /seed, /kill"); break;
+      case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /xp <levels>, /tp x y z, /setblock x y z <block>, /spawn <mob>, /seed, /kill"); break;
       default: this.chat(`Unknown command: /${name}`);
     }
     if (this.screen === "chat") this.closeScreen();

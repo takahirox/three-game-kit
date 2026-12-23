@@ -1,4 +1,4 @@
-/** Creature and wayfarer skin tiles live in atlas rows 8–11 (tile indices 128–191). Shared so the painter and the creature renderer agree. */
+/** Creature and wayfarer skin tiles live in atlas rows 8–11 (tile indices 128–175; amberwork blocks use 176–182). Shared so the painter and the creature renderer agree. */
 export const MOB_TILE = Object.freeze({
   // Mossback: a low grazer carrying a mossy shell.
   mossbackFace: 128, mossbackSkin: 129, mossbackShell: 130, mossbackShellTop: 131,

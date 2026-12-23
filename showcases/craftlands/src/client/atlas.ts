@@ -1328,6 +1328,65 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.rushes]: RUSH_TIP,
   [TILE.rushStalk]: RUSH_STALK_SPRITE,
   // Thatch: bundles of dry rush laid in courses, each course shadowed by the one above.
+  // Amber thread: a braided line to every edge with a knot at the middle; dull when idle, bright when it carries a signal.
+  ...Object.fromEntries(([[TILE.amberThread, 0x8a5a1c, 0x5e3c12], [TILE.amberThreadLit, 0xffd98a, 0xf6a531]] as const).map(([tile, base, twist]) => [tile, (px: number, py: number, noise: number): Pixel => {
+    const along = py === 7 || py === 8; const across = px === 7 || px === 8;
+    const knot = px >= 6 && px <= 9 && py >= 6 && py <= 9;
+    if (!along && !across && !knot) return CLEAR;
+    if (knot) return speckle((px === 6 || px === 9) && (py === 6 || py === 9) ? twist : base, noise, 0.05);
+    return speckle((along ? px + py : px - py + 16) % 3 === 0 ? twist : base, noise, 0.06);
+  }])),
+  // Lever: a handle on a stone foot — pushed down and dull when idle, drawn up with its knob aglow when thrown.
+  [TILE.lever]: sprite([
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "......KKKK......",
+    "......KKKK......",
+    ".......SS.......",
+    ".......SS.......",
+    "......BBBB......",
+    ".....BBBBBB.....",
+    "....BBDBBDBB....",
+    "....BBBBBBBB....",
+    "....DDDDDDDD....",
+  ], { K: 0x8a5a1c, S: 0x8b6a3e, B: 0x8f959c, D: 0x5f656c }),
+  [TILE.leverOn]: sprite([
+    "................",
+    "......GGGG......",
+    ".....GKKKKG.....",
+    ".....GKKKKG.....",
+    "......GGGG......",
+    ".......SS.......",
+    ".......SS.......",
+    ".......SS.......",
+    ".......SS.......",
+    ".......SS.......",
+    ".......SS.......",
+    "......BBBB......",
+    ".....BBBBBB.....",
+    "....BBDBBDBB....",
+    "....BBBBBBBB....",
+    "....DDDDDDDD....",
+  ], { K: 0xffd98a, G: 0xf6a531, S: 0x8b6a3e, B: 0x8f959c, D: 0x5f656c }),
+  // Tread plate: a worn stone slab, rimmed, with an amber stud at each corner.
+  [TILE.treadPlate]: (px, py, noise) => {
+    const rim = px === 0 || px === 15 || py === 0 || py === 15;
+    if ((px === 3 || px === 12) && (py === 3 || py === 12)) return speckle(0xd99a3a, noise, 0.05);
+    if (rim) return speckle(0x6a7078, noise, 0.06);
+    return speckle(px === 1 || py === 1 ? 0xb3b9c0 : (px + py * 3) % 11 === 0 ? 0x858b93 : 0x9aa0a8, noise, 0.07);
+  },
+  // Glowlamp: amber glass in a dark frame; the lit one burns from the middle out.
+  ...Object.fromEntries(([[TILE.glowlamp, false], [TILE.glowlampLit, true]] as const).map(([tile, lit]) => [tile, (px: number, py: number, noise: number): Pixel => {
+    const frame = px === 0 || px === 15 || py === 0 || py === 15 || px === 7 || px === 8 || py === 7 || py === 8;
+    if (frame) return speckle((px + py) % 5 === 0 ? 0x4a3a26 : 0x33281a, noise, 0.06);
+    const reach = Math.hypot(px - 7.5, py - 7.5) / 10;
+    return lit ? solid(0xffd98a, 1.12 - reach * 0.32 + (noise - 0.5) * 0.04) : solid(0x7a5a2e, 0.95 - reach * 0.25 + (noise - 0.5) * 0.06);
+  }])),
   [TILE.thatch]: (px, py, noise) => {
     const course = py % 5;
     if (course === 4) return speckle(0x8f6f2c, noise, 0.08);

@@ -7,6 +7,9 @@ declare global {
   var pad: { connected: boolean; axes: number[]; buttons: { pressed: boolean; value: number }[] };
   function tap(index: number): void;
   function over(): string | null;
+  // The amberwork test's circuit reader and lever hand.
+  function read(): Record<string, string>;
+  function use(): void;
 }
 
 test("Craftlands runs a deterministic public-Feature survival sandbox", async ({ page }, testInfo) => {
@@ -822,6 +825,87 @@ test("Craftlands gamepad: sticks walk and look, buttons act, and a cursor works 
     return { held, phase: game().snapshot().phase };
   });
   expect(paused).toEqual({ held: { phase: "paused", over: "button:continue" }, phase: "playing" });
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands amberwork: levers and tread plates send a signal down thread to lamps, doors and kegs", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  // A lever at the wayfarer's feet, five threads east to a lamp, a door beside the middle thread, and a plate with its own lamp.
+  const built = await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/gamemode creative"); game().advance(0.2);
+    const set = (x: number, y: number, z: number, key: string) => game().command(`/setblock ${x} ${y} ${z} ${key}`);
+    set(40, 66, -170, "lever");
+    for (let x = 41; x <= 45; x += 1) set(x, 66, -170, "amber_thread");
+    set(46, 66, -170, "glowlamp"); set(43, 66, -171, "oak_door");
+    set(40, 66, -169, "tread_plate"); set(39, 66, -169, "glowlamp");
+    game().advance(0.3); game().setLook(0, -0.6); game().advance(0.1);
+    return { target: game().snapshot().target?.blockKey, prompt: game().snapshot().prompt?.text };
+  });
+  expect(built).toEqual({ target: "lever", prompt: "Throw the lever" });
+  await page.evaluate(() => {
+    const read = () => ({ lever: game().blockAt(40, 66, -170), near: game().blockAt(41, 66, -170), far: game().blockAt(45, 66, -170), lamp: game().blockAt(46, 66, -170), door: game().blockAt(43, 66, -171), top: game().blockAt(43, 67, -171), plate: game().blockAt(40, 66, -169), other: game().blockAt(39, 66, -169) });
+    const use = () => { game().setLook(0, -0.6); game().advance(1 / 60); game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.2); };
+    Object.assign(window, { read, use });
+  });
+  const dark = { lever: "lever", near: "amber_thread", far: "amber_thread", lamp: "glowlamp", door: "oak_door", top: "oak_door_north_upper", plate: "tread_plate", other: "glowlamp" };
+  const lit = { ...dark, lever: "lever_on", near: "amber_thread_lit", far: "amber_thread_lit", lamp: "glowlamp_lit", door: "oak_door_north_open", top: "oak_door_north_open_upper" };
+  const thrown = await page.evaluate(() => {
+    const idle = read();
+    use();
+    const on = { state: read(), prompt: game().snapshot().prompt?.text, unlocked: game().snapshot().toast?.title ?? null };
+    use();
+    return { idle, on, off: read() };
+  });
+  expect(thrown.idle).toEqual(dark);
+  expect(thrown.on).toEqual({ state: lit, prompt: "Throw the lever back", unlocked: "First Glow" });
+  expect(thrown.off).toEqual(dark);
+
+  // Treading on the plate lights the lamp beside it; stepping off lets it spring back.
+  const trodden = await page.evaluate(() => {
+    game().setLook(0, 0); game().setMove(0, -1); game().advance(0.25); game().setMove(0, 0); game().advance(0.1);
+    const on = read();
+    game().setMove(0, 1); game().advance(0.4); game().setMove(0, 0); game().advance(0.4);
+    return { on, off: read() };
+  });
+  expect(trodden.on).toMatchObject({ plate: "tread_plate_down", other: "glowlamp_lit", lamp: "glowlamp" });
+  expect(trodden.off).toEqual(dark);
+
+  // A cut thread leaves everything past the gap dark; mending it carries the signal on again. A keg the signal reaches catches.
+  const cut = await page.evaluate(() => {
+    use();
+    game().command("/setblock 43 66 -170 air"); game().advance(0.2);
+    const gap = read();
+    game().command("/setblock 43 66 -170 amber_thread"); game().advance(0.2);
+    const mended = read();
+    use();
+    game().command("/setblock 45 66 -169 sporekeg"); game().advance(0.2);
+    const idle = game().snapshot().kegs.length;
+    use();
+    // The floor under the first thread going takes the thread with it, and the door past it loses its signal and shuts.
+    game().command("/setblock 41 65 -170 air"); game().advance(0.2);
+    return { gap, mended, idle, caught: game().snapshot().kegs.length, loose: game().blockAt(41, 66, -170), events: game().events().map((event) => `${event.kind}:${event.subject ?? ""}`).filter((line) => /^(lever|plate|door|keg-lit)/.test(line)) };
+  });
+  expect(cut.gap).toMatchObject({ near: "amber_thread_lit", far: "amber_thread", lamp: "glowlamp" });
+  expect(cut.mended).toMatchObject({ near: "amber_thread_lit", far: "amber_thread_lit", lamp: "glowlamp_lit" });
+  expect(cut).toMatchObject({ idle: 0, caught: 1, loose: "air" });
+  expect(cut.events).toEqual(["lever:on", "door:opened", "lever:off", "door:closed", "plate:down", "plate:up", "lever:on", "door:opened", "lever:off", "door:closed", "lever:on", "door:opened", "keg-lit:45,66,-169", "door:closed"]);
+
+  // A signal gives out fifteen threads from its source.
+  const reach = await page.evaluate(async () => {
+    const { planAmberwork } = await import("/showcases/craftlands/src/shared/amberwork.ts" as string);
+    const blocks = await import("/showcases/craftlands/src/shared/blocks.ts" as string);
+    const cells = new Map<string, number>([["0,1,0", blocks.LEVER_ON]]);
+    for (let x = 1; x <= 20; x += 1) cells.set(`${x},1,0`, blocks.AMBER_THREAD);
+    const plan = planAmberwork((x: number, y: number, z: number) => cells.get(`${x},${y},${z}`) ?? 0, 0, 1, 0);
+    return { threads: plan.threads, lit: plan.lit };
+  });
+  expect(reach).toEqual({ threads: 20, lit: 15 });
   expect(pageErrors).toEqual([]);
 });
 

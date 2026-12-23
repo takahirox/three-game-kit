@@ -81,6 +81,17 @@ export const SPOREKEG = 111;
 export const RUSHES = 112;
 export const RUSH_STALK = 113;
 export const THATCH = 114;
+// Amberwork: thread carries a signal from a lever or a tread plate to lamps, doors and kegs. Each part's lit twin is the next id.
+export const AMBER_THREAD = 123;
+export const AMBER_THREAD_LIT = 124;
+export const LEVER = 125;
+export const LEVER_ON = 126;
+export const TREAD_PLATE = 127;
+export const TREAD_PLATE_DOWN = 128;
+export const GLOWLAMP = 129;
+export const GLOWLAMP_LIT = 130;
+/** The role a block plays in amberwork. */
+export type AmberPart = "thread" | "lever" | "plate" | "lamp";
 /** Dyed wool: eight block ids from here, in the order of `DYES`. */
 export const DYED_WOOL = 115;
 /** The dye colours, with the tone each gives wool. */
@@ -96,6 +107,8 @@ export const TILE = Object.freeze({
   stoneBricks: 32, obsidian: 33, tallGrass: 34, dandelion: 35, poppy: 36, wool: 37, mossyCobblestone: 38, cactusSide: 39, cactusTop: 40, deadBush: 41, birchLogSide: 42, birchLogTop: 43, birchLeaves: 44, glowstone: 45, bookshelf: 46, ice: 47,
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, dyedWool: 248,
+  // Amberwork borrows the free end of the creature rows.
+  amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
   clay: 48, sapling: 49, crack0: 50, crack1: 51, crack2: 52, crack3: 53, crack4: 54, crack5: 55, crack6: 56, crack7: 57, crack8: 58, crack9: 59, sun: 60, moon: 61, cloud: 62, arm: 63,
 });
 
@@ -153,6 +166,10 @@ export interface BlockDefinition {
   /** Which liquid this is, and how far it has run from its source (0 = the source itself). */
   readonly fluid: Fluid | null;
   readonly level: number;
+  /** Role in amberwork, or null for everything else. */
+  readonly amber: AmberPart | null;
+  /** Whether an amberwork part is carrying or giving a signal: a glowing thread, a thrown lever, a trodden plate, a shining lamp. */
+  readonly lit: boolean;
 }
 
 interface BlockOptions {
@@ -187,6 +204,8 @@ interface BlockOptions {
   readonly icon?: number;
   readonly fluid?: Fluid;
   readonly level?: number;
+  readonly amber?: AmberPart;
+  readonly lit?: boolean;
 }
 
 function block(id: number, key: string, name: string, options: BlockOptions): BlockDefinition {
@@ -225,6 +244,8 @@ function block(id: number, key: string, name: string, options: BlockOptions): Bl
     icon: options.icon ?? side,
     fluid: options.fluid ?? null,
     level: options.level ?? 0,
+    amber: options.amber ?? null,
+    lit: options.lit ?? false,
   });
 }
 
@@ -293,6 +314,14 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(RUSHES, "rushes", "Rushes", { solid: false, opaque: false, shape: "cross", hardness: 0, top: TILE.rushes, color: 0x7fa650, sound: "grass" }),
   block(RUSH_STALK, "rush_stalk", "Rushes", { solid: false, opaque: false, shape: "cross", hardness: 0, item: "rushes", drop: "rushes", top: TILE.rushStalk, color: 0x7fa650, sound: "grass" }),
   ...DYES.map((dye, index) => block(DYED_WOOL + index, `${dye.key}_wool`, `${dye.name} Wool`, { hardness: 0.8, top: TILE.dyedWool + index, color: dye.color, sound: "cloth" })),
+  block(AMBER_THREAD, "amber_thread", "Amber Thread", { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0, top: TILE.amberThread, color: 0x8a5a1c, sound: "cloth", amber: "thread" }),
+  block(AMBER_THREAD_LIT, "amber_thread_lit", "Amber Thread", { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0, light: 5, top: TILE.amberThreadLit, color: 0xf6bd55, sound: "cloth", item: "amber_thread", amber: "thread", lit: true }),
+  block(LEVER, "lever", "Lever", { solid: false, opaque: false, shape: "cross", hardness: 0.3, top: TILE.lever, color: 0x8b6a3e, sound: "wood", amber: "lever" }),
+  block(LEVER_ON, "lever_on", "Lever", { solid: false, opaque: false, shape: "cross", hardness: 0.3, light: 4, top: TILE.leverOn, color: 0xf6bd55, sound: "wood", item: "lever", amber: "lever", lit: true }),
+  block(TREAD_PLATE, "tread_plate", "Tread Plate", { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0.5, tool: "pickaxe", top: TILE.treadPlate, color: 0x8f959c, amber: "plate" }),
+  block(TREAD_PLATE_DOWN, "tread_plate_down", "Tread Plate", { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 32, hardness: 0.5, tool: "pickaxe", top: TILE.treadPlate, color: 0x8f959c, item: "tread_plate", amber: "plate", lit: true }),
+  block(GLOWLAMP, "glowlamp", "Glowlamp", { hardness: 0.6, top: TILE.glowlamp, color: 0x6b5a3a, sound: "glass", amber: "lamp" }),
+  block(GLOWLAMP_LIT, "glowlamp_lit", "Glowlamp", { hardness: 0.6, light: 15, top: TILE.glowlampLit, color: 0xffd98a, sound: "glass", item: "glowlamp", amber: "lamp", lit: true }),
   block(THATCH, "thatch", "Thatch", { hardness: 0.5, top: TILE.thatch, color: 0xd9b25a, sound: "grass" }),
   block(SPOREKEG, "sporekeg", "Sporekeg", { hardness: 0.6, tool: "axe", top: TILE.sporekegTop, side: TILE.sporekegSide, color: 0x9a7fc0, sound: "wood" }),
   block(WHETSTONE, "whetstone", "Whetstone", { hardness: 2.5, tool: "pickaxe", tier: 1, top: TILE.whetstoneTop, side: TILE.whetstoneSide, bottom: TILE.basalt, color: 0x8d97a3 }),

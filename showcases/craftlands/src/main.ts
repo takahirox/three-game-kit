@@ -845,6 +845,8 @@ function wireSounds(target: CraftlandsGame): void {
       case "bow-draw": playSound("dig.cloth", 0.35, 1.7); break;
       case "bow-shot": playSound("pop", 0.6, 0.55 + (event.value ?? 50) / 250); playSound("dig.cloth", 0.5, 2.2); break;
       case "bow-empty": playSound("click", 0.4, 0.7); break;
+      case "lever": playSound("click", 0.7, event.subject === "on" ? 0.85 : 0.65); break;
+      case "plate": playSound("click", 0.5, event.subject === "down" ? 0.55 : 0.75); break;
       case "bucket-filled": playSound("splash", 0.6, event.subject === "lava" ? 0.6 : 1.3); break;
       case "bucket-emptied": playSound("splash", 0.7, event.subject === "lava" ? 0.5 : 1.0); break;
       case "lava-set": playSound("splash", 0.5, 1.9); playSound("dig.gravel", 0.5, 0.6); break;

@@ -389,6 +389,8 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       for (const box of boxes) for (const face of FACES) {
         const axis = face.normal[0] !== 0 ? 0 : face.normal[1] !== 0 ? 1 : 2;
         const positive = face.normal[axis]! > 0;
+        // Amber thread is a line on the floor: only its upper face is drawn.
+        if (definition.amber === "thread" && !(axis === 1 && positive)) continue;
         const flush = positive ? box[axis + 3]! >= 1 : box[axis]! <= 0;
         const nx = x + face.normal[0];
         const ny = y + face.normal[1];
