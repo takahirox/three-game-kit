@@ -6,7 +6,7 @@
  * Vertex layout: position, uv, normal (the shader lights faces from the moving sun), colour (pure
  * biome tint) and light (sky visibility, block light, ambient occlusion).
  */
-import { AIR, BEDROCK, GRASS, TILE, WATER, blockById, type BlockDefinition } from "../shared/blocks.js";
+import { AIR, BEDROCK, GRASS, TILE, blockById, fluidHeight, type BlockDefinition, type Fluid } from "../shared/blocks.js";
 import { hash3 } from "../shared/noise.js";
 import { fenceMask, renderBoxes, type Box } from "../shared/shapes.js";
 import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, CHUNK, HEIGHT, chunkIndex } from "../shared/terrain.js";
@@ -44,6 +44,23 @@ const FACES: readonly FaceSpec[] = Object.freeze([
 const UV_CORNERS: readonly (readonly [number, number])[] = Object.freeze([[0, 0], [1, 0], [1, 1], [0, 1]]);
 const AO_LEVELS: readonly number[] = Object.freeze([0.5, 0.7, 0.85, 1]);
 
+/**
+ * Surface height at a block corner: the mean of the same liquid in the four cells that meet there, or a
+ * full block wherever one of them has more of it standing on top.
+ */
+function liquidCorner(world: Sampler, x: number, y: number, z: number, fluid: Fluid | null): number {
+  let total = 0;
+  let count = 0;
+  for (let dz = -1; dz <= 0; dz += 1) for (let dx = -1; dx <= 0; dx += 1) {
+    const definition = blockById(world.get(x + dx, y, z + dz));
+    if (definition.fluid !== fluid) continue;
+    if (blockById(world.get(x + dx, y + 1, z + dz)).fluid === fluid) return 1;
+    total += fluidHeight(definition);
+    count += 1;
+  }
+  return count === 0 ? 0 : total / count;
+}
+
 function unpackColor(hex: number): readonly [number, number, number] {
   return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 }
@@ -74,6 +91,23 @@ class GeometryBuilder {
     }
     if (ao[0]! + ao[2]! > ao[1]! + ao[3]!) this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     else this.indices.push(base + 1, base + 2, base + 3, base + 1, base + 3, base);
+    this.quadCount += 1;
+  }
+
+  /** A liquid face whose upper corners sit at the heights `cornerHeight` gives for each corner of the cell. */
+  surfaceQuad(x: number, y: number, z: number, face: FaceSpec, uv: readonly [number, number, number, number], light: readonly [number, number], tint: readonly [number, number, number], cornerHeight: (cx: number, cz: number) => number): void {
+    const base = this.positions.length / 3;
+    for (let corner = 0; corner < 4; corner += 1) {
+      const offset = face.corners[corner]!;
+      const height = offset[1] === 1 ? cornerHeight(offset[0], offset[2]) : 0;
+      this.positions.push(x + offset[0], y + height, z + offset[2]);
+      const uvCorner = UV_CORNERS[corner]!;
+      this.uvs.push(uvCorner[0] === 0 ? uv[0] : uv[2], uvCorner[1] === 0 ? uv[1] : uv[1] + (uv[3] - uv[1]) * (face.normal[1] === 0 ? Math.max(0.05, height) : 1));
+      this.normals.push(face.normal[0], face.normal[1], face.normal[2]);
+      this.colors.push(tint[0], tint[1], tint[2]);
+      this.lights.push(light[0], light[1], 1);
+    }
+    this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     this.quadCount += 1;
   }
 
@@ -379,19 +413,21 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       const neighbour = world.get(nx, ny, nz);
       const neighbourDefinition = blockById(neighbour);
       if (definition.liquid) {
-        if (neighbour === id) continue;
-        if (neighbourDefinition.opaque && neighbourDefinition.solid) continue;
+        if (neighbourDefinition.fluid === definition.fluid) continue;
+        // A thin flow under a ceiling still shows its surface; sides against solid rock never do.
+        if (face.normal[1] !== 1 && neighbourDefinition.opaque && neighbourDefinition.solid) continue;
+        if (face.normal[1] === 1 && neighbourDefinition.opaque && neighbourDefinition.solid && definition.level === 0) continue;
         if (face.normal[1] === -1 && neighbourDefinition.solid) continue;
         const uv = tileUv(definition.tiles.top);
         const light = blockLightSample(world, nx, ny, nz);
-        const lowered = face.normal[1] === 1 ? 2 / 16 : 0;
-        water.quad(x, y, z, face, uv, [3, 3, 3, 3], [light, light, light, light], WHITE, lowered);
+        // The surface dips with the flow: every corner averages the liquid cells that meet there.
+        water.surfaceQuad(x, y, z, face, uv, light, WHITE, (cx, cz) => liquidCorner(world, x + cx, y, z + cz, definition.fluid));
         continue;
       }
       if (neighbourDefinition.opaque && neighbourDefinition.solid) continue;
       // Glass, ice and water hide faces between equal neighbours; leaves keep every face so holes never line up.
       if (!definition.opaque && neighbour === id && definition.tint === "none") continue;
-      if (neighbour === WATER && !definition.opaque && definition.solid && face.normal[1] === 1) continue;
+      if (neighbourDefinition.fluid === "water" && !definition.opaque && definition.solid && face.normal[1] === 1) continue;
       const ao: [number, number, number, number] = [3, 3, 3, 3];
       const light: (readonly [number, number])[] = [];
       for (let corner = 0; corner < 4; corner += 1) {

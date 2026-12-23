@@ -18,7 +18,8 @@ import { createDebugDevToolsRuntime, type DebugSnapshot } from "@three-game-kit/
 import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from "@three-game-kit/shared/gameplay";
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
-import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LAVA, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, blockById, blockByKey, canHarvest, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
+import { FLUID_REACH, STONE_BRICKS, fluidId, type Fluid } from "./shared/blocks.js";
+import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, blockById, blockByKey, canHarvest, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, clickSlot, sameItem, stack, transferStack, wearTool, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
@@ -106,6 +107,7 @@ export interface CraftlandsGame {
   inspectRenderer(): CraftlandsRendererInspection | null;
   inspectWorld(): CraftlandsWorldInspection;
   nearestLandmark(kind?: StructureKind): Structure | null;
+  blockAt(x: number, y: number, z: number): string;
   inspectSave(): CraftlandsSaveInspection;
   inspectInventory(): Readonly<Record<string, number>>;
   inspectLeaks(): CraftlandsLeakInspection;
@@ -728,8 +730,8 @@ class Game implements CraftlandsGame {
     const inWater = bodyInLiquid(this.world, player.position, TUNING.height);
     const feet = this.world.definition(Math.floor(player.position.x), Math.floor(player.position.y + 0.3), Math.floor(player.position.z));
     player.inWater = inWater;
-    player.inLava = feet.key === "lava";
-    player.eyeInWater = this.world.isLiquid(Math.floor(player.position.x), Math.floor(player.position.y + this.eyeHeight()), Math.floor(player.position.z));
+    player.inLava = feet.fluid === "lava" && this.world.submerged(player.position.x, player.position.y + 0.1, player.position.z);
+    player.eyeInWater = this.world.submerged(player.position.x, player.position.y + this.eyeHeight(), player.position.z);
     const sneaking = this.held.sneak && !player.flying && !uiOpen;
     player.sneaking = sneaking;
     if (this.mode !== "creative") player.flying = false;
@@ -1002,6 +1004,7 @@ class Game implements CraftlandsGame {
     const item = itemByKey(slot?.key ?? "");
     if (this.held.use && item?.food !== null && item !== undefined && this.eating === 0 && this.player.hunger < TUNING.maximumHunger && pressedUse) { this.eating = TUNING.eatTicks; this.emit("eating", item.key); return; }
     if (!pressedUse) return;
+    if (item?.key === "bucket" && this.scoop()) return;
     const target = this.target;
     if (target !== null) {
       const blockId = blockByKey(target.blockKey)?.id;
@@ -1037,8 +1040,62 @@ class Game implements CraftlandsGame {
         if (blockId === CHEST) { this.chestAt(target.x, target.y, target.z); this.openScreen("chest", vec3(target.x, target.y, target.z)); this.emit("use", "chest"); return; }
         if (blockId === FURNACE || blockId === FURNACE_LIT) { const key = `${target.x},${target.y},${target.z}`; if (!this.world.blockEntities.has(key)) this.world.blockEntities.set(key, { input: null, fuel: null, output: null, burn: 0, burnTotal: 0, progress: 0 }); this.openScreen("furnace", vec3(target.x, target.y, target.z)); this.emit("use", "furnace"); return; }
       }
+      if (item?.key === "water_bucket" || item?.key === "lava_bucket") { this.pour(target, item.key === "water_bucket" ? "water" : "lava"); return; }
       if (item?.block !== null && item !== undefined) this.placeBlock(target, item.block, tick);
     }
+  }
+
+  /** Swaps one of the held stack for another item: an emptied or a filled bucket. */
+  private swapHeld(key: string): void {
+    if (this.mode !== "survival") return;
+    this.inventory.take(this.selectedSlot, 1);
+    if (this.inventory.get(this.selectedSlot) === null) { this.inventory.set(this.selectedSlot, stack(key, 1)); return; }
+    const leftover = this.inventory.add(key, 1, HOTBAR);
+    if (leftover > 0) this.spawnItem(key, leftover, 0, this.eyePosition(), this.player.yaw, 3);
+  }
+
+  /** An empty bucket lifts the liquid source under the crosshair. Returns false when no liquid is aimed at. */
+  private scoop(): boolean {
+    const reach = this.mode === "creative" ? TUNING.creativeReach : TUNING.reach;
+    const eye = this.eyePosition();
+    const direction = this.viewDirection();
+    // Flows are too thin to fill a bucket, so the ray passes through them to the first source behind.
+    let travelled = 0;
+    let hit = this.world.raycast(eye, direction, reach, true);
+    for (let pass = 0; pass < 12 && hit !== null && blockById(hit.id).fluid !== null && blockById(hit.id).level > 0; pass += 1) {
+      travelled += hit.distance + 0.02;
+      if (travelled >= reach) { hit = null; break; }
+      hit = this.world.raycast(vec3(eye.x + direction.x * travelled, eye.y + direction.y * travelled, eye.z + direction.z * travelled), direction, reach - travelled, true);
+    }
+    if (hit === null) return false;
+    const definition = blockById(hit.id);
+    if (definition.fluid === null) return false;
+    this.swing = 1;
+    this.world.set(hit.x, hit.y, hit.z, AIR);
+    this.swapHeld(definition.fluid === "water" ? "water_bucket" : "lava_bucket");
+    this.pendingObtained.add(definition.fluid === "water" ? "water_bucket" : "lava_bucket");
+    this.dirtySinceSave = true;
+    this.emit("bucket-filled", definition.fluid);
+    this.updateTarget();
+    return true;
+  }
+
+  /** A full bucket sets a source against the targeted face, washing away loose cover and small plants. */
+  private pour(target: TargetSnapshot, fluid: Fluid): void {
+    const into = this.world.definition(target.x, target.y, target.z);
+    const direct = into.replaceable || into.fluid !== null;
+    const x = direct ? target.x : target.x + target.normal.x;
+    const y = direct ? target.y : target.y + target.normal.y;
+    const z = direct ? target.z : target.z + target.normal.z;
+    const cell = this.world.definition(x, y, z);
+    // Its own kind tops up to a source, a thin flow of the other kind is displaced, anything solid refuses.
+    if (!(cell.fluid === fluid || (cell.fluid !== null && cell.level > 0) || this.fluidCanEnter(x, y, z))) { this.emit("place-rejected", `${fluid}_bucket`); return; }
+    if (cell.fluid !== null) this.world.set(x, y, z, fluidId(fluid, 0)); else this.fluidEnter(x, y, z, fluidId(fluid, 0));
+    this.dirtySinceSave = true;
+    this.swapHeld("bucket");
+    this.swing = 1;
+    this.emit("bucket-emptied", fluid);
+    this.updateTarget();
   }
 
   /** Length in ticks of the weather spell with this index: long clear stretches, shorter showers. */
@@ -1200,7 +1257,7 @@ class Game implements CraftlandsGame {
       const damping = resolved.hitY ? 0.6 : 0.98;
       item.velocity = vec3(resolved.hitX ? 0 : item.velocity.x * damping, resolved.hitY ? 0 : vy, resolved.hitZ ? 0 : item.velocity.z * damping);
       if (item.age > 60 * 60 * 5 || item.position.y < -8) continue;
-      if (this.world.get(Math.floor(item.position.x), Math.floor(item.position.y), Math.floor(item.position.z)) === LAVA) { this.emit("item-burned", item.key); continue; }
+      if (this.world.definition(Math.floor(item.position.x), Math.floor(item.position.y), Math.floor(item.position.z)).fluid === "lava") { this.emit("item-burned", item.key); continue; }
       const dx = item.position.x - player.position.x;
       const dy = item.position.y - (player.position.y + 0.8);
       const dz = item.position.z - player.position.z;
@@ -1299,7 +1356,7 @@ class Game implements CraftlandsGame {
       if (distance > radius - hash3(dx, dy, dz, tick) * 0.6) continue;
       const bx = Math.floor(x) + dx; const by = Math.floor(y) + dy; const bz = Math.floor(z) + dz;
       const id = this.world.get(bx, by, bz);
-      if (id === AIR || id === BEDROCK || id === OBSIDIAN || id === WATER || id === LAVA) continue;
+      if (id === AIR || id === BEDROCK || id === OBSIDIAN || blockById(id).liquid) continue;
       const definition = blockById(id);
       this.world.set(bx, by, bz, AIR);
       if (definition.drop !== null && hash3(bx, by, bz, tick + 1) < 0.3) this.spawnItem(definition.drop.key, 1, 0, vec3(bx + 0.5, by + 0.5, bz + 0.5), 0, 0.5);
@@ -1423,7 +1480,98 @@ class Game implements CraftlandsGame {
 
   // --- Block updates: gravity blocks, unsupported plants, random ticks for saplings ----------------
 
+  /** Liquid cells waiting for their next flow step, keyed by position, with the tick they are due. */
+  private readonly fluidTicks = new Map<string, number>();
+  private blockTick = 0;
+
+  private scheduleFluid(x: number, y: number, z: number, fluid: Fluid): void {
+    const key = `${x},${y},${z}`;
+    if (!this.fluidTicks.has(key)) this.fluidTicks.set(key, this.blockTick + (fluid === "lava" ? TUNING.lavaFlowTicks : TUNING.waterFlowTicks));
+  }
+
+  private stepFluids(tick: number): void {
+    if (this.fluidTicks.size === 0) return;
+    let budget = 160;
+    for (const [key, due] of this.fluidTicks) {
+      if (due > tick) continue;
+      this.fluidTicks.delete(key);
+      const [x, y, z] = key.split(",").map(Number) as [number, number, number];
+      this.flowAt(x, y, z);
+      budget -= 1;
+      if (budget <= 0) break;
+    }
+  }
+
+  /** True when a liquid may spread into a cell: air, loose cover, or a plant or torch it washes away. */
+  private fluidCanEnter(x: number, y: number, z: number): boolean {
+    if (y < 0 || y >= HEIGHT || !this.world.isLoaded(x, z)) return false;
+    const definition = this.world.definition(x, y, z);
+    if (definition.id === AIR) return true;
+    if (definition.fluid !== null || definition.solid) return false;
+    return definition.replaceable || definition.shape === "cross" || definition.shape === "torch" || definition.shape === "crop";
+  }
+
+  private fluidEnter(x: number, y: number, z: number, id: number): void {
+    const definition = this.world.definition(x, y, z);
+    if (definition.id !== AIR && !definition.replaceable) this.pop(x, y, z, definition);
+    this.world.set(x, y, z, id);
+    this.dirtySinceSave = true;
+  }
+
+  /**
+   * One flow step for a liquid cell. A flow lives off its neighbours (a column above, or one step thinner
+   * than the nearest feeder) and dries up when cut off; whatever is left runs down if it can, otherwise
+   * sideways. Two neighbouring water sources over a floor well up into a third; lava touched by water sets.
+   */
+  private flowAt(x: number, y: number, z: number): void {
+    const world = this.world;
+    if (!world.isLoaded(x, z)) return;
+    const definition = world.definition(x, y, z);
+    const fluid = definition.fluid;
+    if (fluid === null) return;
+    const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+    if (fluid === "lava" && (world.definition(x, y + 1, z).fluid === "water" || sides.some(([dx, dz]) => world.definition(x + dx, y, z + dz).fluid === "water"))) {
+      world.set(x, y, z, definition.level === 0 ? OBSIDIAN : COBBLESTONE);
+      this.dirtySinceSave = true;
+      this.emit("lava-set", definition.level === 0 ? "obsidian" : "cobblestone");
+      return;
+    }
+    const below = world.definition(x, y - 1, z);
+    let level = definition.level;
+    if (level > 0) {
+      let expected = 1;
+      let sources = 0;
+      if (world.definition(x, y + 1, z).fluid !== fluid) {
+        let nearest = Infinity;
+        for (const [dx, dz] of sides) {
+          const neighbour = world.definition(x + dx, y, z + dz);
+          if (neighbour.fluid !== fluid) continue;
+          if (neighbour.level === 0) sources += 1;
+          nearest = Math.min(nearest, neighbour.level);
+        }
+        expected = nearest + 1;
+      }
+      if (fluid === "water" && sources >= 2 && (below.solid || (below.fluid === "water" && below.level === 0))) expected = 0;
+      if (expected > FLUID_REACH[fluid]) { world.set(x, y, z, AIR); this.dirtySinceSave = true; return; }
+      if (expected !== level) { world.set(x, y, z, fluidId(fluid, expected)); this.dirtySinceSave = true; level = expected; }
+    }
+    if (y > 0 && this.fluidCanEnter(x, y - 1, z)) { this.fluidEnter(x, y - 1, z, fluidId(fluid, 1)); return; }
+    // Lava running down onto water caps it with stone.
+    if (fluid === "lava" && below.fluid === "water") { world.set(x, y - 1, z, STONE); this.dirtySinceSave = true; this.emit("lava-set", "stone"); return; }
+    // Only a source spreads across the top of its own kind; a flow needs a floor to fan out on.
+    if (level > 0 && below.fluid === fluid) return;
+    const next = level + 1;
+    if (next > FLUID_REACH[fluid]) return;
+    for (const [dx, dz] of sides) {
+      const neighbour = world.definition(x + dx, y, z + dz);
+      if (neighbour.fluid === fluid) { if (neighbour.level > next && world.definition(x + dx, y + 1, z + dz).fluid !== fluid) { world.set(x + dx, y, z + dz, fluidId(fluid, next)); this.dirtySinceSave = true; } continue; }
+      if (this.fluidCanEnter(x + dx, y, z + dz)) this.fluidEnter(x + dx, y, z + dz, fluidId(fluid, next));
+    }
+  }
+
   private stepBlocks(tick: number): void {
+    this.blockTick = tick;
+    this.stepFluids(tick);
     const queue = this.blockUpdates;
     this.blockUpdates = [];
     const visited = new Set<string>();
@@ -1469,7 +1617,7 @@ class Game implements CraftlandsGame {
     if (id === DEWBERRY_BUSH) { if (roll < TUNING.bushGrowth) { this.world.set(x, y, z, DEWBERRY_BUSH_RIPE); this.dirtySinceSave = true; } return; }
     if (id === TILLED_SOIL || id === TILLED_SOIL_WET) {
       let watered = this.rainsOn(x, y, z);
-      for (let dx = -4; dx <= 4 && !watered; dx += 1) for (let dz = -4; dz <= 4; dz += 1) if (this.world.get(x + dx, y, z + dz) === WATER) { watered = true; break; }
+      for (let dx = -4; dx <= 4 && !watered; dx += 1) for (let dz = -4; dz <= 4; dz += 1) if (this.world.definition(x + dx, y, z + dz).fluid === "water") { watered = true; break; }
       const planted = this.world.definition(x, y + 1, z).shape === "crop";
       if (watered !== (id === TILLED_SOIL_WET)) { this.world.set(x, y, z, watered ? TILLED_SOIL_WET : TILLED_SOIL); this.dirtySinceSave = true; }
       else if (!watered && !planted && roll < 0.2) { this.world.set(x, y, z, DIRT); this.dirtySinceSave = true; }
@@ -1486,6 +1634,7 @@ class Game implements CraftlandsGame {
     const id = this.world.get(x, y, z);
     if (id === AIR) return;
     const definition = blockById(id);
+    if (definition.fluid !== null) { this.scheduleFluid(x, y, z, definition.fluid); return; }
     switch (definition.shape) {
       case "crop": { const soil = this.world.get(x, y - 1, z); if (soil !== TILLED_SOIL && soil !== TILLED_SOIL_WET) this.pop(x, y, z, definition); return; }
       case "door": {
@@ -2055,6 +2204,23 @@ class Game implements CraftlandsGame {
         player.velocity = vec3(0, 0, 0);
         break;
       }
+      case "basin": {
+        // A level stone floor under open air, for watching liquids run.
+        const ox = Math.floor(this.spawn.x);
+        const oz = Math.floor(this.spawn.z);
+        const ground = this.world.topSolid(ox, oz);
+        for (let dz = -12; dz <= 12; dz += 1) for (let dx = -12; dx <= 12; dx += 1) {
+          for (let dy = 10; dy >= 1; dy -= 1) if (this.world.get(ox + dx, ground + dy, oz + dz) !== AIR) this.world.set(ox + dx, ground + dy, oz + dz, AIR);
+          this.world.set(ox + dx, ground, oz + dz, Math.max(Math.abs(dx), Math.abs(dz)) === 12 ? STONE_BRICKS : STONE);
+          if (Math.max(Math.abs(dx), Math.abs(dz)) === 12) this.world.set(ox + dx, ground + 1, oz + dz, STONE_BRICKS);
+        }
+        this.blockUpdates = [];
+        this.fluidTicks.clear();
+        player.position = vec3(ox + 0.5, ground + 1, oz + 0.5);
+        player.yaw = 0; player.pitch = 0;
+        this.give("bucket", 1); this.give("water_bucket", 1); this.give("lava_bucket", 1);
+        break;
+      }
       case "landmark": case "tower": case "camp": case "shrine": case "hut": case "stones": case "plot": {
         // Stand a few steps north of the nearest landmark (of that kind), looking at it.
         const structure = id === "landmark" ? this.world.nearestStructure(this.spawn.x, this.spawn.z, 3) : this.world.nearestStructure(this.spawn.x, this.spawn.z, 8, id);
@@ -2086,6 +2252,7 @@ class Game implements CraftlandsGame {
     return Object.freeze({ lifecycleState: life.state, installedFeatureIds: Object.freeze([...life.installedFeatureIds]), scheduleSystemIds: Object.freeze(life.scheduleReport.map(({ systemId }) => systemId)), schedulerTick: this.runtime.tick, debugProviders: this.debug.disposed ? Object.freeze([]) : this.debug.inspect().providerIds });
   }
   inspectRenderer(): CraftlandsRendererInspection | null { return this.renderer?.inspect() ?? null; }
+  blockAt(x: number, y: number, z: number): string { return this.world.definition(Math.floor(x), Math.floor(y), Math.floor(z)).key; }
   nearestLandmark(kind?: StructureKind): Structure | null { return this.world.nearestStructure(this.player.position.x, this.player.position.z, kind === undefined ? 3 : 8, kind); }
   inspectWorld(): CraftlandsWorldInspection { return Object.freeze({ seed: this.world.seed, loadedChunks: this.world.loadedChunkCount, editCount: this.world.editCount, spawn: this.spawn, blockEntities: this.world.blockEntities.size, simulationDistance: this.simulationDistance }); }
   inspectSave(): CraftlandsSaveInspection { return Object.freeze({ ready: this.saveReady, lastLoad: this.lastLoad, lastSave: this.lastSave, hasSave: this.hasSave, editCount: this.world.editCount }); }

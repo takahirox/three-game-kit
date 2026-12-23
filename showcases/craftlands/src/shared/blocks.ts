@@ -67,6 +67,9 @@ export const SUNGRAIN = 87;
 export const DEWBERRY_BUSH = 91;
 export const DEWBERRY_BUSH_RIPE = 92;
 export const LANTERN = 93;
+/** Flowing water, levels 1–7 (ids 94–100), and flowing lava, levels 1–3 (ids 101–103). */
+export const WATER_FLOW = 94;
+export const LAVA_FLOW = 101;
 
 /** Atlas tile indices: a 16 × 16 grid of 16 px tiles (256 × 256 px), row-major. Rows 0–3 are blocks, 4–7 items, 8–11 mob skins. */
 export const TILE = Object.freeze({
@@ -84,6 +87,9 @@ export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stair
 export type Facing = 0 | 1 | 2 | 3;
 export const FACING_OFFSET: readonly (readonly [number, number])[] = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
 export type Tint = "none" | "grass" | "foliage" | "amber";
+/** Liquids come as a still source (level 0) plus flows that thin out with every step away from it. */
+export type Fluid = "water" | "lava";
+export const FLUID_REACH: Readonly<Record<Fluid, number>> = Object.freeze({ water: 7, lava: 3 });
 
 export interface BlockDefinition {
   readonly id: number;
@@ -126,6 +132,9 @@ export interface BlockDefinition {
   readonly doubled: string | null;
   /** Flat icon tile for blocks that are not drawn as a box in the pack. */
   readonly icon: number;
+  /** Which liquid this is, and how far it has run from its source (0 = the source itself). */
+  readonly fluid: Fluid | null;
+  readonly level: number;
 }
 
 interface BlockOptions {
@@ -158,6 +167,8 @@ interface BlockOptions {
   readonly stage?: number;
   readonly doubled?: string;
   readonly icon?: number;
+  readonly fluid?: Fluid;
+  readonly level?: number;
 }
 
 function block(id: number, key: string, name: string, options: BlockOptions): BlockDefinition {
@@ -194,6 +205,8 @@ function block(id: number, key: string, name: string, options: BlockOptions): Bl
     stage: options.stage ?? 0,
     doubled: options.doubled ?? null,
     icon: options.icon ?? side,
+    fluid: options.fluid ?? null,
+    level: options.level ?? 0,
   });
 }
 
@@ -228,8 +241,8 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(COBBLESTONE, "cobblestone", "Cobblestone", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.cobblestone, color: 0x7a7a7a }),
   block(PLANKS, "planks", "Oak Planks", { hardness: 2, tool: "axe", top: TILE.planks, color: 0xa8845a, sound: "wood" }),
   block(BEDROCK, "bedrock", "Bedrock", { hardness: Infinity, drop: null, top: TILE.bedrock, color: 0x3a3a3a }),
-  block(WATER, "water", "Water", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, lightFilter: 2, top: TILE.water, color: 0x3f76e4, replaceable: true, sound: "none" }),
-  block(LAVA, "lava", "Lava", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, light: 15, lightFilter: 0, top: TILE.lava, color: 0xd96a1c, replaceable: true, sound: "none" }),
+  block(WATER, "water", "Water", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, lightFilter: 2, top: TILE.water, color: 0x3f76e4, replaceable: true, sound: "none", fluid: "water" }),
+  block(LAVA, "lava", "Lava", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, light: 15, lightFilter: 0, top: TILE.lava, color: 0xd96a1c, replaceable: true, sound: "none", fluid: "lava" }),
   block(SAND, "sand", "Sand", { hardness: 0.5, tool: "shovel", top: TILE.sand, color: 0xdbd3a0, sound: "sand" }),
   block(GRAVEL, "gravel", "Gravel", { hardness: 0.6, tool: "shovel", top: TILE.gravel, color: 0x837f7e, sound: "gravel" }),
   block(GOLD_ORE, "gold_ore", "Gold Ore", { hardness: 3, tool: "pickaxe", tier: 3, top: TILE.goldOre, color: 0xfcee4b }),
@@ -279,6 +292,8 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   ...[TILE.sungrain0, TILE.sungrain1, TILE.sungrain2, TILE.sungrain3].map((tile, stage) => block(SUNGRAIN + stage, stage === 0 ? "sungrain_crop" : `sungrain_crop_${stage}`, "Sungrain", { solid: false, opaque: false, shape: "crop", hardness: 0, drop: "sungrain_seeds", top: tile, color: 0xe8b84a, sound: "grass", item: "sungrain_seeds", stage })),
   block(DEWBERRY_BUSH, "dewberry_bush", "Dewberry Bush", { opaque: false, shape: "bush", lightFilter: 1, hardness: 0.3, top: TILE.dewberryBush, tint: "foliage", color: 0x3f9a5a, sound: "grass" }),
   block(DEWBERRY_BUSH_RIPE, "dewberry_bush_ripe", "Dewberry Bush", { opaque: false, shape: "bush", lightFilter: 1, hardness: 0.3, top: TILE.dewberryBushRipe, tint: "foliage", color: 0x3f9a5a, sound: "grass", item: "dewberry_bush" }),
+  ...[1, 2, 3, 4, 5, 6, 7].map((level) => block(WATER_FLOW + level - 1, `water_flow_${level}`, "Water", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, lightFilter: 2, top: TILE.water, color: 0x3f76e4, replaceable: true, sound: "none", item: "water", fluid: "water", level })),
+  ...[1, 2, 3].map((level) => block(LAVA_FLOW + level - 1, `lava_flow_${level}`, "Lava", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, light: 15, lightFilter: 0, top: TILE.lava, color: 0xd96a1c, replaceable: true, sound: "none", item: "lava", fluid: "lava", level })),
   block(LANTERN, "lantern", "Lantern", { opaque: false, shape: "lantern", lightFilter: 0, light: 15, hardness: 0.5, top: TILE.lanternTop, side: TILE.lanternSide, color: 0xf2b84a, sound: "glass" }),
   block(CHEST, "chest", "Chest", { opaque: false, hardness: 2.5, tool: "axe", top: TILE.chestTop, side: TILE.chestSide, bottom: TILE.chestTop, front: TILE.chestFront, color: 0x9a6e34, sound: "wood" }),
 ];
@@ -294,6 +309,18 @@ const BY_KEY: ReadonlyMap<string, BlockDefinition> = new Map(DEFINITIONS.map((de
 
 export function blockById(id: number): BlockDefinition {
   return BLOCKS[id] ?? BLOCKS[AIR]!;
+}
+
+/** Block id of a liquid at a flow level; level 0 is the still source. */
+export function fluidId(fluid: Fluid, level: number): number {
+  if (fluid === "water") return level <= 0 ? WATER : WATER_FLOW + Math.min(7, level) - 1;
+  return level <= 0 ? LAVA : LAVA_FLOW + Math.min(3, level) - 1;
+}
+
+/** How high a liquid stands in its cell, before neighbours and a column above are taken into account. */
+export function fluidHeight(definition: BlockDefinition): number {
+  if (definition.level === 0) return 14 / 16;
+  return (definition.fluid === "lava" ? 8 - definition.level * 2 : 8 - definition.level) / 9;
 }
 
 export function blockByKey(key: string): BlockDefinition | undefined {

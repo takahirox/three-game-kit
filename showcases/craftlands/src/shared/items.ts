@@ -5,7 +5,7 @@ export const ITEM_TILE = Object.freeze({
   stick: 64, coal: 65, charcoal: 66, ironIngot: 67, goldIngot: 68, diamond: 69, apple: 70, bread: 71, rawShank: 72, cookedShank: 73, rawHaunch: 74, cookedHaunch: 75, rawRib: 76, cookedRib: 77, amberShard: 78, snowball: 79,
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
-  woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121,
+  woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -101,6 +101,9 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("amber_shard", "Amber Shard", ITEM_TILE.amberShard, 0xf2a93a),
   material("feather", "Feather", ITEM_TILE.feather, 0xf2f2f2),
   material("flint", "Flint", ITEM_TILE.flint, 0x4a4a4a),
+  material("bucket", "Bucket", ITEM_TILE.bucket, 0xb0b0b0, { maxStack: 16 }),
+  material("water_bucket", "Water Bucket", ITEM_TILE.waterBucket, 0x3f76e4, { maxStack: 1 }),
+  material("lava_bucket", "Lava Bucket", ITEM_TILE.lavaBucket, 0xd96a1c, { maxStack: 1, fuel: 100 }),
   material("sungrain", "Sungrain", ITEM_TILE.sungrain, 0xe8b84a),
   planter("sungrain_seeds", "Sungrain Seeds", ITEM_TILE.seeds, 0xb8c46a, "sungrain_crop"),
   food("dewberries", "Dewberries", ITEM_TILE.dewberries, 0x5a6ee0, 2, 1.6),

@@ -2,7 +2,7 @@
  * Infinite chunked voxel world with a sparse edit journal, block entities, flood-fill sky and block
  * lighting, and a grid ray walk. Authority-neutral: no DOM, no Three.js.
  */
-import { AIR, BEDROCK, LOG, WATER, blockById, type BlockDefinition } from "./blocks.js";
+import { AIR, BEDROCK, LOG, WATER, blockById, fluidHeight, type BlockDefinition } from "./blocks.js";
 import type { LootStack, Structure, StructureKind } from "./structures.js";
 import { FULL_BOXES, NO_BOXES, collisionBoxes, fenceMask, selectionBoxes, type Box } from "./shapes.js";
 import { CHUNK, CHUNK_VOLUME, HEIGHT, SEA_LEVEL, TerrainGenerator, chunkIndex, chunkKey, type BiomeId } from "./terrain.js";
@@ -188,6 +188,15 @@ export class World {
     const definition = blockById(this.get(x, y, z));
     if (definition.shape === "cube") return FULL_BOXES;
     return selectionBoxes(definition, this.connectionMask(x, y, z, definition));
+  }
+
+  /** True when a point lies inside liquid: anywhere in a source or a fed column, below the surface of a thin flow. */
+  submerged(px: number, py: number, pz: number): boolean {
+    const x = Math.floor(px); const y = Math.floor(py); const z = Math.floor(pz);
+    const definition = blockById(this.get(x, y, z));
+    if (definition.fluid === null) return false;
+    if (definition.level === 0 || blockById(this.get(x, y + 1, z)).fluid === definition.fluid) return true;
+    return py - y < fluidHeight(definition);
   }
 
   isLiquid(x: number, y: number, z: number): boolean {

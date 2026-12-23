@@ -412,6 +412,64 @@ test("Craftlands landmarks and weather: discovery, caches, the next-goal card an
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands liquids: flows thin out, dry up, well up and set", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const centre = await page.evaluate(() => { game().loadScenario("basin"); game().advance(0.2); const p = game().snapshot().player.position; return { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }; });
+  const select = (key: string) => page.evaluate((key) => { const slot = game().snapshot().inventory.findIndex((x) => x?.key === key); game().press(`select-${slot + 1}` as never); game().advance(0.05); }, key);
+  // Aim from the centre of the basin at the floor `dx`, `dz` blocks away (or at `height` above it) and use the held item.
+  const useAt = (dx: number, dz: number, height = 0) => page.evaluate(([dx, dz, height]) => { game().setLook(Math.atan2(-dx!, -dz!), Math.atan2(height! - 1.62, Math.hypot(dx!, dz!))); game().advance(0.05); game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.05); }, [dx, dz, height]);
+  const wait = (seconds: number) => page.evaluate((seconds) => game().advance(seconds), seconds);
+  const block = (dx: number, dz: number) => page.evaluate(([x, y, z]) => game().blockAt(x!, y!, z!), [centre.x + dx, centre.y, centre.z + dz]);
+  const events = () => page.evaluate(() => game().events().map(({ kind, subject }) => `${kind}:${subject ?? ""}`));
+
+  // --- A poured source fans out one step thinner per block and stops after seven ---
+  await select("water_bucket");
+  await useAt(0, -3);
+  expect(await page.evaluate(() => game().inspectInventory())).toMatchObject({ bucket: 2, lava_bucket: 1 });
+  await wait(3);
+  expect(await block(0, -3)).toBe("water");
+  expect(await block(3, -3)).toBe("water_flow_3");
+  expect(await block(2, -5)).toBe("water_flow_4");
+  expect(await block(0, -10)).toBe("water_flow_7");
+  expect(await block(0, -11)).toBe("air");
+  expect(await block(8, -3)).toBe("air");
+  // The wayfarer stands in a flow three steps from the source: wet feet, dry eyes.
+  expect(await page.evaluate(() => ({ inWater: game().snapshot().player.inWater, eyeInWater: game().snapshot().player.eyeInWater }))).toEqual({ inWater: true, eyeInWater: false });
+
+  // --- Scooping the source back up through the flow leaves nothing to feed it ---
+  await select("bucket");
+  await useAt(0, -3, 0.4);
+  expect(await page.evaluate(() => game().inspectInventory())).toMatchObject({ bucket: 1, water_bucket: 1 });
+  expect(await events()).toContain("bucket-filled:water");
+  await wait(5);
+  for (const [dx, dz] of [[0, -3], [3, -3], [0, -10], [0, 0]] as const) expect(await block(dx, dz)).toBe("air");
+
+  // --- Two sources a block apart well up into a third ---
+  await page.evaluate(() => { game().command("/gamemode creative"); game().advance(0.05); });
+  await select("water_bucket");
+  await useAt(-1, -3);
+  await useAt(1, -3);
+  await wait(3);
+  expect(await block(-1, -3)).toBe("water");
+  expect(await block(0, -3)).toBe("water");
+  expect(await block(1, -3)).toBe("water");
+
+  // --- Lava poured into the edge of the flow sets to obsidian ---
+  expect(await block(0, 3)).toMatch(/^water_flow_/);
+  await select("lava_bucket");
+  await useAt(0, 3);
+  await wait(2);
+  expect(await block(0, 3)).toBe("obsidian");
+  expect(await events()).toContain("lava-set:obsidian");
+  expect(pageErrors).toEqual([]);
+});
+
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
 

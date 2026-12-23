@@ -48,6 +48,7 @@ export interface CraftlandsHandle {
   inspectRenderer(): CraftlandsRendererInspection | null;
   inspectWorld(): CraftlandsWorldInspection | null;
   nearestLandmark(kind?: StructureKind): Structure | null;
+  blockAt(x: number, y: number, z: number): string;
   inspectSave(): CraftlandsSaveInspection | null;
   inspectInventory(): Readonly<Record<string, number>> | null;
   inspectLeaks(): Readonly<{ hostListeners: number; rafActive: boolean; pointerLocked: boolean; hostDisposed: boolean; game: CraftlandsLeakInspection | null }>;
@@ -614,6 +615,9 @@ function wireSounds(target: CraftlandsGame): void {
       case "door": playSound("dig.wood", 0.7, event.subject === "opened" ? 1.25 : 0.8); break;
       case "tilled": playSound("dig.gravel", 0.8, 0.8); break;
       case "harvested": playSound("dig.grass", 0.8, 1.2); break;
+      case "bucket-filled": playSound("splash", 0.6, event.subject === "lava" ? 0.6 : 1.3); break;
+      case "bucket-emptied": playSound("splash", 0.7, event.subject === "lava" ? 0.5 : 1.0); break;
+      case "lava-set": playSound("splash", 0.5, 1.9); playSound("dig.gravel", 0.5, 0.6); break;
       case "screen-opened": case "screen-closed": playSound("click", 0.3, 1.2); break;
       default: break;
     }
@@ -801,6 +805,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectRenderer() { return game?.inspectRenderer() ?? null; },
   inspectWorld() { return game?.inspectWorld() ?? null; },
   nearestLandmark(kind?: StructureKind) { return game?.nearestLandmark(kind) ?? null; },
+  blockAt(x: number, y: number, z: number) { return game?.blockAt(x, y, z) ?? "air"; },
   inspectSave() { return game?.inspectSave() ?? null; },
   inspectInventory() { return game?.inspectInventory() ?? null; },
   inspectTouch() { return touchControls === null ? Object.freeze({ enabled: touchMode, moveTouch: false, lookTouch: false, holding: null, sneaking: false }) : Object.freeze({ enabled: true, ...touchControls.inspect() }); },

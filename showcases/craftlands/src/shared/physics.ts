@@ -138,7 +138,5 @@ export function boxIntersectsBoxes(position: Vec3, halfWidth: number, height: nu
 }
 
 export function bodyInLiquid(world: World, position: Vec3, height: number): boolean {
-  const x = Math.floor(position.x);
-  const z = Math.floor(position.z);
-  return world.isLiquid(x, Math.floor(position.y + 0.3), z) || world.isLiquid(x, Math.floor(position.y + Math.min(height - 0.2, 1.2)), z);
+  return world.submerged(position.x, position.y + 0.3, position.z) || world.submerged(position.x, position.y + Math.min(height - 0.2, 1.2), position.z);
 }
