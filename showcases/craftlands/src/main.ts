@@ -1003,6 +1003,8 @@ function boot(): void {
   loadOptions();
   wireOptions();
   icons = createIconPainter(renderer.atlasCanvas);
+  // The page icon is a grass block drawn from the painted atlas, like every other picture here.
+  document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute("href", icons.icon("grass_block"));
   const taglines = ["A voxel wilderness, painted as you play", "Fell a tree. Build a bench. Hold back the dusk.", "Mind the sporecaps after sundown", "Every texel and every note made at runtime", "Somewhere below, the slate hides diamonds"];
   requireElement<HTMLElement>("#tagline").textContent = taglines[Math.floor((Date.now() / 60_000) % taglines.length)] ?? taglines[0]!;
   const help = requireElement<HTMLElement>("#help");
