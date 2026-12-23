@@ -92,6 +92,8 @@ export const GLOWLAMP = 129;
 export const GLOWLAMP_LIT = 130;
 /** A carved basalt idol: fed amber, it wakes as a stonewake. */
 export const WAKE_IDOL = 131;
+/** Signposts: base id + 1 when the board runs north–south (read from east and west) rather than east–west. */
+export const SIGNPOST = 132;
 /** The role a block plays in amberwork. */
 export type AmberPart = "thread" | "lever" | "plate" | "lamp";
 /** Dyed wool: eight block ids from here, in the order of `DYES`. */
@@ -108,6 +110,7 @@ export const TILE = Object.freeze({
   leaves: 16, glass: 17, diamondOre: 18, craftingTop: 19, craftingSide: 20, craftingFront: 21, furnaceSide: 22, furnaceFront: 23, furnaceFrontLit: 24, furnaceTop: 25, torch: 26, snow: 27, grassSideSnow: 28, sandstoneTop: 29, sandstoneSide: 30, bricks: 31,
   stoneBricks: 32, obsidian: 33, tallGrass: 34, dandelion: 35, poppy: 36, wool: 37, mossyCobblestone: 38, cactusSide: 39, cactusTop: 40, deadBush: 41, birchLogSide: 42, birchLogTop: 43, birchLeaves: 44, glowstone: 45, bookshelf: 46, ice: 47,
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
+  signpost: 173,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -115,7 +118,7 @@ export const TILE = Object.freeze({
 });
 
 export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "bow" | "rod" | "armor" | "none";
-export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern";
+export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "sign";
 /** 0 north (−z), 1 east (+x), 2 south (+z), 3 west (−x). */
 export type Facing = 0 | 1 | 2 | 3;
 export const FACING_OFFSET: readonly (readonly [number, number])[] = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
@@ -324,6 +327,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(TREAD_PLATE_DOWN, "tread_plate_down", "Tread Plate", { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 32, hardness: 0.5, tool: "pickaxe", top: TILE.treadPlate, color: 0x8f959c, item: "tread_plate", amber: "plate", lit: true }),
   block(GLOWLAMP, "glowlamp", "Glowlamp", { hardness: 0.6, top: TILE.glowlamp, color: 0x6b5a3a, sound: "glass", amber: "lamp" }),
   block(GLOWLAMP_LIT, "glowlamp_lit", "Glowlamp", { hardness: 0.6, light: 15, top: TILE.glowlampLit, color: 0xffd98a, sound: "glass", item: "glowlamp", amber: "lamp", lit: true }),
+  ...[0, 1].map((turn) => block(SIGNPOST + turn, turn === 0 ? "signpost" : "signpost_east", "Signpost", { solid: false, opaque: false, shape: "sign", hardness: 0.6, tool: "axe", top: TILE.signpost, color: 0xd9ad72, sound: "wood", item: "signpost", facing: turn as Facing })),
   block(WAKE_IDOL, "wake_idol", "Wake Idol", { hardness: 3, tool: "pickaxe", light: 3, top: TILE.wakeIdolTop, side: TILE.wakeIdol, color: 0x3a3d4a }),
   block(THATCH, "thatch", "Thatch", { hardness: 0.5, top: TILE.thatch, color: 0xd9b25a, sound: "grass" }),
   block(SPOREKEG, "sporekeg", "Sporekeg", { hardness: 0.6, tool: "axe", top: TILE.sporekegTop, side: TILE.sporekegSide, color: 0x9a7fc0, sound: "wood" }),

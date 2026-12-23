@@ -1104,6 +1104,88 @@ test("Craftlands tonics: draughts from a bowl quicken, harden, mend and let the 
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands signposts: a planted board asks for its words, shows them, keeps them through a save and loses them with the post", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__!, use: () => { const handle = window.__CRAFTLANDS__!; handle.setHeld({ use: true }); handle.advance(0.1); handle.setHeld({ use: false }); handle.advance(0.1); } }); });
+  await page.click('[data-hud-action="start"]');
+
+  // Six planks over a stick make three signposts.
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return matchRecipe(["planks", "planks", "planks", "planks", "planks", "planks", null, "stick", null], 3)?.result;
+  });
+  expect(made).toEqual({ key: "signpost", count: 3 });
+
+  // Planted on the basin floor, it faces the wayfarer and opens its page at once.
+  const planted = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    game().give("signpost", 2); game().advance(0.05);
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "signpost") + 1}` as never); game().setLook(0, -0.6); game().advance(0.1);
+    use();
+    return { block: game().blockAt(40, 66, -170), screen: game().snapshot().screen, writing: game().snapshot().writing };
+  });
+  expect(planted).toEqual({ block: "signpost", screen: "sign", writing: { x: 40, y: 66, z: -170, lines: [] } });
+  await expect(page.locator("#sign-form")).toBeVisible();
+  await expect(page.locator("#sign-input")).toBeFocused();
+
+  // Typed keys go to the page, not the game; a line holds sixteen letters and the board holds four lines.
+  const stood = await page.evaluate(() => game().snapshot().player.position);
+  await page.keyboard.type("Camp Ember");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("east 200 paces, and then some");
+  await expect(page.locator("#sign-input")).toHaveValue("Camp Ember\neast 200 paces, ");
+  await page.locator("#sign-form button").click();
+  const written = await page.evaluate(() => { game().advance(0.1); return { screen: game().snapshot().screen, signs: game().snapshot().signs, position: game().snapshot().player.position, milestone: game().snapshot().milestones.includes("sign") }; });
+  expect(written.screen).toBe("none");
+  expect(written.signs).toEqual([{ x: 40, y: 66, z: -170, turned: false, lines: ["Camp Ember", "east 200 paces,"] }]);
+  expect(written.position).toEqual(stood);
+  expect(written.milestone).toBe(true);
+  await expect(page.locator("#sign-form")).toBeHidden();
+
+  // Used again, the page comes back with its words; Escape leaves them be, and Enter on the fourth line sets down new ones.
+  const reopened = await page.evaluate(() => { game().press("select-9" as never); game().advance(0.05); const prompt = game().snapshot().prompt?.text; use(); return { prompt, screen: game().snapshot().screen }; });
+  expect(reopened).toEqual({ prompt: "Write on the signpost", screen: "sign" });
+  await expect(page.locator("#sign-input")).toHaveValue("Camp Ember\neast 200 paces,");
+  await page.keyboard.type(" gone");
+  await page.keyboard.press("Escape");
+  expect(await page.evaluate(() => { game().advance(0.1); return { screen: game().snapshot().screen, lines: game().snapshot().signs[0]?.lines }; })).toEqual({ screen: "none", lines: ["Camp Ember", "east 200 paces,"] });
+  await page.evaluate(() => { use(); });
+  await page.locator("#sign-input").fill("Mind");
+  await page.locator("#sign-input").press("End");
+  for (const line of ["the", "stonewake", "!"]) { await page.keyboard.press("Enter"); await page.keyboard.type(line); }
+  await page.keyboard.press("Enter");
+  expect(await page.evaluate(() => { game().advance(0.1); return { screen: game().snapshot().screen, lines: game().snapshot().signs[0]?.lines }; })).toEqual({ screen: "none", lines: ["Mind", "the", "stonewake", "!"] });
+
+  // A turned board reads from east and west; a signpost with no floor under it falls, and its words go with it.
+  const turned = await page.evaluate(() => {
+    game().command("/setblock 43 66 -169 signpost_east"); game().advance(0.1);
+    game().command("/tp 40.5 66 -168.5"); game().setLook(-Math.PI / 2, -0.45); game().advance(0.2);
+    const target = game().snapshot().target?.blockKey;
+    use();
+    const wrote = game().writeSign("  East\u0007 road  \n\n\n\n\nsixth line"); game().advance(0.1);
+    const signs = game().snapshot().signs.map((sign) => ({ at: [sign.x, sign.y, sign.z], turned: sign.turned, lines: sign.lines }));
+    game().command("/setblock 43 65 -169 air"); game().advance(1.5);
+    return { target, wrote, signs, block: game().blockAt(43, 66, -169), left: game().snapshot().signs.map((sign) => sign.x) };
+  });
+  expect(turned.target).toBe("signpost_east");
+  expect(turned.wrote).toBe(true);
+  expect(turned.signs).toEqual([{ at: [40, 66, -170], turned: false, lines: ["Mind", "the", "stonewake", "!"] }, { at: [43, 66, -169], turned: true, lines: ["  East road"] }]);
+  expect(turned.block).toBe("air");
+  expect(turned.left).toEqual([40]);
+
+  // The words are saved with the world.
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  expect(await page.evaluate(() => { game().advance(0.2); return game().snapshot().signs.map((sign) => sign.lines); })).toEqual([["Mind", "the", "stonewake", "!"]]);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands husbandry: creatures follow a treat, pair off and raise young", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];

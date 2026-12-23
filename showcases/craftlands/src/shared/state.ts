@@ -4,7 +4,7 @@ import type { MobKind } from "./mobs.js";
 import type { Vec3 } from "./world.js";
 
 export type Phase = "title" | "playing" | "paused" | "dead";
-export type Screen = "none" | "inventory" | "crafting" | "furnace" | "chest" | "barter" | "chat";
+export type Screen = "none" | "inventory" | "crafting" | "furnace" | "chest" | "barter" | "chat" | "sign";
 export type GameMode = "survival" | "creative";
 export type Action =
   | "jump" | "jump-end" | "attack-start" | "attack-end" | "use-start" | "use-end" | "sprint-start" | "sprint-end" | "sneak-start" | "sneak-end"
@@ -107,6 +107,10 @@ export interface CraftlandsSnapshot {
   readonly kegs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly fuse: number }>[];
   /** Boulders in the air. */
   readonly boulders: readonly Readonly<{ readonly id: number; readonly position: Vec3 }>[];
+  /** Signposts near enough to read: where each stands, which way its board runs, and what is written on it. */
+  readonly signs: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly turned: boolean; readonly lines: readonly string[] }>[];
+  /** The signpost being written on while the sign screen is open. */
+  readonly writing: Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly lines: readonly string[] }> | null;
   /** Tonic effects at work on the wayfarer. */
   readonly effects: readonly Readonly<{ readonly kind: string; readonly name: string; readonly ticks: number; readonly total: number }>[];
   /** The roused creature near enough to fight, or null. */

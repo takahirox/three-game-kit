@@ -8,6 +8,7 @@ import { createIconPainter, type IconPainter } from "./client/icons.js";
 import { synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
 import { type GamepadControls, installGamepadControls } from "./client/gamepad.js";
 import { EFFECTS, tonicEffect, type EffectKind } from "./shared/tonics.js";
+import { SIGN_LINES, SIGN_LINE_LENGTH } from "./shared/signs.js";
 import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
@@ -37,6 +38,7 @@ export interface CraftlandsHandle {
   press(action: Action): void;
   clickSlot(container: SlotContainer, index: number, button?: "left" | "right", shift?: boolean): void;
   fillRecipe(index: number, all?: boolean): boolean;
+  writeSign(text: string): boolean;
   trade(index: number, all?: boolean): boolean;
   command(text: string): void;
   give(key: string, count: number): void;
@@ -220,6 +222,8 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   };
   const prompt = requireElement<HTMLElement>("#prompt");
   const effectList = requireElement<HTMLElement>("#effects");
+  const signForm = requireElement<HTMLFormElement>("#sign-form");
+  const signInput = requireElement<HTMLTextAreaElement>("#sign-input");
   const bossBar = requireElement<HTMLElement>("#boss");
   const bossName = requireElement<HTMLElement>("#boss b");
   const bossFill = requireElement<HTMLElement>("#boss i");
@@ -488,6 +492,10 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       if (panelOpen) paintPanel(snapshot); else { tooltip.hidden = true; cursorItem.hidden = true; }
       const chatOpen = snapshot.phase === "playing" && snapshot.screen === "chat";
       if (chatForm.hidden === chatOpen) { chatForm.hidden = !chatOpen; if (chatOpen) { chatInput.value = chatInput.dataset["prefill"] ?? ""; chatInput.dataset["prefill"] = ""; chatInput.focus(); } }
+      const signOpen = snapshot.phase === "playing" && snapshot.screen === "sign";
+      if (signForm.hidden === signOpen) { signForm.hidden = !signOpen; if (signOpen) { signInput.value = (snapshot.writing?.lines ?? []).join("\n"); signInput.focus(); signInput.setSelectionRange(signInput.value.length, signInput.value.length); } }
+      // A panel opened from the world (a workbench, a chest, a signpost) needs the pointer back.
+      if (mode === "normal" && snapshot.phase === "playing" && snapshot.screen !== "none" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); }
       const chatText = snapshot.chatLog.join("\n");
       if (chatText !== lastChat) { lastChat = chatText; chatLog.replaceChildren(...snapshot.chatLog.map((line) => { const div = document.createElement("div"); div.textContent = line; return div; })); }
       debug.hidden = !snapshot.debug || snapshot.phase !== "playing";
@@ -559,6 +567,13 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   const snapshot = game?.snapshot();
   if (snapshot?.screen === "chat") {
     if (event.code === "Escape") { event.preventDefault(); game?.press("escape"); stepTestFrame(); if (mode === "normal") lockPointer(); }
+    return;
+  }
+  if (snapshot?.screen === "sign") {
+    // Escape leaves the board as it was; Enter starts a new line until the fourth, then sets the writing down.
+    const page = document.querySelector<HTMLTextAreaElement>("#sign-input");
+    if (event.code === "Escape") { event.preventDefault(); game?.press("escape"); stepTestFrame(); if (mode === "normal") lockPointer(); }
+    else if (event.key === "Enter" && !event.isComposing && page !== null && (event.ctrlKey || event.metaKey || page.value.split("\n").length >= SIGN_LINES)) { event.preventDefault(); game?.writeSign(page.value); stepTestFrame(); if (mode === "normal") lockPointer(); }
     return;
   }
   // Typing in a search box is typing, not playing; Escape still closes the panel.
@@ -991,6 +1006,10 @@ function boot(): void {
   listen(requireElement<HTMLButtonElement>("#btn-seed"), "click", (() => { const next = prompt("World seed (number)", String(game?.snapshot().seed ?? "")); if (next !== null && Number.isSafeInteger(Number(next)) && Number(next) > 0) { const url = new URL(location.href); url.searchParams.set("seed", next); location.href = url.toString(); } }) as EventListener);
   const chatForm = requireElement<HTMLFormElement>("#chat-form");
   const chatInput = requireElement<HTMLInputElement>("#chat-input");
+  const signBox = requireElement<HTMLTextAreaElement>("#sign-input");
+  listen(requireElement<HTMLFormElement>("#sign-form"), "submit", ((event: Event) => { event.preventDefault(); game?.writeSign(signBox.value); stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);
+  // The page holds what the board holds: four lines of sixteen letters.
+  listen(signBox, "input", (() => { const held = signBox.value.split("\n").slice(0, SIGN_LINES).map((line) => [...line].slice(0, SIGN_LINE_LENGTH).join("")).join("\n"); if (held !== signBox.value) signBox.value = held; }) as EventListener);
   listen(chatForm, "submit", ((event: Event) => { event.preventDefault(); game?.command(chatInput.value); chatInput.value = ""; stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);
   const loading = requireElement<HTMLElement>("#loading");
   const adapter = createCraftlandsHudAdapter(hud, (action) => {
@@ -1104,6 +1123,7 @@ const handle: CraftlandsHandle = Object.freeze({
   press(action: Action) { game?.press(action); },
   clickSlot(container: SlotContainer, index: number, button: "left" | "right" = "left", shift = false) { game?.clickSlot(container, index, button, shift); },
   fillRecipe(index: number, all = false) { return game?.fillRecipe(index, all) ?? false; },
+  writeSign(text: string) { const done = game?.writeSign(text) ?? false; stepTestFrame(); return done; },
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   command(text: string) { game?.command(text); },
   give(key: string, count: number) { game?.give(key, count); },

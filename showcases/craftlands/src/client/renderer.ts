@@ -164,6 +164,9 @@ class Renderer implements CraftlandsRenderer {
   private sight = 0;
   private readonly boulders = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
   private boulderGeometry: THREE.BoxGeometry | null = null;
+  /** Writing drawn on both faces of each signpost near the wayfarer. */
+  private readonly signs = new Map<string, { group: THREE.Group; material: THREE.MeshBasicMaterial; texture: THREE.CanvasTexture; text: string }>();
+  private signGeometry: THREE.PlaneGeometry | null = null;
   /** The angling float (a red cap over a pale keel) and the line that runs to it from the rod. */
   private float: { group: THREE.Group; cap: THREE.MeshBasicMaterial; keel: THREE.MeshBasicMaterial; line: THREE.Line; points: THREE.BufferAttribute; thread: THREE.LineBasicMaterial } | null = null;
   private readonly orbs = new Map<number, THREE.Mesh>();
@@ -685,6 +688,7 @@ class Renderer implements CraftlandsRenderer {
     this.syncSkiffs(snapshot);
     this.syncKegs(snapshot);
     this.syncBoulders(snapshot);
+    this.syncSigns(snapshot);
     this.syncBobber(snapshot);
     this.syncQuills(snapshot);
     this.syncOrbs(snapshot);
@@ -756,6 +760,56 @@ class Renderer implements CraftlandsRenderer {
       (entry.material.uniforms["brightness"]!.value as THREE.Color).setScalar(this.brightnessAt(boulder.position.x, boulder.position.y, boulder.position.z));
     }
     for (const [id, entry] of this.boulders) if (!seen.has(id)) { this.scene.remove(entry.mesh); entry.material.dispose(); this.boulders.delete(id); }
+  }
+
+  /** Signpost writing: one small canvas a board, shown on both of its faces and dimmed with the light around it. */
+  private syncSigns(snapshot: CraftlandsSnapshot): void {
+    const seen = new Set<string>();
+    const eye = snapshot.player.position;
+    for (const sign of snapshot.signs) {
+      const key = `${sign.x},${sign.y},${sign.z}`;
+      seen.add(key);
+      const text = `${sign.turned ? 1 : 0}|${sign.lines.join("\n")}`;
+      let entry = this.signs.get(key);
+      if (entry !== undefined && entry.text !== text) { this.dropSign(key); entry = undefined; }
+      if (entry === undefined) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 256; canvas.height = 128;
+        const context = canvas.getContext("2d");
+        if (context === null) continue;
+        context.fillStyle = "#2b1c0e"; context.textAlign = "center"; context.textBaseline = "middle";
+        context.font = "700 24px ui-rounded, 'Trebuchet MS', system-ui, sans-serif";
+        const first = 64 - (sign.lines.length - 1) * 14;
+        sign.lines.forEach((line, index) => context.fillText(line, 128, first + index * 28 + 1, 240));
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.anisotropy = 4;
+        const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        if (this.signGeometry === null) this.signGeometry = this.geo(new THREE.PlaneGeometry(0.75, 0.375));
+        const group = new THREE.Group();
+        const front = new THREE.Mesh(this.signGeometry, material);
+        const back = new THREE.Mesh(this.signGeometry, material);
+        front.position.z = 1 / 16 + 0.004;
+        back.position.z = -(1 / 16 + 0.004); back.rotation.y = Math.PI;
+        group.add(front, back);
+        group.position.set(sign.x + 0.5, sign.y + 0.75, sign.z + 0.5);
+        group.rotation.y = sign.turned ? Math.PI / 2 : 0;
+        entry = { group, material, texture, text };
+        this.signs.set(key, entry);
+        this.scene.add(group);
+      }
+      // Ink is only as bright as the board it is on, and fades out before it is too far to read.
+      const distance = Math.hypot(sign.x + 0.5 - eye.x, sign.y + 0.75 - eye.y, sign.z + 0.5 - eye.z);
+      entry.group.visible = distance < 30;
+      entry.material.opacity = Math.min(1, Math.max(0, (30 - distance) / 8));
+      entry.material.color.setScalar(Math.min(1, this.brightnessAt(sign.x + 0.5, sign.y + 0.75, sign.z + 0.5)));
+    }
+    for (const key of [...this.signs.keys()]) if (!seen.has(key)) this.dropSign(key);
+  }
+
+  private dropSign(key: string): void {
+    const entry = this.signs.get(key);
+    if (entry === undefined) return;
+    this.scene.remove(entry.group); entry.material.dispose(); entry.texture.dispose(); this.signs.delete(key);
   }
 
   private syncBobber(snapshot: CraftlandsSnapshot): void {
@@ -1229,6 +1283,7 @@ class Renderer implements CraftlandsRenderer {
     for (const entry of this.kegs.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
     this.kegs.clear();
     for (const entry of this.boulders.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
+    for (const key of [...this.signs.keys()]) this.dropSign(key);
     this.boulders.clear();
     this.quills.clear();
     for (const mesh of this.orbs.values()) this.scene.remove(mesh);

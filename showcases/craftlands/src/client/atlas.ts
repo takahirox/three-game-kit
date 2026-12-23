@@ -1358,6 +1358,25 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     return speckle((along ? px + py : px - py + 16) % 3 === 0 ? twist : base, noise, 0.06);
   }])),
   // Lever: a handle on a stone foot — pushed down and dull when idle, drawn up with its knob aglow when thrown.
+  // A signpost: a pale board with a darker frame on a post. The mesher's boxes sample the same layout.
+  [TILE.signpost]: sprite([
+    ".FFFFFFFFFFFFFF.",
+    ".FBBBBBBBBBBBBF.",
+    ".FBBBBBBBBBBBBF.",
+    ".FBBBBBBBBBBBBF.",
+    ".FBBBBBBBBBBBBF.",
+    ".FBBBBBBBBBBBBF.",
+    ".FBBBBBBBBBBBBF.",
+    ".FFFFFFFFFFFFFF.",
+    ".......PQ.......",
+    ".......PQ.......",
+    ".......PQ.......",
+    ".......PQ.......",
+    ".......PQ.......",
+    ".......PQ.......",
+    ".......PQ.......",
+    ".......PQ.......",
+  ], { F: 0xa9773f, B: 0xe6c692, P: 0x8b5e34, Q: 0x74492a }),
   [TILE.lever]: sprite([
     "................",
     "................",

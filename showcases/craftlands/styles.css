@@ -90,6 +90,15 @@ body.is-pad .lock-hint { display: none; }
 .chat-form { position: absolute; left: 10px; right: 10px; bottom: 10px; pointer-events: auto; }
 .chat-form input { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: #12252ae0; color: var(--cream); font: inherit; font-size: 14px; outline: none; }
 .chat-form input:focus { border-color: var(--amber); }
+/* Writing on a signpost: a small card with a board-coloured page. */
+.sign-form { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); pointer-events: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 18px; background: var(--ink); border: 1px solid var(--line); box-shadow: 0 12px 40px #0008; color: var(--cream); }
+.sign-form[hidden] { display: none; }
+.sign-form h2 { margin: 0; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--amber); }
+.sign-form textarea { resize: none; padding: 10px 12px; border-radius: 8px; border: 3px solid #a9773f; background: #e6c692; color: #2b1c0e; font: inherit; font-weight: 700; font-size: 20px; line-height: 1.3; text-align: center; outline: none; overflow: hidden; }
+.sign-form textarea:focus { border-color: var(--amber); }
+.sign-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.sign-actions small { opacity: .7; font-size: 12px; }
+.sign-actions .btn { padding: 6px 18px; font-size: 14px; }
 
 .bottom { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .item-name { height: 20px; font-size: 14px; letter-spacing: .02em; color: var(--cream); opacity: 0; transition: opacity .4s ease; }
@@ -252,7 +261,7 @@ body[data-mode="normal"] #status { display: none; }
 .touch-button.drop { left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); margin-left: -276px; width: 44px; height: 44px; font-size: 18px; }
 body.is-touch .lock-hint, body.is-touch .help, body.is-touch .corner.right { display: none; }
 body.is-touch .bottom { bottom: calc(8px + env(safe-area-inset-bottom)); }
-body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(> .chat-form:not([hidden])) .touch { display: none; }
+body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(> .chat-form:not([hidden])) .touch, body.is-touch #hud:has(> .sign-form:not([hidden])) .touch { display: none; }
 body.is-touch #hud:has(> .panel-screen:not([hidden])) .touch > :not(.inventory):not(.pause) { display: none; }
 .panel-close { display: none; position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; background: var(--ink-soft); color: var(--cream); font: 700 13px/1 inherit; pointer-events: auto; }
 body.is-touch .panel-close { display: block; }

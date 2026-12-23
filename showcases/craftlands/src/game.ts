@@ -21,6 +21,7 @@ import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
 import { GLOWLAMP_LIT, WAKE_IDOL } from "./shared/blocks.js";
 import { planAmberwork } from "./shared/amberwork.js";
+import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
@@ -81,6 +82,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "roused", title: "What Sleeps in Basalt", description: "Feed amber to a wake idol", item: "*roused", icon: "wake_idol" },
   { id: "stonefall", title: "Stonefall", description: "Bring a stonewake down and take its heart", item: "wakeheart" },
   { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
+  { id: "sign", title: "Wayside Words", description: "Plant a signpost and write on it", item: "*sign", icon: "signpost" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
@@ -107,6 +109,7 @@ export interface CraftlandsGame {
   press(action: Action): void;
   clickSlot(container: SlotContainer, index: number, button: "left" | "right", shift: boolean): void;
   fillRecipe(index: number, all?: boolean): boolean;
+  writeSign(text: string): boolean;
   /** Makes one of the open peddler's swaps (as many times as the pack covers with `all`); false if it cannot be made. */
   trade(index: number, all?: boolean): boolean;
   command(text: string): void;
@@ -236,6 +239,7 @@ type SaveShape = Readonly<{
   readonly kegs?: SaveValue;
   readonly plates?: SaveValue;
   readonly effects?: SaveValue;
+  readonly signs?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -301,6 +305,10 @@ class Game implements CraftlandsGame {
   private bobber: Bobber | null = null;
   private kegs: Keg[] = [];
   private boulders: Boulder[] = [];
+  /** What is written on each signpost, keyed by its cell. */
+  private readonly signs = new Map<string, { x: number; y: number; z: number; lines: string[] }>();
+  /** The signpost the sign screen is writing on. */
+  private writingAt: { x: number; y: number; z: number } | null = null;
   /** Tonic effects at work, with the ticks each has left. */
   private readonly effects = new Map<EffectKind, number>();
   /** Ticks until the hearthstone will answer again. */
@@ -479,6 +487,7 @@ class Game implements CraftlandsGame {
       kegs: this.kegs.map((keg) => [keg.position.x, keg.position.y, keg.position.z, keg.fuse]),
       plates: [...this.plates.values()].map((plate) => [plate.x, plate.y, plate.z]),
       effects: [...this.effects].map(([kind, ticks]) => [kind, ticks]),
+      signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => [sign.x, sign.y, sign.z, sign.lines.join("\n")]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
@@ -533,6 +542,12 @@ class Game implements CraftlandsGame {
     this.bobber = null;
     this.kegs = [];
     this.skiffs = [];
+    this.signs.clear();
+    if (Array.isArray(data.signs)) for (const entry of data.signs) {
+      if (!Array.isArray(entry) || entry.length !== 4 || typeof entry[3] !== "string" || ![entry[0], entry[1], entry[2]].every((value) => typeof value === "number" && Number.isInteger(value))) continue;
+      const lines = tidySignText(entry[3]);
+      if (lines.length > 0 && this.signs.size < 4096) this.signs.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, lines });
+    }
     this.effects.clear();
     if (Array.isArray(data.effects)) for (const entry of data.effects) {
       if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[1] !== "number" || !EFFECT_KINDS.includes(entry[0] as EffectKind)) continue;
@@ -607,6 +622,8 @@ class Game implements CraftlandsGame {
     this.kegs = [];
     this.boulders = [];
     this.effects.clear();
+    this.signs.clear();
+    this.writingAt = null;
     this.hearthTicks = 0;
     this.plates.clear();
     this.amberDirty.clear();
@@ -843,6 +860,7 @@ class Game implements CraftlandsGame {
     this.stepKegs(tick);
     this.stepBoulders(tick);
     this.stepEffects(tick);
+    if (tick % 40 === 0 && this.signs.size > 0) this.pruneSigns();
     if (this.hearthTicks > 0) this.hearthTicks -= 1;
     if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
     // The wares fold away if the peddler is lost sight of or left behind.
@@ -875,6 +893,7 @@ class Game implements CraftlandsGame {
     for (let index = 0; index < 9; index += 1) { const slot = this.craft.get(index); if (slot !== null) { const leftover = this.inventory.add(slot.key, slot.count, HOTBAR, slot.damage); if (leftover > 0) this.spawnItem(slot.key, leftover, slot.damage, this.eyePosition(), this.player.yaw, 3); this.craft.set(index, null); } }
     if (this.cursor !== null) { const leftover = this.inventory.add(this.cursor.key, this.cursor.count, HOTBAR, this.cursor.damage); if (leftover > 0) this.spawnItem(this.cursor.key, leftover, this.cursor.damage, this.eyePosition(), this.player.yaw, 3); this.cursor = null; }
     this.craftResult = null;
+    this.writingAt = null;
     this.emit("screen-closed", this.screen);
     this.screen = "none";
     this.furnacePos = null;
@@ -1170,6 +1189,43 @@ class Game implements CraftlandsGame {
     }
   }
 
+  private openSign(x: number, y: number, z: number): void {
+    this.openScreen("sign");
+    this.writingAt = { x, y, z };
+  }
+
+  /** Sets down what the open signpost says and closes the sign screen. */
+  writeSign(text: string): boolean {
+    const at = this.writingAt;
+    if (this.isDisposed || this.phase !== "playing" || this.screen !== "sign" || at === null) return false;
+    const lines = tidySignText(text);
+    const key = `${at.x},${at.y},${at.z}`;
+    if (this.world.definition(at.x, at.y, at.z).shape === "sign") {
+      if (lines.length === 0) this.signs.delete(key); else { this.signs.set(key, { ...at, lines }); this.pendingObtained.add("*sign"); }
+      this.dirtySinceSave = true;
+      this.emit("sign-written", key, lines.length);
+    }
+    this.closeScreen();
+    return true;
+  }
+
+  /** Writing goes with its board: a signpost that is gone takes its words with it. */
+  private pruneSigns(): void {
+    for (const [key, sign] of this.signs) if (this.world.isLoaded(sign.x, sign.z) && this.world.definition(sign.x, sign.y, sign.z).shape !== "sign") this.signs.delete(key);
+  }
+
+  private signViews(): CraftlandsSnapshot["signs"] {
+    const { x, y, z } = this.player.position;
+    const views: { x: number; y: number; z: number; turned: boolean; lines: readonly string[] }[] = [];
+    for (const sign of this.signs.values()) {
+      if (Math.abs(sign.x + 0.5 - x) > SIGN_READ_RANGE || Math.abs(sign.z + 0.5 - z) > SIGN_READ_RANGE || Math.abs(sign.y - y) > SIGN_READ_RANGE) continue;
+      const definition = this.world.definition(sign.x, sign.y, sign.z);
+      if (definition.shape !== "sign") continue;
+      views.push(Object.freeze({ x: sign.x, y: sign.y, z: sign.z, turned: definition.facing === 1, lines: Object.freeze([...sign.lines]) }));
+    }
+    return Object.freeze(views);
+  }
+
   /** Runs down the tonics at work; mending closes a wound every so often while it lasts. */
   private stepEffects(tick: number): void {
     if (this.effects.size === 0) return;
@@ -1407,6 +1463,7 @@ class Game implements CraftlandsGame {
         const targeted = blockByKey(target.blockKey);
         if (targeted?.shape === "door") { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
         if (targeted?.amber === "lever") { this.throwLever(target.x, target.y, target.z, targeted); return; }
+        if (targeted?.shape === "sign") { this.openSign(target.x, target.y, target.z); return; }
         if (blockId === DEWBERRY_BUSH_RIPE) {
           this.world.set(target.x, target.y, target.z, DEWBERRY_BUSH);
           this.spawnItem("dewberries", 1 + Math.floor(hash3(target.x, target.y, target.z, tick) * 3), 0, vec3(target.x + 0.5, target.y + 0.6, target.z + 0.5), this.player.yaw + Math.PI, 0.5);
@@ -1657,6 +1714,8 @@ class Game implements CraftlandsGame {
       case "crop": if (below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
       case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK))) { blocked(); return; } break;
       case "lantern": if (!below.solid) { blocked(); return; } break;
+      // A signpost's board faces whoever plants it.
+      case "sign": { if (!isFullCube(below)) { blocked(); return; } definition = blockById(base.id + (facingFromYaw(this.player.yaw) % 2)); break; }
       case "torch": if (!isFullCube(below) && !(target.normal.y === 0 && targetDefinition !== undefined && isFullCube(targetDefinition))) { blocked(); return; } break;
       default: break;
     }
@@ -1673,6 +1732,8 @@ class Game implements CraftlandsGame {
     // A chest set down by hand starts empty, even where a landmark's cache once stood.
     if (definition.id === CHEST) this.world.blockEntities.set(`${x},${y},${z}`, { kind: "chest", slots: new Array<null>(27).fill(null) });
     if (definition.shape === "door") { this.world.set(x, y + 1, z, definition.id + 8); this.pendingObtained.add("*door"); }
+    // A fresh signpost is blank, and asks at once what it should say.
+    if (definition.shape === "sign") { this.signs.delete(`${x},${y},${z}`); this.openSign(x, y, z); }
     this.stats.placed += 1;
     this.dirtySinceSave = true;
     this.swing = 1;
@@ -1839,7 +1900,7 @@ class Game implements CraftlandsGame {
     const target = this.target;
     if (target === null || this.player.sneaking) return false;
     const definition = blockByKey(target.blockKey);
-    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || definition.shape === "door" || definition.amber === "lever");
+    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || definition.shape === "door" || definition.shape === "sign" || definition.amber === "lever");
   }
 
   /** Looses the drawn quill: the longer the draw, the faster and harder it flies. */
@@ -1885,6 +1946,7 @@ class Game implements CraftlandsGame {
       if (block.id === BED) return say("Rest");
       if (block.shape === "door") return say(block.open ? "Close the door" : "Open the door");
       if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
+      if (block.shape === "sign") return say("Write on the signpost");
       if (block.id === WAKE_IDOL) return say(item?.key === "amber_shard" ? "Feed it amber" : "It hungers for amber");
       if (block.id === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) return say("Light the fuse");
       if (block.id === WHETSTONE) {
@@ -2471,6 +2533,7 @@ class Game implements CraftlandsGame {
       }
       case "ladder": { const [dx, dz] = FACING_OFFSET[definition.facing]!; if (!isFullCube(this.world.definition(x + dx, y, z + dz))) this.pop(x, y, z, definition); return; }
       case "bush": case "lantern": if (!this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition); return;
+      case "sign": if (!isFullCube(this.world.definition(x, y - 1, z))) this.pop(x, y, z, definition); return;
       default: break;
     }
     // Thread and tread plates lie on a floor and come up when it goes.
@@ -2649,7 +2712,7 @@ class Game implements CraftlandsGame {
   }
 
   clickSlot(container: SlotContainer, index: number, button: "left" | "right", shift: boolean): void {
-    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat") return;
+    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign") return;
     const furnace = this.currentFurnace();
     const furnaceContainer = (name: "input" | "fuel" | "output"): Container => { const c = new Container(1); if (furnace !== null && furnace[name] !== null) c.set(0, stack(furnace[name]!.key, furnace[name]!.count, furnace[name]!.damage)); return c; };
     const writeFurnace = (name: "input" | "fuel" | "output", c: Container): void => { if (furnace === null) return; const slot = c.get(0); furnace[name] = slot === null ? null : { key: slot.key, count: slot.count, damage: slot.damage }; this.dirtySinceSave = true; };
@@ -2928,6 +2991,8 @@ class Game implements CraftlandsGame {
       kegs: Object.freeze(this.kegs.map((keg) => Object.freeze({ id: keg.id, position: keg.position, fuse: keg.fuse }))),
       boulders: Object.freeze(this.boulders.map((boulder) => Object.freeze({ id: boulder.id, position: boulder.position }))),
       boss: this.bossView(),
+      signs: this.signViews(),
+      writing: this.writingAt === null ? null : Object.freeze({ ...this.writingAt, lines: Object.freeze([...(this.signs.get(`${this.writingAt.x},${this.writingAt.y},${this.writingAt.z}`)?.lines ?? [])]) }),
       effects: Object.freeze([...this.effects].map(([kind, ticks]) => Object.freeze({ kind, name: EFFECTS[kind].name, ticks, total: EFFECTS[kind].ticks }))),
       barter: (() => {
         const post = this.barterPost();

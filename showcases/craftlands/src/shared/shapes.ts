@@ -63,6 +63,12 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
     case "door": return freeze([doorPanel(definition)]);
     case "fence": return freeze(fenceBoxes(mask, purpose === "collide"));
     case "ladder": return freeze([edgePanel(definition.facing, purpose === "render" ? P : 2 * P)]);
+    case "sign": {
+      // A post with a board across its head; the board runs east–west unless the signpost was turned.
+      const board: Box = definition.facing === 0 ? [P, 8 * P, 7 * P, 15 * P, 1, 9 * P] : [7 * P, 8 * P, P, 9 * P, 1, 15 * P];
+      if (purpose !== "render") return freeze([definition.facing === 0 ? [P, 0, 6 * P, 15 * P, 1, 10 * P] : [6 * P, 0, P, 10 * P, 1, 15 * P]]);
+      return freeze([[7 * P, 0, 7 * P, 9 * P, 8 * P, 9 * P], board]);
+    }
     case "bush": return freeze([[2 * P, 0, 2 * P, 14 * P, 12 * P, 14 * P]]);
     case "lantern": return purpose === "render" ? freeze([[5 * P, 0, 5 * P, 11 * P, 8 * P, 11 * P], [7 * P, 8 * P, 7 * P, 9 * P, 10 * P, 9 * P]]) : freeze([[5 * P, 0, 5 * P, 11 * P, 10 * P, 11 * P]]);
     case "crop": return freeze([[0, 0, 0, 1, (4 + definition.stage * 3) * P, 1]]);
