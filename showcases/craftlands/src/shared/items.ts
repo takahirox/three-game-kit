@@ -5,7 +5,7 @@ export const ITEM_TILE = Object.freeze({
   stick: 64, coal: 65, charcoal: 66, ironIngot: 67, goldIngot: 68, diamond: 69, apple: 70, bread: 71, rawShank: 72, cookedShank: 73, rawHaunch: 74, cookedHaunch: 75, rawRib: 76, cookedRib: 77, amberShard: 78, snowball: 79,
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
-  woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122,
+  woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -46,6 +46,7 @@ const TOOL_DAMAGE: Readonly<Record<Exclude<ToolType, "none">, readonly number[]>
   shovel: [0, 2.5, 3.5, 4.5, 5.5],
   sword: [0, 4, 5, 6, 7],
   hoe: [0, 1, 1, 1, 1],
+  bow: [0, 1, 1, 1, 1],
 });
 
 function material(key: string, name: string, tile: number, color: number, extra: Partial<Pick<ItemDefinition, "fuel" | "maxStack">> = {}): ItemDefinition {
@@ -101,6 +102,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("amber_shard", "Amber Shard", ITEM_TILE.amberShard, 0xf2a93a),
   material("feather", "Feather", ITEM_TILE.feather, 0xf2f2f2),
   material("flint", "Flint", ITEM_TILE.flint, 0x4a4a4a),
+  Object.freeze({ key: "thornbow", name: "Thornbow", kind: "tool", maxStack: 1, block: null, tool: Object.freeze({ type: "bow", tier: 1, durability: 192, attackDamage: 1 }), food: null, tile: ITEM_TILE.thornbow, color: 0x9a7b4f, fuel: 0 }) as ItemDefinition,
   material("bucket", "Bucket", ITEM_TILE.bucket, 0xb0b0b0, { maxStack: 16 }),
   material("water_bucket", "Water Bucket", ITEM_TILE.waterBucket, 0x3f76e4, { maxStack: 1 }),
   material("lava_bucket", "Lava Bucket", ITEM_TILE.lavaBucket, 0xd96a1c, { maxStack: 1, fuel: 100 }),

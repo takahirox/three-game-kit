@@ -101,6 +101,8 @@ export interface CraftlandsSnapshot {
   readonly perspective: number;
   readonly debug: boolean;
   readonly hudHidden: boolean;
+  /** How far the thornbow is drawn, 0 (slack) to 1 (full). */
+  readonly bowDraw: number;
   readonly timeOfDay: number;
   /** `rain` eases 0…1 as a shower rolls in; `exposed` is whether the eye is under open sky; frozen biomes snow and dunes stay dry. */
   readonly weather: Readonly<{ readonly kind: WeatherKind; readonly rain: number; readonly exposed: boolean; readonly snowing: boolean; readonly dry: boolean }>;
@@ -146,6 +148,10 @@ export const TUNING = Object.freeze({
   /** Ticks between flow steps: water runs about five blocks a second, lava creeps. */
   waterFlowTicks: 12,
   lavaFlowTicks: 45,
+  /** Ticks to draw the thornbow fully; a loosed quill flies between the slack and full speeds. */
+  bowDrawTicks: 48,
+  bowSlackSpeed: 13,
+  bowFullSpeed: 34,
   ladderSpeed: 2.4,
   /** Chance per random tick that sungrain advances a stage, on watered and on dry soil. */
   cropGrowthWet: 0.22,

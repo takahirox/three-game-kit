@@ -900,7 +900,7 @@ class Renderer implements CraftlandsRenderer {
       this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast;
       this.updatePrecipitation(snapshot.weather.rain, underwater);
       const speed = Math.hypot(snapshot.player.velocity.x, snapshot.player.velocity.z);
-      const targetFov = this.baseFov + (snapshot.player.sprinting ? this.baseFov * 0.14 : 0) + (snapshot.player.flying ? 6 : 0) + (underwater ? -6 : 0);
+      const targetFov = this.baseFov + (snapshot.player.sprinting ? this.baseFov * 0.14 : 0) + (snapshot.player.flying ? 6 : 0) + (underwater ? -6 : 0) - snapshot.bowDraw * 9;
       this.fov = this.testMode ? targetFov : this.fov + (targetFov - this.fov) * 0.15;
       if (Math.abs(this.camera.fov - this.fov) > 0.01) { this.camera.fov = this.fov; this.camera.updateProjectionMatrix(); this.handCamera.fov = this.fov; this.handCamera.updateProjectionMatrix(); }
       this.bob += Math.min(1, speed / TUNING.walkSpeed) * (snapshot.player.grounded ? 0.2 : 0.04);
@@ -940,8 +940,10 @@ class Renderer implements CraftlandsRenderer {
       }
       this.handBlock.position.set(0.56 + bobX, -0.52 + bobY - swingAngle * 0.35 - eat, -0.9 - swingAngle * 0.1);
       this.handBlock.rotation.set(0.1 - swingAngle * 0.9, -0.6 - swingAngle * 0.4, 0.05);
-      this.handItem.position.set(0.62 + bobX, -0.5 + bobY - swingAngle * 0.3 - eat, -0.95 - swingAngle * 0.15);
-      this.handItem.rotation.set(-0.25 - swingAngle * 1.2, -0.45 - swingAngle * 0.5, 0.35);
+      // A drawn bow comes up toward the eye line and tips upright.
+      const draw = snapshot.bowDraw;
+      this.handItem.position.set(0.62 + bobX - draw * 0.27, -0.5 + bobY - swingAngle * 0.3 - eat + draw * 0.2, -0.95 - swingAngle * 0.15 + draw * 0.14);
+      this.handItem.rotation.set(-0.25 - swingAngle * 1.2 + draw * 0.2, -0.45 - swingAngle * 0.5 + draw * 0.3, 0.35 - draw * 0.5);
       this.handArm.position.set(0.72 + bobX, -0.78 + bobY - swingAngle * 0.35, -0.8 - swingAngle * 0.2);
       this.handArm.rotation.set(-0.75 - swingAngle * 1.1, -0.2 - swingAngle * 0.4, 0.35);
       this.handVisible = snapshot.phase === "playing" && !snapshot.thirdPerson && !snapshot.hudHidden;

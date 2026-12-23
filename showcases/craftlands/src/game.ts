@@ -146,7 +146,7 @@ function clampUnit(value: number): number {
 }
 
 interface ItemEntity { id: number; key: string; count: number; damage: number; position: Vec3; velocity: Vec3; age: number; pickupDelay: number; }
-interface Quill { id: number; position: Vec3; velocity: Vec3; age: number; stuck: boolean; }
+interface Quill { id: number; position: Vec3; velocity: Vec3; age: number; stuck: boolean; /** Loosed by the wayfarer: harms creatures and can be picked up again. */ mine: boolean; damage: number; }
 interface XpOrb { id: number; position: Vec3; velocity: Vec3; value: number; age: number; }
 
 interface Player {
@@ -1003,6 +1003,19 @@ class Game implements CraftlandsGame {
     const slot = this.heldStack();
     const item = itemByKey(slot?.key ?? "");
     if (this.held.use && item?.food !== null && item !== undefined && this.eating === 0 && this.player.hunger < TUNING.maximumHunger && pressedUse) { this.eating = TUNING.eatTicks; this.emit("eating", item.key); return; }
+    // The thornbow draws while use is held and looses on release.
+    if (item?.key === "thornbow") {
+      if (this.drawTicks > 0) {
+        if (this.held.use) { this.drawTicks += 1; return; }
+        this.loose();
+        return;
+      }
+      if (pressedUse && !this.targetAnswersUse()) {
+        if (this.mode === "survival" && this.inventory.count("quill") === 0) this.emit("bow-empty");
+        else { this.drawTicks = 1; this.emit("bow-draw"); }
+        return;
+      }
+    } else this.drawTicks = 0;
     if (!pressedUse) return;
     if (item?.key === "bucket" && this.scoop()) return;
     const target = this.target;
@@ -1314,7 +1327,7 @@ class Game implements CraftlandsGame {
       } else if (event.kind === "explosion") {
         this.explode(event.x, event.y, event.z, event.radius, tick);
       } else if (event.kind === "shoot") {
-        this.quills.push({ id: this.nextEntityId++, position: vec3(event.x, event.y, event.z), velocity: vec3(event.vx, event.vy, event.vz), age: 0, stuck: false });
+        this.quills.push({ id: this.nextEntityId++, position: vec3(event.x, event.y, event.z), velocity: vec3(event.vx, event.vy, event.vz), age: 0, stuck: false, mine: false, damage: 2 });
         if (this.quills.length > 64) this.quills.shift();
         this.emit("quill-shot", String(event.mobId));
       } else if (event.kind === "mob-spawned") {
@@ -1323,13 +1336,80 @@ class Game implements CraftlandsGame {
     }
   }
 
+  /**
+   * One tick of flight for a quill the wayfarer loosed, in short sub-steps so a fast shot cannot skip
+   * through a small creature. Returns false once it is spent on a hit.
+   */
+  private flyQuill(quill: Quill, tick: number): boolean {
+    const speed = Math.hypot(quill.velocity.x, quill.velocity.y, quill.velocity.z);
+    const steps = Math.max(1, Math.ceil(speed * DT / 0.2));
+    const dt = DT / steps;
+    for (let step = 0; step < steps; step += 1) {
+      const vy = quill.velocity.y - TUNING.gravity * 0.6 * dt;
+      const next = vec3(quill.position.x + quill.velocity.x * dt, quill.position.y + vy * dt, quill.position.z + quill.velocity.z * dt);
+      if (this.world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) { quill.stuck = true; quill.velocity = vec3(0, 0, 0); this.emit("quill-hit", "block"); return true; }
+      for (const mob of this.mobs) {
+        if (mob.deadTicks > 0) continue;
+        const definition = MOB_DEFINITIONS[mob.kind];
+        const reach = definition.halfWidth + 0.12;
+        if (Math.abs(next.x - mob.position.x) > reach || Math.abs(next.z - mob.position.z) > reach || next.y < mob.position.y - 0.1 || next.y > mob.position.y + definition.height + 0.1) continue;
+        damageMob(mob, quill.damage, next.x - quill.velocity.x, next.z - quill.velocity.z, 0.5);
+        this.renderer?.emitDebris(vec3(next.x, next.y, next.z), 0xc0392b, 6, tick);
+        this.emit("quill-hit", mob.kind, quill.damage);
+        this.emit("mob-hurt", mob.kind, mob.id);
+        return false;
+      }
+      quill.position = next;
+      quill.velocity = vec3(quill.velocity.x * 0.999, vy, quill.velocity.z * 0.999);
+    }
+    return true;
+  }
+
+  /** Ticks the thornbow has been held drawn; 0 while slack. */
+  private drawTicks = 0;
+
+  /** True when the block under the crosshair answers a use press itself, so the bow stays slack. */
+  private targetAnswersUse(): boolean {
+    const target = this.target;
+    if (target === null || this.player.sneaking) return false;
+    const definition = blockByKey(target.blockKey);
+    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || definition.shape === "door");
+  }
+
+  /** Looses the drawn quill: the longer the draw, the faster and harder it flies. */
+  private loose(): void {
+    const charge = Math.max(0.15, Math.min(1, this.drawTicks / TUNING.bowDrawTicks));
+    this.drawTicks = 0;
+    if (this.mode === "survival") {
+      const slot = this.inventory.slots.findIndex((value) => value !== null && value.key === "quill");
+      if (slot < 0) { this.emit("bow-empty"); return; }
+      this.inventory.take(slot, 1);
+      this.inventory.set(this.selectedSlot, wearTool(this.heldStack()));
+    }
+    const eye = this.eyePosition();
+    const direction = this.viewDirection();
+    const speed = TUNING.bowSlackSpeed + (TUNING.bowFullSpeed - TUNING.bowSlackSpeed) * charge;
+    this.quills.push({ id: this.nextEntityId++, position: vec3(eye.x + direction.x * 0.4, eye.y - 0.12 + direction.y * 0.4, eye.z + direction.z * 0.4), velocity: vec3(direction.x * speed, direction.y * speed, direction.z * speed), age: 0, stuck: false, mine: true, damage: Math.round(2 + 7 * charge) });
+    if (this.quills.length > 64) this.quills.shift();
+    this.swing = 1;
+    this.addExhaustion(0.05);
+    this.dirtySinceSave = true;
+    this.emit("bow-shot", "quill", Math.round(charge * 100));
+  }
+
   private stepQuills(tick: number): void {
     const player = this.player;
     const survivors: Quill[] = [];
     for (const quill of this.quills) {
       quill.age += 1;
-      if (quill.age > 60 * 20) continue;
-      if (quill.stuck) { survivors.push(quill); continue; }
+      if (quill.age > 60 * (quill.mine ? 90 : 20)) continue;
+      if (quill.stuck) {
+        // The wayfarer's own quills wait where they landed to be gathered up again.
+        if (quill.mine && this.phase === "playing" && quill.age > 30 && Math.hypot(quill.position.x - player.position.x, quill.position.y - player.position.y - 0.8, quill.position.z - player.position.z) < 1.4 && this.inventory.add("quill", 1, HOTBAR) === 0) { this.emit("item-collected", "quill", 1); continue; }
+        survivors.push(quill);
+        continue;
+      }
+      if (quill.mine) { if (this.flyQuill(quill, tick)) survivors.push(quill); continue; }
       const vy = quill.velocity.y - TUNING.gravity * 0.6 * DT;
       const next = vec3(quill.position.x + quill.velocity.x * DT, quill.position.y + vy * DT, quill.position.z + quill.velocity.z * DT);
       if (this.world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) { quill.stuck = true; quill.velocity = vec3(0, 0, 0); this.emit("quill-hit", "block"); survivors.push(quill); continue; }
@@ -2036,6 +2116,7 @@ class Game implements CraftlandsGame {
       debug: this.debugOverlay,
       hudHidden: this.hudHidden,
       timeOfDay: this.timeTicks / DAY_TICKS,
+      bowDraw: Math.min(1, this.drawTicks / TUNING.bowDrawTicks),
       weather: this.weatherSnapshot(),
       daylight: this.daylight(),
       day: Math.floor(this.playTicks / DAY_TICKS) + 1,

@@ -470,6 +470,58 @@ test("Craftlands liquids: flows thin out, dry up, well up and set", async ({ pag
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands thornbow: draw, loose, strike and gather the quill", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const events = () => page.evaluate(() => game().events().map(({ kind, subject }) => `${kind}:${subject ?? ""}`));
+  // Aim at the nearest creature of a kind, leading a little for the quill's drop.
+  const aim = (kind: string) => page.evaluate((kind) => {
+    const snapshot = game().snapshot();
+    const eye = { x: snapshot.player.position.x, y: snapshot.player.position.y + 1.62, z: snapshot.player.position.z };
+    const mob = snapshot.mobs.filter((candidate) => candidate.kind === kind).sort((a, b) => Math.hypot(a.position.x - eye.x, a.position.z - eye.z) - Math.hypot(b.position.x - eye.x, b.position.z - eye.z))[0]!;
+    const dx = mob.position.x - eye.x; const dy = mob.position.y + 0.55 - eye.y; const dz = mob.position.z - eye.z;
+    game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+    return { id: mob.id, health: mob.health, distance: Math.hypot(dx, dz) };
+  }, kind);
+
+  // A level stone floor at noon, with one mossback summoned four blocks ahead.
+  await page.evaluate(() => { game().loadScenario("basin"); game().command("/time set noon"); game().setLook(0, 0); game().advance(0.1); game().command("/spawn mossback"); game().give("thornbow", 1); game().give("quill", 3); game().advance(0.2); const slot = game().snapshot().inventory.findIndex((x) => x?.key === "thornbow"); game().press(`select-${slot + 1}` as never); game().advance(0.05); });
+  const before = await aim("mossback");
+  expect(before.distance).toBeLessThan(8);
+  // Holding use draws the bow; nothing flies until it is let go.
+  const drawn = await page.evaluate(() => { game().setHeld({ use: true }); game().advance(0.5); const half = game().snapshot().bowDraw; game().advance(0.6); return { half, full: game().snapshot().bowDraw, quills: game().snapshot().quills.length }; });
+  expect(drawn.half).toBeGreaterThan(0.4);
+  expect(drawn.half).toBeLessThan(1);
+  expect(drawn).toMatchObject({ full: 1, quills: 0 });
+  await aim("mossback");
+  const loosed = await page.evaluate(() => { game().setHeld({ use: false }); game().advance(1 / 60); const flying = game().snapshot().quills.length; game().advance(0.6); return { flying, draw: game().snapshot().bowDraw, inventory: game().inspectInventory() }; });
+  expect(loosed).toMatchObject({ flying: 1, draw: 0 });
+  expect(loosed.inventory["quill"]).toBe(2);
+  expect(await events()).toEqual(expect.arrayContaining(["bow-draw:", "bow-shot:quill", "quill-hit:mossback"]));
+  const after = await page.evaluate((id) => game().snapshot().mobs.find((mob) => mob.id === id)?.health ?? 0, before.id);
+  expect(after).toBeLessThan(before.health);
+
+  // --- A quill shot into the ground stays there until the wayfarer walks over it ---
+  await page.evaluate(() => { game().setLook(0, -1.2); game().setHeld({ use: true }); game().advance(0.3); game().setHeld({ use: false }); game().advance(0.4); });
+  expect(await page.evaluate(() => game().snapshot().quills.filter((quill) => quill.stuck).length)).toBe(1);
+  expect(await page.evaluate(() => game().inspectInventory()["quill"])).toBe(1);
+  await page.evaluate(() => game().advance(0.6));
+  expect(await page.evaluate(() => ({ quills: game().snapshot().quills.length, held: game().inspectInventory()["quill"] }))).toEqual({ quills: 0, held: 2 });
+
+  // --- With no quills left the string only clicks ---
+  await page.evaluate(() => { for (let shot = 0; shot < 2; shot += 1) { game().setLook(Math.PI, 0.5); game().setHeld({ use: true }); game().advance(0.3); game().setHeld({ use: false }); game().advance(0.2); } });
+  expect(await page.evaluate(() => game().inspectInventory()["quill"] ?? 0)).toBe(0);
+  await page.evaluate(() => { game().setHeld({ use: true }); game().advance(0.3); game().setHeld({ use: false }); game().advance(0.1); });
+  expect(await events()).toContain("bow-empty:");
+  expect(await page.evaluate(() => game().snapshot().bowDraw)).toBe(0);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands streams chunks through meshing workers outside test mode", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
