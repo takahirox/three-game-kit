@@ -59,7 +59,7 @@ const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
 });
 const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
-const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch", delving: "track" });
+const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch", delving: "track", court: "wellstone", spire: "dusk_bricks" });
 
 export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string; icon?: string }>[] = Object.freeze([
   // In the order a new wayfarer is nudged through them; the HUD shows the first one still open as the next goal.
@@ -3177,10 +3177,10 @@ class Game implements CraftlandsGame {
     if (this.lastFall !== null && this.phase === "playing" && Math.hypot(this.lastFall.x - position.x, this.lastFall.z - position.z) < 3 && Math.abs(this.lastFall.y - position.y) < 6) { this.lastFall = null; this.dirtySinceSave = true; }
     if (this.lastFall !== null && (realmAt(this.lastFall.z) === "gloam") === gloam) marks.push({ id: "fall", kind: "fall", name: "Where you fell", icon: "", x: this.lastFall.x, z: this.lastFall.z });
     const found: { mark: Waymark; distance: number }[] = [];
-    for (const key of gloam ? [] : this.discovered) {
+    for (const key of this.discovered) {
       const [cellX, cellZ] = key.split(",").map(Number);
       const structure = Number.isSafeInteger(cellX) && Number.isSafeInteger(cellZ) ? this.world.generator.structureInCell(cellX!, cellZ!) : null;
-      if (structure === null) continue;
+      if (structure === null || (realmAt(structure.z) === "gloam") !== gloam) continue;
       const distance = Math.hypot(structure.x + 0.5 - position.x, structure.z + 0.5 - position.z);
       if (distance < 640) found.push({ mark: { id: key, kind: structure.kind, name: structure.name, icon: LANDMARK_ICON[structure.kind], x: structure.x + 0.5, z: structure.z + 0.5 }, distance });
     }

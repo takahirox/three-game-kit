@@ -132,8 +132,6 @@ export class TerrainGenerator {
     const key = `${cellX},${cellZ}`;
     const cached = this.structures.get(key);
     if (cached !== undefined) return cached;
-    // The waking world's landmarks stay in the waking world.
-    if (realmAt((cellZ + 0.5) * STRUCTURE_CELL) === "gloam") { this.structures.set(key, null); return null; }
     const structure = planStructure(this.seed, cellX, cellZ, (x, z) => this.column(x, z), SEA_LEVEL, HEIGHT);
     this.structures.set(key, structure);
     return structure;
@@ -283,6 +281,18 @@ export class TerrainGenerator {
       const trunk = this.glowboughAt(x, z);
       if (trunk > 0) stampTree("glow", trunk, seed + 733, x, this.column(x, z).height, z, (px, py, pz, id, onlyAir) => { put(px, py, pz, id, onlyAir); return true; });
     }
+    // Landmarks whose footprint reaches into this chunk.
+    const seen = new Set<Structure>();
+    for (const [x, z] of [[x0, z0], [x0 + CHUNK - 1, z0], [x0, z0 + CHUNK - 1], [x0 + CHUNK - 1, z0 + CHUNK - 1]] as const) {
+      const structure = this.structureAt(x, z);
+      if (structure === null || seen.has(structure)) continue;
+      seen.add(structure);
+      if (structure.x + structure.radius < x0 || structure.x - structure.radius >= x0 + CHUNK || structure.z + structure.radius < z0 || structure.z - structure.radius >= z0 + CHUNK) continue;
+      stampStructure(structure, seed, BIOME.gloam, (px, pz) => this.column(px, pz).height, (px, py, pz, id) => {
+        const lx = px - x0; const lz = pz - z0;
+        if (lx >= 0 && lz >= 0 && lx < CHUNK && lz < CHUNK && py >= 0 && py < HEIGHT) blocks[chunkIndex(lx, py, lz)] = id;
+      });
+    }
   }
 
   /** The trunk height of the glowbough rooted on a Gloam column, or 0 where none stands. */
@@ -293,6 +303,8 @@ export class TerrainGenerator {
     if (height + 12 >= HEIGHT) return 0;
     const isle = gloamIsle(this.seed, x, z, 1) ?? gloamIsle(this.seed, x, z, 0);
     if (isle === null || isle.inland < 0.35) return 0;
+    const structure = this.structureAt(x, z);
+    if (structure !== null && structureCovers(structure, x, z, 3)) return 0;
     // Keep crowns apart: the first of two close neighbours stands, the other gives way.
     for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 0; dz += 1) if ((dz < 0 || dx < 0) && sown(x + dx, z + dz)) return 0;
     return 5 + Math.floor(hash2(x, z, this.seed + 732) * 3);

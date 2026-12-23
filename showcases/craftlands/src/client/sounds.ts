@@ -181,6 +181,50 @@ export function synthesiseMusic(context: AudioContext, seed = 5): AudioBuffer {
   return buffer;
 }
 
+/**
+ * The Gloam's music: slow glass bells in a low minor mode over a drone that swells and ebbs, with a long way
+ * between one note and the next. It fades to nothing at both ends so the loop has no seam.
+ */
+export function synthesiseGloamMusic(context: AudioContext, seed = 23): AudioBuffer {
+  const sampleRate = context.sampleRate;
+  const seconds = 64;
+  const buffer = context.createBuffer(2, seconds * sampleRate, sampleRate);
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  const random = mulberry(seed);
+  // D, F, G, A, C over two octaves, with the E above for the odd lift.
+  const scale = [146.83, 174.61, 196.0, 220.0, 261.63, 293.66, 329.63, 349.23, 392.0, 440.0];
+  for (let i = 0; i < buffer.length; i += 1) {
+    const t = i / sampleRate;
+    const edge = Math.min(1, t / 6, (seconds - t) / 6);
+    const swell = 0.6 + 0.4 * Math.sin(2 * Math.PI * t / 16);
+    const drone = (Math.sin(2 * Math.PI * 73.42 * t) + 0.6 * Math.sin(2 * Math.PI * 110.0 * t + Math.sin(2 * Math.PI * t / 9) * 0.6) + 0.25 * Math.sin(2 * Math.PI * 146.83 * t)) * 0.03 * edge * swell;
+    left[i] = drone;
+    right[i] = drone;
+  }
+  let t = 2;
+  while (t < seconds - 9) {
+    const note = scale[Math.floor(random() * scale.length)]!;
+    const pair = random() < 0.3;
+    const pan = random() * 1.2 - 0.6;
+    const notes = pair ? [note, note * 1.5] : [note];
+    notes.forEach((frequency, voice) => {
+      const start = Math.floor((t + voice * 0.35) * sampleRate);
+      const end = Math.min(buffer.length, start + Math.floor(8 * sampleRate));
+      for (let i = start; i < end; i += 1) {
+        const local = (i - start) / sampleRate;
+        const envelope = Math.min(1, local / 0.008) * Math.exp(-local * 0.55);
+        // A bell rather than a string: the upper partials sit off the harmonic series and die sooner than the note.
+        const sample = (Math.sin(2 * Math.PI * frequency * local) + 0.4 * Math.sin(2 * Math.PI * frequency * 2.76 * local) * Math.exp(-local * 1.6) + 0.18 * Math.sin(2 * Math.PI * frequency * 5.4 * local) * Math.exp(-local * 3.2)) * envelope * 0.085 / notes.length;
+        left[i] = (left[i] ?? 0) + sample * (1 - pan * 0.5);
+        right[i] = (right[i] ?? 0) + sample * (1 + pan * 0.5);
+      }
+    });
+    t += 2.6 + random() * 4.2;
+  }
+  return buffer;
+}
+
 /** Renders every clip into an AudioBuffer of the given context. */
 export function synthesiseSoundBank(context: AudioContext): SoundBank {
   const sampleRate = context.sampleRate;

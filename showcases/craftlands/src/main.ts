@@ -5,7 +5,7 @@ import { createBrowserStorageSaveAdapter } from "@three-game-kit/client/genre";
 import type { HudState } from "@three-game-kit/shared/gameplay";
 import { createInMemorySaveAdapter, type SaveAdapter } from "@three-game-kit/shared/genre";
 import { createIconPainter, type IconPainter } from "./client/icons.js";
-import { synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
+import { synthesiseGloamMusic, synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
 import { type GamepadControls, installGamepadControls } from "./client/gamepad.js";
 import { EFFECTS, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { SIGN_LINES, SIGN_LINE_LENGTH } from "./shared/signs.js";
@@ -774,6 +774,7 @@ function createAudio(): AudioRuntime {
     const bank = synthesiseSoundBank(audioContext);
     for (const [id, buffer] of bank.buffers) runtime.registerClip(id, buffer);
     runtime.registerClip("music.calm", synthesiseMusic(audioContext));
+    runtime.registerClip("music.gloam", synthesiseGloamMusic(audioContext));
     clipCount = bank.buffers.size;
     return runtime;
   } catch {
@@ -784,10 +785,27 @@ function createAudio(): AudioRuntime {
 
 let musicVoice: { stop(): void; setVolume(volume: number): void; readonly stopped: boolean } | null = null;
 
+/** The piece that is playing, the one the wayfarer's realm calls for, and how far the playing one is faded up (0 to 1). */
+let musicPlaying = "music.calm";
+let musicWanted = "music.calm";
+let musicFade = 1;
+
 function startMusic(): void {
   if (audio === null || !audioUnlocked || clipCount === 0 || (musicVoice !== null && !musicVoice.stopped)) return;
-  const outcome = audio.playMusic("music.calm", { volume: 0.5 * soundVolume });
+  musicPlaying = musicWanted;
+  const outcome = audio.playMusic(musicPlaying, { volume: 0.5 * soundVolume * musicFade });
   musicVoice = outcome.ok ? outcome.value : null;
+}
+
+/** Each realm has its own music: crossing fades the one out over a second and a half, then brings the other in. */
+function updateMusic(realm: string, seconds: number): void {
+  musicWanted = realm === "gloam" ? "music.gloam" : "music.calm";
+  if (musicVoice !== null && musicVoice.stopped) startMusic();
+  if (musicVoice !== null && musicPlaying !== musicWanted) {
+    musicFade = Math.max(0, musicFade - seconds / 1.5);
+    if (musicFade === 0) { musicVoice.stop(); musicVoice = null; startMusic(); }
+  } else musicFade = Math.min(1, musicFade + seconds / 1.5);
+  musicVoice?.setVolume(0.5 * soundVolume * musicFade);
 }
 
 let rainVoice: { stop(): void; setVolume(volume: number): void; readonly stopped: boolean } | null = null;
@@ -1163,8 +1181,7 @@ function boot(): void {
     game.present(time);
     const snapshot = game.snapshot();
     updateListener(snapshot);
-    if (musicVoice !== null && musicVoice.stopped) startMusic();
-    musicVoice?.setVolume(0.5 * soundVolume);
+    updateMusic(snapshot.realm, seconds);
     updateRain(snapshot);
     updateAmbience(snapshot);
     statusElement.textContent = statusLine(snapshot);

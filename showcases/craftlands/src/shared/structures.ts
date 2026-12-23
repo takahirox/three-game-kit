@@ -4,11 +4,11 @@
  * runtime stamps identical blocks and rolls identical caches.
  */
 import {
-  AIR, AMBER_ORE, BED, CHEST, COAL_ORE, COBBLESTONE, COBBLESTONE_SLAB, COOKFIRE, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLASS_PANE, GLOWSTONE, GRASS, GRAVEL, IRON_ORE, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_GATE, OAK_HATCH, OAK_SLAB, PLANKS, RUG, SAND, SANDSTONE, SANDSTONE_SLAB, SIGNPOST, STONE, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, THATCH_SLAB, THATCH_STAIRS, TILLED_SOIL_WET, TRACK, WAKE_IDOL, WATER, WHETSTONE, WOOL,
+  AIR, AMBER_ORE, BED, CHEST, COAL_ORE, COBBLESTONE, COBBLESTONE_SLAB, COOKFIRE, CRAFTING_TABLE, DIRT, DUSKSTONE, DUSK_BRICKS, FURNACE, GLASS, GLASS_PANE, GLOAM_TURF, GLOWSTONE, GRASS, GRAVEL, IRON_ORE, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_GATE, OAK_HATCH, OAK_SLAB, PLANKS, RUG, SAND, SANDSTONE, SANDSTONE_SLAB, SIGNPOST, STARBLOOM, STONE, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, THATCH_SLAB, THATCH_STAIRS, TILLED_SOIL_WET, TRACK, WAKE_IDOL, WATER, WELLSTONE, WHETSTONE, WOOL,
 } from "./blocks.js";
 import { hash2, hash3 } from "./noise.js";
 
-export type StructureKind = "tower" | "camp" | "shrine" | "hut" | "stones" | "plot" | "hamlet" | "delving";
+export type StructureKind = "tower" | "camp" | "shrine" | "hut" | "stones" | "plot" | "hamlet" | "delving" | "court" | "spire";
 
 export interface Structure {
   readonly kind: StructureKind;
@@ -31,7 +31,7 @@ export const STRUCTURE_CELL = 72;
 const MARGIN = 8;
 
 const NAMES: Readonly<Record<StructureKind, string>> = Object.freeze({
-  tower: "Old Watchtower", camp: "Wayfarer Camp", shrine: "Dune Shrine", hut: "Trapper's Hut", stones: "Standing Stones", plot: "Overgrown Plot", hamlet: "Hamlet", delving: "Old Delving",
+  tower: "Old Watchtower", camp: "Wayfarer Camp", shrine: "Dune Shrine", hut: "Trapper's Hut", stones: "Standing Stones", plot: "Overgrown Plot", hamlet: "Hamlet", delving: "Old Delving", court: "Quiet Court", spire: "Lodestar Spire",
 });
 
 /** A delving's gallery runs this many blocks east and west of the foot of its shaft. */
@@ -61,16 +61,18 @@ function hamletName(seed: number, x: number, z: number): string {
   const tail = NAME_TAILS[Math.floor(hash2(x, z, seed + 247) * NAME_TAILS.length)]!;
   return `${head}${tail}`;
 }
-const RADIUS: Readonly<Record<StructureKind, number>> = Object.freeze({ tower: 2, camp: 3, shrine: 3, hut: 3, stones: 4, plot: 3, hamlet: 9, delving: DELVING_REACH + 1 });
+const RADIUS: Readonly<Record<StructureKind, number>> = Object.freeze({ tower: 2, camp: 3, shrine: 3, hut: 3, stones: 4, plot: 3, hamlet: 9, delving: DELVING_REACH + 1, court: 4, spire: 2 });
 const CHEST_OFFSET: Readonly<Record<StructureKind, readonly [number, number, number] | null>> = Object.freeze({
-  tower: [-1, 1, -1], camp: [2, 1, -2], shrine: [0, 2, 0], hut: [1, 1, -1], stones: [0, -1, 0], plot: null, hamlet: [-6, 1, -6], delving: [DELVING_REACH, 1, 0],
+  tower: [-1, 1, -1], camp: [2, 1, -2], shrine: [0, 2, 0], hut: [1, 1, -1], stones: [0, -1, 0], plot: null, hamlet: [-6, 1, -6], delving: [DELVING_REACH, 1, 0], court: [3, 1, -2], spire: [0, 1, -1],
 });
 
 /** The share of landmark cells that look for a hamlet site before anything else. */
 const HAMLET_CHANCE = 0.6;
 
 /** Biome ids as terrain.ts numbers them; kept local so this module stays free of a circular import. */
-const OCEAN = 0, BEACH = 1, PLAINS = 2, FOREST = 3, BIRCH = 4, DESERT = 5, SNOWY = 6, MOUNTAINS = 7, RIVER = 8;
+const OCEAN = 0, BEACH = 1, PLAINS = 2, FOREST = 3, BIRCH = 4, DESERT = 5, SNOWY = 6, MOUNTAINS = 7, RIVER = 8, GLOAM = 9;
+/** The share of the Gloam's cells that hold something built. */
+const GLOAM_CHANCE = 0.8;
 
 function kindFor(biome: number, roll: number): StructureKind | null {
   switch (biome) {
@@ -89,6 +91,25 @@ function kindFor(biome: number, roll: number): StructureKind | null {
  * wins. `column` is the terrain's height/biome lookup.
  */
 export function planStructure(seed: number, cellX: number, cellZ: number, column: (x: number, z: number) => Readonly<{ height: number; biome: number }>, seaLevel: number, maximumHeight: number): Structure | null {
+  // The Gloam keeps its own landmarks, on whichever isle is level enough to carry them.
+  if (column(cellX * STRUCTURE_CELL + STRUCTURE_CELL / 2, cellZ * STRUCTURE_CELL + STRUCTURE_CELL / 2).biome === GLOAM) {
+    if (hash2(cellX, cellZ, seed + 281) >= GLOAM_CHANCE) return null;
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const kind: StructureKind = hash3(cellX, attempt, cellZ, seed + 287) < 0.6 ? "court" : "spire";
+      const radius = RADIUS[kind];
+      const x = cellX * STRUCTURE_CELL + MARGIN + Math.floor(hash3(cellX, attempt, cellZ, seed + 283) * (STRUCTURE_CELL - MARGIN * 2));
+      const z = cellZ * STRUCTURE_CELL + MARGIN + Math.floor(hash3(cellX, attempt, cellZ, seed + 285) * (STRUCTURE_CELL - MARGIN * 2));
+      const centre = column(x, z);
+      if (centre.biome !== GLOAM || centre.height < 8 || centre.height + 22 >= maximumHeight) continue;
+      // The whole footprint and a skirt round it must be isle, and of one deck.
+      let level = true;
+      for (let dz = -radius - 2; dz <= radius + 2 && level; dz += 1) for (let dx = -radius - 2; dx <= radius + 2; dx += 1) if (Math.abs(column(x + dx, z + dz).height - centre.height) > 2) { level = false; break; }
+      if (!level) continue;
+      const offset = CHEST_OFFSET[kind]!;
+      return Object.freeze({ kind, name: NAMES[kind], x, y: centre.height, z, radius, cellX, cellZ, chest: Object.freeze({ x: x + offset[0], y: centre.height + offset[1], z: z + offset[2] }) });
+    }
+    return null;
+  }
   if (hash2(cellX, cellZ, seed + 201) > 0.85) {
     // A cell with nothing standing in it may still have something under it: an old delving, marked by its headframe.
     if (hash2(cellX, cellZ, seed + 261) >= DELVING_CHANCE) return null;
@@ -97,7 +118,7 @@ export function planStructure(seed: number, cellX: number, cellZ: number, column
       const x = cellX * STRUCTURE_CELL + edge + Math.floor(hash3(cellX, attempt, cellZ, seed + 265) * (STRUCTURE_CELL - edge * 2));
       const z = cellZ * STRUCTURE_CELL + edge + Math.floor(hash3(cellX, attempt, cellZ, seed + 267) * (STRUCTURE_CELL - edge * 2));
       const centre = column(x, z);
-      if (centre.biome === OCEAN || centre.biome === RIVER || centre.biome === BEACH || centre.biome === DESERT || centre.height <= seaLevel + 2 || centre.height + 12 >= maximumHeight || centre.height - DELVING_FLOOR < 10) continue;
+      if (centre.biome === OCEAN || centre.biome === RIVER || centre.biome === BEACH || centre.biome === DESERT || centre.biome === GLOAM || centre.height <= seaLevel + 2 || centre.height + 12 >= maximumHeight || centre.height - DELVING_FLOOR < 10) continue;
       // Only the headframe needs level ground; and no water over the gallery's ends.
       let level = true;
       for (let dz = -2; dz <= 2 && level; dz += 1) for (let dx = -2; dx <= 2; dx += 1) if (Math.abs(column(x + dx, z + dz).height - centre.height) > 2) { level = false; break; }
@@ -161,6 +182,7 @@ type Put = (x: number, y: number, z: number, id: number) => void;
 export function stampStructure(structure: Structure, seed: number, biome: number, groundAt: (x: number, z: number) => number, put: Put): void {
   if (structure.kind === "hamlet") { stampHamlet(structure, seed, groundAt, put); return; }
   if (structure.kind === "delving") { stampDelving(structure, seed, biome, groundAt, put); return; }
+  if (structure.kind === "court" || structure.kind === "spire") { stampGloam(structure, seed, groundAt, put); return; }
   const { x: ox, y: oy, z: oz, radius, kind } = structure;
   const at = (dx: number, dy: number, dz: number, id: number): void => put(ox + dx, oy + dy, oz + dz, id);
   const roll = (dx: number, dy: number, dz: number, salt: number): number => hash3(ox + dx, oy + dy, oz + dz, seed + salt);
@@ -251,6 +273,58 @@ export function stampStructure(structure: Structure, seed: number, biome: number
       const sown = roll(dx, 1, dz, 225);
       if (sown < 0.8) at(dx, 1, dz, SUNGRAIN + Math.min(3, Math.floor(roll(dx, 1, dz, 227) * 5)));
     }
+  }
+}
+
+/**
+ * The Gloam's landmarks, in dusk brick. A quiet court is a paved square with broken columns round a well that has
+ * run dry: its ring of wellstones is whole, and wants only water and amber to be a stillpool again. A lodestar
+ * spire is a thin tower with a lumen stone at its head, to steer by from other isles.
+ */
+function stampGloam(structure: Structure, seed: number, groundAt: (x: number, z: number) => number, put: Put): void {
+  const { x: ox, y: oy, z: oz, radius, kind } = structure;
+  const at = (dx: number, dy: number, dz: number, id: number): void => put(ox + dx, oy + dy, oz + dz, id);
+  const roll = (dx: number, dy: number, dz: number, salt: number): number => hash3(ox + dx, oy + dy, oz + dz, seed + salt);
+  // Seat the footprint on the isle: fill dips with duskstone, shave bumps, and clear the air over it.
+  for (let dz = -radius; dz <= radius; dz += 1) for (let dx = -radius; dx <= radius; dx += 1) {
+    const ground = groundAt(ox + dx, oz + dz);
+    for (let y = Math.max(1, ground + 1); y < oy; y += 1) put(ox + dx, y, oz + dz, DUSKSTONE);
+    for (let y = oy + 1; y <= Math.max(ground, oy) + 2; y += 1) put(ox + dx, y, oz + dz, AIR);
+  }
+  if (kind === "court") {
+    // Paving, with the turf come back through it here and there.
+    for (let dz = -4; dz <= 4; dz += 1) for (let dx = -4; dx <= 4; dx += 1) {
+      const rim = Math.abs(dx) === 4 || Math.abs(dz) === 4;
+      at(dx, 0, dz, roll(dx, 0, dz, 291) < (rim ? 0.45 : 0.12) ? GLOAM_TURF : DUSK_BRICKS);
+      if (rim && roll(dx, 1, dz, 293) < 0.12) at(dx, 1, dz, STARBLOOM);
+    }
+    // The dry well: a whole ring, and an empty basin one block deep.
+    for (let dz = -1; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dz === 0) { at(0, 0, 0, AIR); at(0, -1, 0, DUSK_BRICKS); }
+      else at(dx, 0, dz, WELLSTONE);
+    }
+    // Eight columns round it, no two broken at the same height; the two on the north side still carry their lintel.
+    for (const [dx, dz] of [[-3, -3], [0, -3], [3, -3], [-3, 0], [3, 0], [-3, 3], [0, 3], [3, 3]] as const) {
+      const lintel = dz === -3 && dx <= 0;
+      const height = lintel ? 4 : 1 + Math.floor(roll(dx, 0, dz, 295) * 4);
+      for (let dy = 1; dy <= height; dy += 1) at(dx, dy, dz, DUSK_BRICKS);
+    }
+    for (let dx = -3; dx <= 0; dx += 1) at(dx, 5, -3, DUSK_BRICKS);
+    at(3, 1, -2, CHEST);
+    at(-2, 1, 3, LANTERN);
+  } else {
+    // A stepped foot, a shaft one block thick banded with wellstone, and the lodestar.
+    const top = 13 + Math.floor(hash2(ox, oz, seed + 297) * 5);
+    for (let dz = -2; dz <= 2; dz += 1) for (let dx = -2; dx <= 2; dx += 1) {
+      const ring = Math.max(Math.abs(dx), Math.abs(dz));
+      at(dx, 0, dz, DUSK_BRICKS);
+      if (ring === 1 && !(dx === 0 && dz === -1)) { at(dx, 1, dz, DUSK_BRICKS); if (dx === 0 || dz === 0) at(dx, 2, dz, DUSK_BRICKS); }
+    }
+    for (let dy = 1; dy <= top; dy += 1) at(0, dy, 0, dy % 5 === 0 ? WELLSTONE : DUSK_BRICKS);
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) at(dx, top, dz, DUSK_BRICKS);
+    at(0, top + 1, 0, GLOWSTONE);
+    // The cache sits in the niche on the north side of the foot.
+    at(0, 1, -1, CHEST);
   }
 }
 
@@ -413,6 +487,8 @@ const LOOT: Readonly<Record<StructureKind, readonly LootEntry[]>> = Object.freez
   hut: [["coal", 0.85, 3, 8], ["cooked_haunch", 0.6, 1, 3], ["hide", 0.6, 2, 4], ["iron_ingot", 0.45, 1, 3], ["lantern", 0.4, 1, 2], ["string", 0.5, 2, 4], ["feather", 0.5, 2, 5], ["iron_axe", 0.15, 1, 1], ["apple", 0.5, 1, 3]],
   stones: [["amber_shard", 0.9, 3, 6], ["gold_ingot", 0.6, 1, 3], ["glowstone", 0.5, 1, 2], ["diamond", 0.35, 1, 1], ["quill", 0.4, 1, 3]],
   plot: [],
+  court: [["amber_shard", 0.9, 2, 5], ["glowpear", 0.8, 2, 5], ["drift_silk", 0.75, 2, 4], ["water_bucket", 0.6, 1, 1], ["starbloom", 0.6, 2, 4], ["wellstone", 0.5, 2, 6], ["lantern", 0.4, 1, 2], ["diamond", 0.25, 1, 2], ["driftwing", 0.2, 1, 1]],
+  spire: [["amber_shard", 0.8, 2, 4], ["gold_ingot", 0.65, 1, 4], ["glowstone", 0.55, 1, 3], ["drift_silk", 0.5, 1, 3], ["iron_ingot", 0.5, 2, 5], ["glowpear", 0.5, 1, 3], ["diamond", 0.35, 1, 2]],
   delving: [["track", 0.9, 8, 24], ["trundle", 0.6, 1, 1], ["coal", 0.9, 4, 12], ["torch", 0.8, 4, 12], ["iron_ingot", 0.6, 1, 4], ["bread", 0.6, 1, 3], ["amber_shard", 0.45, 1, 3], ["sporekeg", 0.4, 1, 2], ["lantern", 0.4, 1, 2], ["drive_track", 0.35, 2, 6], ["iron_pickaxe", 0.2, 1, 1]],
   hamlet: [["bread", 0.9, 2, 5], ["apple", 0.8, 2, 5], ["sungrain_seeds", 0.7, 3, 8], ["cooked_rib", 0.5, 1, 3], ["white_wool", 0.6, 2, 5], ["thatch", 0.6, 4, 10], ["lantern", 0.5, 1, 2], ["signpost", 0.4, 1, 3], ["shears", 0.35, 1, 1], ["riding_pad", 0.3, 1, 1], ["chime", 0.3, 1, 2], ["iron_ingot", 0.4, 1, 3], ["amber_shard", 0.4, 1, 3], ["mulch", 0.5, 2, 6]],
 });

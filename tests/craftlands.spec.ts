@@ -3649,3 +3649,103 @@ test("Craftlands driftlings: the Gloam's floating herd trades silk for starbloom
   expect(landed.hard).toBeGreaterThan(5);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands gloam landmarks: a quiet court keeps a dry well that water and amber wake, and a lodestar spire carries a light to steer by", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  const court = await page.evaluate(() => {
+    game().loadScenario("gloam"); game().advance(0.3);
+    const found = game().nearestLandmark("court" as never)!;
+    game().command(`/tp ${found.x + 0.5} ${found.y + 1} ${found.z + 3.5}`); game().advance(0.5);
+    const ring: string[] = [];
+    for (let dz = -1; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) ring.push(game().blockAt(found.x + dx, found.y, found.z + dz));
+    const columns = [[-3, -3], [0, -3], [3, -3], [-3, 0], [3, 0], [-3, 3], [0, 3], [3, 3]].map(([dx, dz]) => game().blockAt(found.x + dx!, found.y + 1, found.z + dz!));
+    const snapshot = game().snapshot();
+    return {
+      kind: found.kind, name: found.name, realm: snapshot.realm, ring, under: game().blockAt(found.x, found.y - 1, found.z), columns,
+      lintel: [-3, -2, -1, 0].map((dx) => game().blockAt(found.x + dx, found.y + 5, found.z - 3)),
+      chest: game().blockAt(found.chest!.x, found.chest!.y, found.chest!.z),
+      discovered: game().events().filter((event) => event.kind === "discovered").map((event) => event.subject),
+      marks: snapshot.waymarks.map((mark) => mark.name), at: [found.x, found.y, found.z], cache: [found.chest!.x, found.chest!.y, found.chest!.z],
+    };
+  });
+  expect(court.kind).toBe("court");
+  expect(court.name).toBe("Quiet Court");
+  expect(court.realm).toBe("gloam");
+  expect(court.ring).toEqual(["wellstone", "wellstone", "wellstone", "wellstone", "air", "wellstone", "wellstone", "wellstone", "wellstone"]);
+  expect(court.under).toBe("dusk_bricks");
+  expect(court.columns).toEqual(new Array(8).fill("dusk_bricks"));
+  expect(court.lintel).toEqual(new Array(4).fill("dusk_bricks"));
+  expect(court.chest).toBe("chest");
+  expect(court.discovered).toEqual(["court"]);
+  expect(court.marks).toEqual(["Quiet Court"]);
+
+  // Its cache is the Gloam's own: nothing from the waking world's tables but what both share.
+  const cache = await page.evaluate(([x, y, z]) => {
+    game().command("/gamemode survival");
+    game().command(`/tp ${x! + 0.5} ${y} ${z! + 1.5}`); game().advance(0.2);
+    const eye = game().snapshot().player.position;
+    game().setLook(Math.atan2(-(x! + 0.5 - eye.x), -(z! + 0.5 - eye.z)), Math.atan2(y! + 0.5 - (eye.y + 1.62), 1)); game().advance(0.1);
+    const prompt = game().snapshot().prompt?.text ?? null;
+    game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.2);
+    const held = (game().snapshot().chest ?? []).filter((slot) => slot !== null).map((slot) => slot!.key);
+    game().press("escape"); game().advance(0.1);
+    return { prompt, held };
+  }, court.cache);
+  expect(cache.held.length).toBeGreaterThanOrEqual(3);
+  expect(cache.held.filter((key) => !["amber_shard", "glowpear", "drift_silk", "water_bucket", "starbloom", "wellstone", "lantern", "diamond", "driftwing"].includes(key))).toEqual([]);
+
+  // Water poured into the basin and amber touched to the ring: the old well is a stillpool again, and leads to the waking world under it.
+  const woken = await page.evaluate(([x, y, z]) => {
+    game().give("water_bucket", 1); game().give("amber_shard", 1); game().advance(0.1);
+    const hold = (key: string) => { game().press(`select-${game().snapshot().hotbar.findIndex((entry) => entry?.key === key) + 1}` as never); game().advance(0.05); };
+    const lookAt = (tx: number, ty: number, tz: number) => { const eye = game().snapshot().player.position; game().setLook(Math.atan2(-(tx - eye.x), -(tz - eye.z)), Math.atan2(ty - (eye.y + 1.62), Math.hypot(tx - eye.x, tz - eye.z))); game().advance(0.1); };
+    const use = () => { game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.3); };
+    // Standing on the ring, looking down into the basin; then across it at the far stones.
+    game().command(`/tp ${x! + 0.5} ${y! + 1} ${z! + 1.5}`); game().advance(0.2);
+    hold("water_bucket"); lookAt(x! + 0.5, y! - 0.05, z! + 0.5); use();
+    const filled = game().blockAt(x!, y!, z!);
+    hold("amber_shard"); lookAt(x! + 0.5, y! + 1, z! - 0.5);
+    const prompt = game().snapshot().prompt?.text ?? null;
+    use();
+    const pool = game().blockAt(x!, y!, z!);
+    game().command(`/tp ${x! + 0.5} ${y! + 0.2} ${z! + 0.5}`); game().advance(1.6);
+    const snapshot = game().snapshot();
+    return { filled, prompt, pool, realm: snapshot.realm, at: [Math.floor(snapshot.player.position.x) - x!, Math.floor(snapshot.player.position.z) - (z! - 131072)], marks: snapshot.waymarks.map((mark) => mark.name) };
+  }, court.at);
+  expect(woken.filled).toBe("water");
+  expect(woken.prompt).toBe("Still the water");
+  expect(woken.pool).toBe("stillpool");
+  expect(woken.realm).toBe("waking");
+  expect(Math.abs(woken.at[0]!)).toBeLessThanOrEqual(1);
+  expect(Math.abs(woken.at[1]!)).toBeLessThanOrEqual(1);
+  // The compass keeps each realm's landmarks to that realm.
+  expect(woken.marks).not.toContain("Quiet Court");
+  expect(woken.marks).toContain("Camp");
+
+  const spire = await page.evaluate(() => {
+    game().loadScenario("gloam"); game().advance(0.3);
+    const found = game().nearestLandmark("spire" as never)!;
+    game().command(`/tp ${found.x + 0.5} ${found.y + 1} ${found.z - 2.5}`); game().advance(0.5);
+    let top = found.y + 1;
+    while (game().blockAt(found.x, top + 1, found.z) !== "air") top += 1;
+    const shaft = new Set<string>();
+    for (let y = found.y + 1; y < top; y += 1) shaft.add(game().blockAt(found.x, y, found.z));
+    return { name: found.name, tall: top - found.y, head: game().blockAt(found.x, top, found.z), shaft: [...shaft].sort(), chest: game().blockAt(found.chest!.x, found.chest!.y, found.chest!.z), marks: game().snapshot().waymarks.map((mark) => mark.name) };
+  });
+  expect(spire.name).toBe("Lodestar Spire");
+  expect(spire.tall).toBeGreaterThanOrEqual(14);
+  expect(spire.tall).toBeLessThanOrEqual(19);
+  expect(spire.head).toBe("glowstone");
+  expect(spire.shaft).toEqual(["dusk_bricks", "wellstone"]);
+  expect(spire.chest).toBe("chest");
+  expect(spire.marks).toContain("Lodestar Spire");
+  expect(spire.marks).toContain("Quiet Court");
+  expect(pageErrors).toEqual([]);
+});
