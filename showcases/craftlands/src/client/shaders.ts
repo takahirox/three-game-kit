@@ -254,6 +254,41 @@ void main() {
  * in the world while the eye walks through it. A small height map around the eye stops drops at roofs,
  * crowns and cave ceilings, and says which columns snow or stay dry.
  */
+/**
+ * The Gloam's motes: a box of points that rides with the eye. Each point's place is its seed plus a slow rise and
+ * sway, wrapped into the box, so the cloud never runs out however far the wayfarer walks. `eyeWrapped` is the eye
+ * already folded into the box (done in doubles on the CPU, since the Gloam lies a long way from the origin).
+ */
+export const MOTE_VERTEX = /* glsl */ `
+attribute vec3 seed;
+uniform float time;
+uniform vec3 eyeWrapped;
+uniform float scale;
+varying float vAlpha;
+const vec3 BOX = vec3(36.0, 26.0, 36.0);
+void main() {
+  vec3 p = seed * BOX;
+  p.y += time * (0.18 + seed.x * 0.3);
+  p.x += sin(time * 0.31 + seed.z * 40.0) * 0.9;
+  p.z += cos(time * 0.23 + seed.x * 40.0) * 0.9;
+  p = mod(p - eyeWrapped, BOX) - BOX * 0.5;
+  vec3 view = mat3(viewMatrix) * p;
+  gl_Position = projectionMatrix * vec4(view, 1.0);
+  float twinkle = sin(time * (0.9 + seed.y) + seed.y * 50.0);
+  // Fading toward the walls of the box hides the wrap.
+  float edge = 1.0 - smoothstep(0.7, 1.0, max(abs(p.x) / (BOX.x * 0.5), max(abs(p.y) / (BOX.y * 0.5), abs(p.z) / (BOX.z * 0.5))));
+  vAlpha = (0.45 + 0.55 * twinkle * twinkle) * edge * smoothstep(0.6, 2.5, -view.z);
+  gl_PointSize = clamp(scale * (0.1 + seed.z * 0.1) / max(0.5, -view.z), 2.0, 14.0);
+}`;
+
+export const MOTE_FRAGMENT = /* glsl */ `
+varying float vAlpha;
+void main() {
+  float d = length(gl_PointCoord - 0.5);
+  float glow = 1.0 - smoothstep(0.05, 0.5, d);
+  gl_FragColor = vec4(vec3(0.5, 1.0, 0.74) * glow * vAlpha, 1.0);
+}`;
+
 export const PRECIPITATION_VERTEX = /* glsl */ `
 attribute vec3 seed;
 attribute vec2 corner;

@@ -752,7 +752,9 @@ test("Craftlands ambience: the mix follows daylight, height, depth and water", a
     const afloat = mix();
     game().command(`/tp ${home.x} 30 ${home.z}`); game().advance(0.4);
     const deep = mix();
-    return { noon, midnight, aloft, under, afloat, deep };
+    game().loadScenario("gloam"); game().advance(0.4);
+    const gloam = mix();
+    return { noon, midnight, aloft, under, afloat, deep, gloam };
   });
   // Day over the meadow: a light wind and birds; night brings the insects out and sends the birds to roost.
   expect(mixes.noon).toMatchObject({ night: 0, deep: 0, under: 0, shore: 0, birds: 1 });
@@ -766,6 +768,9 @@ test("Craftlands ambience: the mix follows daylight, height, depth and water", a
   expect(mixes.afloat).toMatchObject({ under: 0, shore: 1, birds: 0 });
   // Far under the ground the outdoors is gone and the stone hums.
   expect(mixes.deep).toEqual({ wind: 0, night: 0, deep: 1, under: 0, shore: 0, birds: 0 });
+  // The Gloam keeps only its wind.
+  expect(mixes.gloam).toMatchObject({ night: 0, deep: 0, under: 0, birds: 0 });
+  expect(mixes.gloam.wind).toBeGreaterThanOrEqual(0.4);
   expect(pageErrors).toEqual([]);
 });
 

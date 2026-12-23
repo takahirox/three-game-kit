@@ -13,7 +13,7 @@ import { meshChunk, type ChunkGeometry, type ChunkMeshes, hasModel, meshBlockMod
 import { createMeshPool, type MeshPool } from "./mesh-pool.js";
 import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
-import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
+import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, MOTE_FRAGMENT, MOTE_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 
 export interface CraftlandsRendererInspection {
@@ -128,6 +128,9 @@ class Renderer implements CraftlandsRenderer {
   private workerMeshes = 0;
   private readonly clouds: THREE.Mesh;
   private readonly precipitation: THREE.Mesh;
+  /** Slow lights adrift in the Gloam's air. */
+  private readonly motes: THREE.Points;
+  private readonly moteMaterial: THREE.ShaderMaterial;
   private readonly precipitationMaterial: THREE.ShaderMaterial;
   private readonly heightMap: THREE.DataTexture;
   private heightMapKey = "";
@@ -322,6 +325,26 @@ class Renderer implements CraftlandsRenderer {
     this.precipitation.renderOrder = 8;
     this.precipitation.visible = false;
     this.scene.add(this.precipitation);
+
+    const MOTES = 320;
+    const moteSeeds = new Float32Array(MOTES * 3);
+    for (let index = 0; index < moteSeeds.length; index += 1) moteSeeds[index] = dropRandom();
+    const moteGeometry = this.geo(new THREE.BufferGeometry());
+    moteGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MOTES * 3), 3));
+    moteGeometry.setAttribute("seed", new THREE.BufferAttribute(moteSeeds, 3));
+    this.moteMaterial = this.mat(new THREE.ShaderMaterial({
+      vertexShader: MOTE_VERTEX,
+      fragmentShader: MOTE_FRAGMENT,
+      uniforms: { time: this.lightUniforms.time, eyeWrapped: { value: new THREE.Vector3() }, scale: { value: 600 } },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    this.motes = new THREE.Points(moteGeometry, this.moteMaterial);
+    this.motes.frustumCulled = false;
+    this.motes.renderOrder = 7;
+    this.motes.visible = false;
+    this.scene.add(this.motes);
 
     this.highlight = new THREE.LineSegments(this.geo(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004))), this.mat(new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4 })));
     this.highlight.visible = false;
@@ -1306,6 +1329,12 @@ class Renderer implements CraftlandsRenderer {
       }
       this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast;
       this.updatePrecipitation(snapshot.weather.rain, underwater);
+      this.motes.visible = gloam && !underwater;
+      if (this.motes.visible) {
+        const fold = (value: number, size: number): number => ((value % size) + size) % size;
+        (this.moteMaterial.uniforms["eyeWrapped"]!.value as THREE.Vector3).set(fold(eye.x, 36), fold(eye.y, 26), fold(eye.z, 36));
+        this.moteMaterial.uniforms["scale"]!.value = this.height * 0.9;
+      }
       const speed = Math.hypot(snapshot.player.velocity.x, snapshot.player.velocity.z);
       const targetFov = this.baseFov + (snapshot.player.sprinting ? this.baseFov * 0.14 : 0) + (snapshot.player.flying ? 6 : 0) + (underwater ? -6 : 0) - snapshot.bowDraw * 9;
       this.fov = this.testMode ? targetFov : this.fov + (targetFov - this.fov) * 0.15;

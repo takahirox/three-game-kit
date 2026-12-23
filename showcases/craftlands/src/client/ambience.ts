@@ -50,6 +50,8 @@ const clamp = (value: number): number => Math.max(0, Math.min(1, value));
 export function ambienceMix(context: AmbienceContext): AmbienceMix {
   if (!context.playing) return SILENT;
   if (context.eyeInWater) return Object.freeze({ ...SILENT, under: 1 });
+  // The Gloam has no insects, no birds and no deep: only the wind between the isles, a little quieter under one of them.
+  if (context.biome === "The Gloam") return Object.freeze({ ...SILENT, wind: clamp((context.exposed ? 0.6 : 0.4) + clamp((context.y - 80) / 40) * 0.25), shore: clamp(context.nearWater) });
   // Under a roof the outdoors is muffled; far enough under the ground it is gone and the stone hums instead.
   const depth = context.exposed ? 0 : clamp((context.surface - context.y - 4) / 10);
   const open = context.exposed ? 1 : 0.3 * (1 - depth);
