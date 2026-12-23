@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { COOKFIRE, GLOWLAMP_LIT, WAKE_IDOL } from "./shared/blocks.js";
+import { CHIME, COOKFIRE, GLOWLAMP_LIT, WAKE_IDOL } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork } from "./shared/amberwork.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
@@ -84,6 +84,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "stonefall", title: "Stonefall", description: "Bring a stonewake down and take its heart", item: "wakeheart" },
   { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
   { id: "sign", title: "Wayside Words", description: "Plant a signpost and write on it", item: "*sign", icon: "signpost" },
+  { id: "chime", title: "First Notes", description: "Set a chime ringing", item: "*chime", icon: "chime" },
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
@@ -197,6 +198,9 @@ const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "
 /** How many things a cookfire takes at once, how far from the wayfarer one is still drawn, and how much slower than a furnace it cooks. */
 /** How far above a loper's feet the rider's own feet hang. */
 const MOUNT_SEAT = 0.55;
+/** A chime's notes: ten steps of a five-note scale, as semitones above its lowest. */
+export const CHIME_NOTES: readonly number[] = Object.freeze([0, 2, 4, 7, 9, 12, 14, 16, 19, 21]);
+const CHIME_NOTE_COLORS: readonly number[] = Object.freeze([0xe2553f, 0xe8823a, 0xe8a33a, 0xd9c23c, 0x8fbf3f, 0x3fae6a, 0x2f9c95, 0x3f7fd0, 0x7a5fd0, 0xc45fb5]);
 const COOKFIRE_SLOTS = 4;
 const COOKFIRE_VIEW_RANGE = 64;
 const COOKFIRE_PACE = 1.5;
@@ -273,7 +277,10 @@ type SaveShape = Readonly<{
   readonly effects?: SaveValue;
   readonly signs?: SaveValue;
   readonly cookfires?: SaveValue;
+  readonly chimes?: SaveValue;
   readonly leaves?: SaveValue;
+  readonly fluids?: SaveValue;
+  readonly hearth?: number;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -528,7 +535,11 @@ class Game implements CraftlandsGame {
       kegs: this.kegs.map((keg) => [keg.position.x, keg.position.y, keg.position.z, keg.fuse]),
       plates: [...this.plates.values()].map((plate) => [plate.x, plate.y, plate.z]),
       effects: [...this.effects].map(([kind, ticks]) => [kind, ticks]),
+      // Water and lava still on the move, each with the ticks left before it next spreads.
+      fluids: [...this.fluidTicks].slice(0, 4096).map(([key, due]) => [...key.split(",").map(Number), Math.max(0, due - this.blockTick)]),
+      hearth: this.hearthTicks,
       leaves: [...this.leafWatch.values()].slice(0, 4096).map((leaf) => [leaf.x, leaf.y, leaf.z, Math.max(0, leaf.due - this.tick)]),
+      chimes: [...this.chimes].filter(([, note]) => note > 0).slice(0, 4096).map(([key, note]) => [...key.split(",").map(Number), note]),
       cookfires: [...this.cookfires.values()].filter((fire) => fire.slots.some((slot) => slot !== null)).map((fire) => [fire.x, fire.y, fire.z, fire.slots.map((slot) => (slot === null ? null : [slot.key, slot.ticks]))]) as unknown as SaveValue,
       signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => [sign.x, sign.y, sign.z, sign.lines.join("\n")]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
@@ -585,11 +596,24 @@ class Game implements CraftlandsGame {
     this.bobber = null;
     this.kegs = [];
     this.skiffs = [];
+    this.fluidTicks.clear();
+    if (Array.isArray(data.fluids)) for (const entry of data.fluids) {
+      if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.fluidTicks.size >= 4096) continue;
+      const [fx, fy, fz, wait] = entry as number[];
+      this.fluidTicks.set(`${fx},${fy},${fz}`, this.blockTick + Math.max(0, Math.min(600, wait!)));
+    }
+    this.hearthTicks = typeof data.hearth === "number" && Number.isFinite(data.hearth) ? Math.max(0, Math.min(1800, Math.floor(data.hearth))) : 0;
     this.leafWatch.clear();
     if (Array.isArray(data.leaves)) for (const entry of data.leaves) {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.leafWatch.size >= 4096) continue;
       const [lx, ly, lz, wait] = entry as number[];
       this.leafWatch.set(`${lx},${ly},${lz}`, { x: lx!, y: ly!, z: lz!, due: this.tick + Math.max(0, Math.min(400, wait!)) });
+    }
+    this.chimes.clear();
+    if (Array.isArray(data.chimes)) for (const entry of data.chimes) {
+      if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.chimes.size >= 4096) continue;
+      const [cx, cy, cz, note] = entry as number[];
+      if (note! > 0 && note! < CHIME_NOTES.length) this.chimes.set(`${cx},${cy},${cz}`, note!);
     }
     this.cookfires.clear();
     if (Array.isArray(data.cookfires)) for (const entry of data.cookfires) {
@@ -681,8 +705,10 @@ class Game implements CraftlandsGame {
     this.boulders = [];
     this.effects.clear();
     this.cookfires.clear();
+    this.chimes.clear();
     this.signs.clear();
     this.leafWatch.clear();
+    this.fluidTicks.clear();
     this.writingAt = null;
     this.hearthTicks = 0;
     this.plates.clear();
@@ -921,6 +947,7 @@ class Game implements CraftlandsGame {
     this.stepBoulders(tick);
     this.stepEffects(tick);
     if (tick % 40 === 0 && this.signs.size > 0) this.pruneSigns();
+    if (tick % 40 === 20 && this.chimes.size > 0) for (const key of [...this.chimes.keys()]) { const [cx, cy, cz] = key.split(",").map(Number) as [number, number, number]; if (this.world.isLoaded(cx, cz) && this.world.get(cx, cy, cz) !== CHIME) this.chimes.delete(key); }
     if (this.cookfires.size > 0) this.stepCookfires(tick);
     if (this.leafWatch.size > 0) this.stepLeaves(tick);
     if (this.hearthTicks > 0) this.hearthTicks -= 1;
@@ -1430,6 +1457,31 @@ class Game implements CraftlandsGame {
   }
 
   /** Writing goes with its board: a signpost that is gone takes its words with it. */
+  /** The step each tuned chime is set to; one not listed is on its lowest note. */
+  private readonly chimes = new Map<string, number>();
+
+  /** Rings a chime: its note comes from its tuning, its voice from what it stands on. */
+  private ringChime(x: number, y: number, z: number, tick: number): void {
+    if (this.world.get(x, y, z) !== CHIME) return;
+    const note = this.chimes.get(`${x},${y},${z}`) ?? 0;
+    const under = this.world.definition(x, y - 1, z).sound;
+    const voice = under === "wood" ? "wood" : under === "glass" || under === "snow" ? "glass" : under === "sand" || under === "gravel" || under === "cloth" ? "soft" : "bell";
+    this.renderer?.emitDebris(vec3(x + 0.5, y + 1.15, z + 0.5), CHIME_NOTE_COLORS[note] ?? 0xffffff, 3, tick);
+    this.pendingObtained.add("*chime");
+    this.emit("chime", `${voice}:${x},${y},${z}`, note);
+  }
+
+  private chimeViews(): CraftlandsSnapshot["chimes"] {
+    const { x, y, z } = this.player.position;
+    const views: { x: number; y: number; z: number; note: number }[] = [];
+    for (const [key, note] of this.chimes) {
+      const [cx, cy, cz] = key.split(",").map(Number) as [number, number, number];
+      if (Math.abs(cx + 0.5 - x) > 32 || Math.abs(cz + 0.5 - z) > 32 || Math.abs(cy - y) > 32) continue;
+      views.push(Object.freeze({ x: cx, y: cy, z: cz, note }));
+    }
+    return Object.freeze(views);
+  }
+
   private readonly cookfires = new Map<string, Cookfire>();
 
   /** Lays the thing in hand on a cookfire if it will cook there; a bare hand takes back whatever is still raw. */
@@ -1630,6 +1682,8 @@ class Game implements CraftlandsGame {
         this.miningProgress = 0;
         return;
       }
+      // A knock on a chime rings it as it is tuned.
+      if (this.pressed.has("attack-start") && this.target !== null && this.target.blockKey === "chime") this.ringChime(this.target.x, this.target.y, this.target.z, tick);
       // A blow to an empty skiff knocks it back into something that can be carried.
       const found = this.pressed.has("attack-start") ? this.skiffUnderCrosshair(4) : null;
       if (found !== null) {
@@ -1782,6 +1836,15 @@ class Game implements CraftlandsGame {
           this.swing = 1; this.dirtySinceSave = true; return;
         }
         if (blockId === COOKFIRE && this.tendCookfire(target.x, target.y, target.z, tick)) return;
+        if (blockId === CHIME) {
+          // Each use steps the chime up a note, round to the lowest again, and lets it be heard.
+          const key = `${target.x},${target.y},${target.z}`;
+          const note = ((this.chimes.get(key) ?? 0) + 1) % CHIME_NOTES.length;
+          if (note === 0) this.chimes.delete(key); else this.chimes.set(key, note);
+          this.swing = 1; this.dirtySinceSave = true;
+          this.ringChime(target.x, target.y, target.z, tick);
+          return;
+        }
         if (item?.key === "mulch" && this.mulch(target, tick)) return;
         if (item?.tool?.type === "hoe" && (blockId === GRASS || blockId === DIRT) && target.normal.y === 1) {
           const over = this.world.definition(target.x, target.y + 1, target.z);
@@ -1964,6 +2027,7 @@ class Game implements CraftlandsGame {
       for (const [sx, sy, sz, id] of plan.sets) this.world.set(sx, sy, sz, id);
       for (const [dx, dy, dz, open] of plan.doors) { const door = this.world.definition(dx, dy, dz); if (swings(door) && door.open !== open) this.toggleDoor(dx, dy, dz, door, false); }
       for (const [kx, ky, kz] of plan.kegs) this.prime(kx, ky, kz, KEG_FUSE_TICKS);
+      for (const [cx, cy, cz] of plan.chimes) this.ringChime(cx, cy, cz, this.tick);
       if (plan.sets.length > 0) this.dirtySinceSave = true;
       if (plan.sets.some(([, , , id]) => id === GLOWLAMP_LIT)) this.pendingObtained.add("*lamp");
     }
@@ -2274,6 +2338,7 @@ class Game implements CraftlandsGame {
       if (swings(block)) return say(`${block.open ? "Close" : "Open"} the ${block.shape}`);
       if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
       if (block.shape === "sign") return say("Write on the signpost");
+      if (block.id === CHIME) return say(`Tune the chime (note ${(this.chimes.get(`${target!.x},${target!.y},${target!.z}`) ?? 0) + 1} of ${CHIME_NOTES.length})`);
       if (block.id === COOKFIRE) {
         const fire = this.cookfires.get(`${target!.x},${target!.y},${target!.z}`);
         const laid = fire === undefined ? 0 : fire.slots.filter((entry) => entry !== null).length;
@@ -3403,6 +3468,7 @@ class Game implements CraftlandsGame {
       boss: this.bossView(),
       signs: this.signViews(),
       cookfires: this.cookfireViews(),
+      chimes: this.chimeViews(),
       writing: this.writingAt === null ? null : Object.freeze({ ...this.writingAt, lines: Object.freeze([...(this.signs.get(`${this.writingAt.x},${this.writingAt.y},${this.writingAt.z}`)?.lines ?? [])]) }),
       effects: Object.freeze([...this.effects].map(([kind, ticks]) => Object.freeze({ kind, name: EFFECTS[kind].name, ticks, total: EFFECTS[kind].ticks }))),
       barter: (() => {

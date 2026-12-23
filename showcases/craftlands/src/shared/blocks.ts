@@ -110,6 +110,7 @@ export const BASALT_BRICK_STAIRS = 174;
 export const SANDSTONE_STAIRS = 178;
 export const THATCH_STAIRS = 182;
 export const COOKFIRE = 186;
+export const CHIME = 187;
 /** The role a block plays in amberwork. */
 export type AmberPart = "thread" | "lever" | "plate" | "lamp";
 /** Dyed wool: eight block ids from here, in the order of `DYES`. */
@@ -128,7 +129,7 @@ export const TILE = Object.freeze({
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
   signpost: 173, hatch: 175,
   // Rows 16 on: the overflow.
-  cookfireTop: 256, cookfireSide: 257, flame: 258, cookfireIcon: 259, flameHigh: 262,
+  cookfireTop: 256, cookfireSide: 257, flame: 258, cookfireIcon: 259, flameHigh: 262, chimeTop: 269, chimeSide: 270,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -355,6 +356,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(RUG, "white_rug", "White Rug", { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0.1, top: TILE.wool, color: 0xe9ecec, sound: "cloth", rug: true }),
   ...DYES.map((dye, index) => block(RUG + 1 + index, `${dye.key}_rug`, `${dye.name} Rug`, { solid: false, opaque: false, shape: "slab", slabHeight: 1 / 16, hardness: 0.1, top: TILE.dyedWool + index, color: dye.color, sound: "cloth", rug: true })),
   block(GLASS_PANE, "glass_pane", "Glass Pane", { opaque: false, shape: "pane", lightFilter: 0, hardness: 0.3, drop: null, top: TILE.glass, color: 0xc0f0ff, sound: "glass" }),
+  block(CHIME, "chime", "Chime", { hardness: 0.8, tool: "axe", top: TILE.chimeTop, side: TILE.chimeSide, bottom: TILE.planks, color: 0xc8955a, sound: "wood" }),
   block(COOKFIRE, "cookfire", "Cookfire", { solid: false, opaque: false, shape: "fire", lightFilter: 0, light: 13, hardness: 0.6, tool: "axe", top: TILE.cookfireTop, side: TILE.cookfireSide, icon: TILE.cookfireIcon, color: 0xd9822e, sound: "wood" }),
   block(WAKE_IDOL, "wake_idol", "Wake Idol", { hardness: 3, tool: "pickaxe", light: 3, top: TILE.wakeIdolTop, side: TILE.wakeIdol, color: 0x3a3d4a }),
   block(THATCH, "thatch", "Thatch", { hardness: 0.5, top: TILE.thatch, color: 0xd9b25a, sound: "grass" }),

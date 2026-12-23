@@ -111,6 +111,8 @@ export interface CraftlandsSnapshot {
   readonly kegs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly fuse: number }>[];
   /** Boulders in the air. */
   readonly boulders: readonly Readonly<{ readonly id: number; readonly position: Vec3 }>[];
+  /** Chimes near the wayfarer that have been tuned off their lowest note, with the step each is set to. */
+  readonly chimes: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly note: number }>[];
   /** Cookfires near the wayfarer and what lies cooking on each. */
   readonly cookfires: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly items: readonly string[] }>[];
   /** Signposts near enough to read: where each stands, which way its board runs, and what is written on it. */

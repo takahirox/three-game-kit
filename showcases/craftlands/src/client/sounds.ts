@@ -113,6 +113,11 @@ const CLIPS: readonly ClipSpec[] = [
   tone("hurt", 0.32, 0.5, (t, n) => (saw(t * (230 - t * 200)) * 0.6 + n * 0.4) * decay(t, 9)),
   tone("death", 0.7, 0.5, (t, n) => (saw(t * (180 - t * 120)) * 0.6 + n * 0.5) * decay(t, 5)),
   tone("fall", 0.3, 0.6, (t, n) => n * decay(t, 14) + Math.sin(t * 2 * Math.PI * 70) * 0.5 * decay(t, 20)),
+  // Chime voices, all on one low note (the A below middle C): the chime's tuning plays them faster.
+  tone("chime.bell", 1.4, 0.4, (t) => (Math.sin(2 * Math.PI * 220 * t) + Math.sin(2 * Math.PI * 440 * t) * 0.45 + Math.sin(2 * Math.PI * 607 * t) * 0.25 * decay(t, 6) + Math.sin(2 * Math.PI * 1101 * t) * 0.12 * decay(t, 10)) * decay(t, 3.2) * attack(t, 0.004)),
+  tone("chime.wood", 0.5, 0.5, (t) => (Math.sin(2 * Math.PI * 220 * t) + Math.sin(2 * Math.PI * 880 * t) * 0.3 * decay(t, 30)) * decay(t, 11) * attack(t, 0.003)),
+  tone("chime.glass", 1.2, 0.3, (t) => (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 1320 * t) * 0.2) * decay(t, 4.5) * attack(t, 0.006)),
+  tone("chime.soft", 0.7, 0.4, (t) => (Math.sin(2 * Math.PI * 220 * t) + Math.sin(2 * Math.PI * 330 * t) * 0.2) * decay(t, 7) * attack(t, 0.03)),
   tone("pop", 0.14, 0.4, (t) => Math.sin(2 * Math.PI * (500 * t + 1400 * t * t)) * decay(t, 18) * attack(t, 0.005)),
   tone("orb", 0.3, 0.28, (t) => (Math.sin(2 * Math.PI * 1568 * t) + Math.sin(2 * Math.PI * 2349 * t) * 0.5) * decay(t, 14) * attack(t, 0.004)),
   tone("levelup", 0.9, 0.3, (t) => { const notes = [880, 1108, 1318, 1760]; const index = Math.min(3, Math.floor(t / 0.16)); const local = t - index * 0.16; return Math.sin(2 * Math.PI * notes[index]! * t) * decay(local, 8) * (index === 3 ? decay(local, 3) : 1); }),

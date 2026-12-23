@@ -13,7 +13,7 @@ import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
 import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRendererInspection } from "./client/renderer.js";
-import { MILESTONES, createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
+import { CHIME_NOTES, MILESTONES, createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
 import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { ARMOR_SLOT_NAMES, CREATIVE_ITEMS, armorOf, itemByKey } from "./shared/items.js";
@@ -894,6 +894,14 @@ function wireSounds(target: CraftlandsGame): void {
       case "drinking": playSound("splash", 0.35, 1.9); break;
       case "leaf-fell": if (tick % 3 === 0) playSound("dig.grass", 0.18, 1.5 * pitch(tick, 0.3)); break;
       case "mulched": playSound("dig.grass", 0.6, 0.8); playSound("pop", 0.3, 1.4); break;
+      case "chime": {
+        // Subject is "<voice>:x,y,z"; value is the step of the scale it is tuned to.
+        const [voice, at] = (event.subject ?? "bell:").split(":");
+        const [x, y, z] = (at ?? "").split(",").map(Number);
+        const position = [x, y, z].every((value) => Number.isFinite(value)) ? { x: x! + 0.5, y: y! + 0.5, z: z! + 0.5 } : undefined;
+        playSound(`chime.${voice}`, 0.9, 2 ** ((CHIME_NOTES[event.value ?? 0] ?? 0) / 12), position);
+        break;
+      }
       case "sheared": playSound("click", 0.7, 1.5); playSound("dig.cloth", 0.8, 1.2); break;
       case "saddled": playSound("dig.cloth", 0.8, 0.9); playSound("click", 0.5, 0.8); break;
       case "unsaddled": playSound("dig.cloth", 0.7, 1.1); break;

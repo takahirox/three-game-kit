@@ -2180,6 +2180,35 @@ test("Craftlands hearth and shears: a cookfire cooks four things at once without
   });
   expect(lifted.bare).toEqual({ gone: true, leaves: 0 });
   expect(lifted.shorn).toEqual({ gone: true, leaves: 1 });
+
+  // A save keeps what is half done: a rib part-cooked on the fire, and water that has only begun to spread.
+  const paused = await page.evaluate(() => {
+    game().command("/setblock 40 66 -170 cookfire"); game().advance(0.1);
+    game().setLook(0, -0.6); game().advance(0.1);
+    hold("raw_rib"); use();
+    game().advance(5);
+    game().command("/setblock 45 66 -164 water"); game().advance(0.02);
+    return { fire: game().snapshot().cookfires.map((fire) => fire.items), wet: ["44 66 -164", "46 66 -164"].map((at) => { const [x, y, z] = at.split(" ").map(Number); return game().blockAt(x!, y!, z!); }) };
+  });
+  expect(paused.fire).toEqual([["raw_rib", "", "", ""]]);
+  expect(paused.wet).toEqual(["air", "air"]);
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const resumed = await page.evaluate(() => {
+    game().advance(0.2);
+    const fire = game().snapshot().cookfires.map((entry) => entry.items);
+    const mark = game().snapshot().tick;
+    game().advance(11);
+    const cooked = game().events().filter((event) => event.kind === "fire-cooked" && event.tick > mark).map((event) => `${event.subject} after ${Math.round((event.tick - mark) / 60)}s`);
+    return { fire, cooked, wet: ["44 66 -164", "46 66 -164"].map((at) => { const [x, y, z] = at.split(" ").map(Number); return game().blockAt(x!, y!, z!); }) };
+  });
+  expect(resumed.fire).toEqual([["raw_rib", "", "", ""]]);
+  // Fifteen seconds to cook a rib, a little over five of them before the save: it is not started again from raw.
+  expect(resumed.cooked).toHaveLength(1);
+  expect(resumed.cooked[0]).toMatch(/^cooked_rib after (9|10)s$/);
+  expect(resumed.wet.every((key) => key.startsWith("water") || key.startsWith("flowing"))).toBe(true);
   expect(pageErrors).toEqual([]);
 });
 
@@ -2339,5 +2368,72 @@ test("Craftlands lopers: an apple wins one, a riding pad saddles it, and it carr
   expect(down.prompt).toBe("Take the pad off");
   expect(down.bare).toEqual({ saddled: false, mount: null, events: 1 });
   expect(down.after).toBeNull();
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands chimes: a chime steps up its scale when used, rings when knocked or reached by a signal, and takes its voice from what it stands on", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    const game = () => window.__CRAFTLANDS__!;
+    Object.assign(window, { game, use: () => { game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.1); } });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const known = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return matchRecipe(["planks", "planks", "planks", "planks", "amber_shard", "planks", "planks", "planks", "planks"], 3)?.result ?? null;
+  });
+  expect(known).toEqual({ key: "chime", count: 1 });
+
+  // A chime straight ahead, to play by hand.
+  const played = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    const set = (x: number, y: number, z: number, key: string) => game().command(`/setblock ${x} ${y} ${z} ${key}`);
+    const rung = () => game().events().filter((event) => event.kind === "chime").map((event) => `${event.subject}=${event.value}`);
+    set(40, 66, -170, "chime"); game().advance(0.1);
+    game().press("select-9"); game().setLook(0, -0.6); game().advance(0.1);
+    const prompt = game().snapshot().prompt?.text;
+    use(); use();
+    const tuned = { rung: rung(), views: game().snapshot().chimes, prompt: game().snapshot().prompt?.text };
+    // A knock rings it where it is tuned, without moving it on.
+    game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(0.1);
+    const knocked = { last: rung().at(-1), still: game().blockAt(40, 66, -170), note: game().snapshot().chimes[0]?.note };
+    // What it stands on gives it its voice.
+    const voices: string[] = [];
+    for (const under of ["planks", "glass", "white_wool", "stone"]) { set(40, 65, -170, under); game().advance(0.05); game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(0.1); voices.push(rung().at(-1)!.split(":")[0]!); }
+    // Eight more steps bring it round to its lowest note, where it needs no remembering.
+    for (let step = 0; step < 8; step += 1) use();
+    const round = { last: rung().at(-1), views: game().snapshot().chimes.length };
+    return { prompt, tuned, knocked, voices, round, milestone: game().snapshot().milestones.includes("chime") };
+  });
+  expect(played.prompt).toBe("Tune the chime (note 1 of 10)");
+  expect(played.tuned).toEqual({ rung: ["bell:40,66,-170=1", "bell:40,66,-170=2"], views: [{ x: 40, y: 66, z: -170, note: 2 }], prompt: "Tune the chime (note 3 of 10)" });
+  expect(played.knocked).toEqual({ last: "bell:40,66,-170=2", still: "chime", note: 2 });
+  expect(played.voices).toEqual(["wood", "glass", "soft", "bell"]);
+  expect(played.round).toEqual({ last: "bell:40,66,-170=0", views: 0 });
+  expect(played.milestone).toBe(true);
+
+  // A lever in its place with two threads east to another chime: a signal arriving rings it once; its leaving does not.
+  const wired = await page.evaluate(() => {
+    const set = (x: number, y: number, z: number, key: string) => game().command(`/setblock ${x} ${y} ${z} ${key}`);
+    const count = () => game().events().filter((event) => event.kind === "chime" && event.subject === "bell:43,66,-170").length;
+    set(40, 66, -170, "lever"); set(41, 66, -170, "amber_thread"); set(42, 66, -170, "amber_thread"); set(43, 66, -170, "chime"); game().advance(0.2);
+    game().setLook(0, -0.6); game().advance(0.1);
+    const target = game().snapshot().target?.blockKey;
+    const before = count();
+    use(); game().advance(0.2);
+    const on = { rings: count() - before, lever: game().blockAt(40, 66, -170) };
+    use(); game().advance(0.2);
+    const off = { rings: count() - before, lever: game().blockAt(40, 66, -170) };
+    use(); game().advance(0.2);
+    return { target, on, off, again: count() - before };
+  });
+  expect(wired.target).toBe("lever");
+  expect(wired.on).toEqual({ rings: 1, lever: "lever_on" });
+  expect(wired.off).toEqual({ rings: 1, lever: "lever" });
+  expect(wired.again).toBe(2);
   expect(pageErrors).toEqual([]);
 });

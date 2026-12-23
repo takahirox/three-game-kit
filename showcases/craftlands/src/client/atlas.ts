@@ -1271,6 +1271,21 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     if (px % 5 === 0) return solid(0x86582f, 1 + noise * 0.1);
     return solid(0xc8955a, (px % 5 === 1 ? 1.07 : 1) + (noise - 0.5) * 0.05);
   },
+  // Chime: a plank box with a round sound hole on top and an amber stud in each side.
+  [TILE.chimeTop]: (px, py, noise) => {
+    const reach = Math.hypot(px - 7.5, py - 7.5);
+    if (reach < 3.2) return solid(0x2b1c12, 0.9 + noise * 0.15);
+    if (reach < 4.3) return solid(0x86582f, 1 + noise * 0.1);
+    return planks(px, py, noise);
+  },
+  [TILE.chimeSide]: (px, py, noise) => {
+    if (px === 0 || px === 15 || py === 0 || py === 15) return solid(0x86582f, 0.92 + noise * 0.1);
+    const reach = Math.hypot(px - 7.5, py - 7.5);
+    if (reach < 1.6) return solid(0xffd27a, 1 + noise * 0.08);
+    if (reach < 2.7) return solid(0xe8a33a, 0.95 + noise * 0.1);
+    if (reach < 3.6) return solid(0x86582f, 0.95 + noise * 0.1);
+    return planks(px, py, noise);
+  },
   // Cookfire, seen from above: a ring of fieldstones round two charred logs and a bed of embers.
   [TILE.cookfireTop]: (px, py, noise) => {
     const dx = px - 7.5; const dy = py - 7.5;
