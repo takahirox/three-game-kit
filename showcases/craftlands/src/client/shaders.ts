@@ -163,6 +163,7 @@ uniform vec3 sunDisc;
 uniform float starOpacity;
 uniform float skyDarken;
 uniform float time;
+uniform float rainbow;
 ${SKY_COMMON}
 varying vec3 vDir;
 
@@ -181,6 +182,17 @@ void main() {
     float twinkle = 0.65 + 0.35 * sin(time * (0.8 + pick * 3.0) + pick * 40.0);
     vec3 tint = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.9, 0.7), hash(cell + 9.1));
     color += tint * spark * step(0.9, pick) * twinkle * starOpacity * smoothstep(-0.05, 0.25, dir.y);
+  }
+
+  // A rainbow: a ring forty-two degrees round the point opposite the sun, red outermost, while the air is still wet.
+  if (rainbow > 0.01) {
+    float away = degrees(acos(clamp(dot(dir, -sunPos), -1.0, 1.0)));
+    float band = (away - 39.2) / 3.6;
+    if (band > 0.0 && band < 1.0) {
+      float hue = (1.0 - band) * 0.76;
+      vec3 spectrum = clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+      color += spectrum * sin(band * 3.14159) * rainbow * 0.4 * smoothstep(0.0, 0.14, dir.y);
+    }
   }
 
   // Sun: a soft-edged disc inside a tight corona.

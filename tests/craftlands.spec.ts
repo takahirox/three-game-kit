@@ -4936,3 +4936,42 @@ test("Craftlands reedmire: wet lowland breaks into peat pools with floatleaf, ru
   expect(air.meadow.frogs).toBe(0);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands rainbow: a low sun through air still wet from a shower throws a bow, until the air dries", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const bow = await page.evaluate(() => {
+    const wait = (seconds: number) => { for (let second = 0; second < seconds; second += 1) game().advance(1); };
+    const read = () => game().inspectRenderer()!.rainbow;
+    game().command("/peace on"); game().command("/time set 7400"); game().advance(0.3);
+    const dry = read();
+    game().command("/weather rain"); wait(12);
+    const raining = { rain: game().snapshot().weather.rain, bow: read() };
+    game().command("/weather clear"); wait(4);
+    const cleared = { rain: game().snapshot().weather.rain, bow: read() };
+    game().command("/time set noon"); game().advance(0.3);
+    const noon = read();
+    game().command("/time set midnight"); game().advance(0.3);
+    const midnight = read();
+    game().command("/time set 7400"); game().advance(0.3);
+    const morning = read();
+    wait(95); game().command("/time set 7400"); game().advance(0.3);
+    const dried = read();
+    return { dry, raining, cleared, noon, midnight, morning, dried };
+  });
+  expect(bow.dry).toBe(0);
+  expect(bow.raining.rain).toBeGreaterThan(0.9);
+  expect(bow.raining.bow).toBeLessThan(0.02);
+  expect(bow.cleared.rain).toBeLessThan(0.1);
+  expect(bow.cleared.bow).toBeGreaterThan(0.7);
+  expect(bow.noon).toBe(0);
+  expect(bow.midnight).toBe(0);
+  expect(bow.morning).toBeGreaterThan(0.6);
+  expect(bow.dried).toBe(0);
+  expect(pageErrors).toEqual([]);
+});

@@ -40,6 +40,8 @@ export interface CraftlandsRendererInspection {
   /** Whether streaming chunks are meshed off the main thread, and how many have been so far. */
   readonly meshWorkers: boolean;
   /** Whether the air has lights adrift in it: the Gloam's motes, or fireflies over the Reedmire by night (and how thick they are). */
+  /** 0 to 1: how strongly a rainbow stands in the sky opposite the sun. */
+  readonly rainbow: number;
   readonly motes: boolean;
   readonly fireflies: number;
   readonly workerMeshes: number;
@@ -154,6 +156,8 @@ class Renderer implements CraftlandsRenderer {
   private boltUntil = -1;
   private wetSight = 0;
   private fireflies = 0;
+  private wetAirAt = -1;
+  private rainbow = 0;
   private boltLive = false;
   private flash = 0;
   /** Slow lights adrift in the Gloam's air. */
@@ -291,7 +295,7 @@ class Renderer implements CraftlandsRenderer {
     this.skyMaterial = this.mat(new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX,
       fragmentShader: SKY_FRAGMENT,
-      uniforms: { moonDir: { value: new THREE.Vector3(0, -1, 0) }, sunPos: { value: this.sunPosition }, sunDisc: { value: new THREE.Color(1, 0.97, 0.85) }, starOpacity: { value: 0 }, skyDarken: { value: 1 }, time: this.lightUniforms.time, ...this.skyUniforms },
+      uniforms: { moonDir: { value: new THREE.Vector3(0, -1, 0) }, sunPos: { value: this.sunPosition }, sunDisc: { value: new THREE.Color(1, 0.97, 0.85) }, starOpacity: { value: 0 }, skyDarken: { value: 1 }, rainbow: { value: 0 }, time: this.lightUniforms.time, ...this.skyUniforms },
       side: THREE.BackSide,
       depthWrite: false,
       depthTest: false,
@@ -1429,6 +1433,11 @@ class Renderer implements CraftlandsRenderer {
       }
       this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast;
       this.updatePrecipitation(snapshot.weather.rain, underwater);
+      // Rain leaves the air wet for a minute and a half; a sun low enough behind the wayfarer throws a bow on it as the cloud thins.
+      if (snapshot.weather.rain > 0.3 && !snapshot.weather.snowing && !snapshot.weather.dry) this.wetAirAt = snapshot.time;
+      const wetAir = this.wetAirAt < 0 || snapshot.time < this.wetAirAt ? 0 : Math.max(0, 1 - (snapshot.time - this.wetAirAt) / 90);
+      this.rainbow = gloam || underwater ? 0 : wetAir * (1 - snapshot.weather.rain) ** 2 * smoothstep(0.03, 0.16, sunHeight) * (1 - smoothstep(0.52, 0.66, sunHeight));
+      this.skyMaterial.uniforms["rainbow"]!.value = this.rainbow;
       // Fireflies come out over the Reedmire once the light goes, and keep in when it rains.
       const mire = gloam || this.world === null ? 0 : FEN_SAMPLES.reduce((sum, [dx, dz]) => sum + (this.world!.biomeAt(Math.floor(eye.x) + dx, Math.floor(eye.z) + dz) === BIOME.fen ? 1 : 0), 0) / FEN_SAMPLES.length;
       this.fireflies += (mire * (1 - day) * (1 - snapshot.weather.rain) * (eye.y < 96 ? 1 : 0) - this.fireflies) * (this.testMode ? 1 : 0.04);
@@ -1570,6 +1579,7 @@ class Renderer implements CraftlandsRenderer {
       overcast: this.overcast,
       flash: this.flash,
       bolt: this.boltLive,
+      rainbow: this.rainbow,
       motes: this.motes.visible,
       fireflies: this.motes.visible && this.fireflies > 0.02 ? this.fireflies : 0,
       shadows: this.shadowsEnabled,
