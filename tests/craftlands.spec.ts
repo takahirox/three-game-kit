@@ -4656,3 +4656,162 @@ test("Craftlands worlds: three worlds are kept side by side, and a new one asks 
   expect(fresh.label).toBe("New World");
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands paddleback: one rows alone along a deep sea bed, and for ribbonweed it tows the wayfarer where they look and shares its air", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=5");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+      // Comes up beside the paddleback and looks at its shell; returns it.
+      stand: () => {
+        const game = window.__CRAFTLANDS__!;
+        const mob = game.snapshot().mobs.find((entry) => entry.kind === "paddleback")!;
+        // From whichever side has open water between.
+        const open = (x: number, y: number, z: number): boolean => game.blockAt(Math.floor(x), Math.floor(y), Math.floor(z)) === "water";
+        let side = 0;
+        for (let turn = 0; turn < 8; turn += 1) {
+          const ox = Math.sin(turn * Math.PI / 4); const oz = Math.cos(turn * Math.PI / 4);
+          const y = mob.position.y + 0.6;
+          if ([1.1, 2.2].every((reach) => open(mob.position.x + ox * reach, y, mob.position.z + oz * reach) && open(mob.position.x + ox * reach, y + 1, mob.position.z + oz * reach) && open(mob.position.x + ox * reach, y + 1.7, mob.position.z + oz * reach))) { side = turn; break; }
+        }
+        game.command(`/tp ${mob.position.x + Math.sin(side * Math.PI / 4) * 2.2} ${mob.position.y + 0.6} ${mob.position.z + Math.cos(side * Math.PI / 4) * 2.2}`); game.advance(0.1);
+        const now = game.snapshot();
+        const seen = now.mobs.find((entry) => entry.id === mob.id)!;
+        const dx = seen.position.x - now.player.position.x; const dz = seen.position.z - now.player.position.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(seen.position.y + 0.3 - (now.player.position.y + 1.62), Math.hypot(dx, dz)));
+        // The prompt is read every fourth tick.
+        game.advance(4 / 60);
+        return seen;
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // Deep water near the camp; a paddleback turns up in it before long, near the bed, and never a second one.
+  const sea = await page.evaluate(() => {
+    game().command("/time set noon"); game().command("/peace on"); game().command("/gamemode creative"); game().advance(0.2);
+    const from = game().snapshot().player.position;
+    let spot: { x: number; z: number } | null = null;
+    for (let radius = 8; radius < 70 && spot === null; radius += 4) for (let step = 0; step < 24 && spot === null; step += 1) {
+      const x = Math.floor(from.x + Math.cos(step / 24 * Math.PI * 2) * radius); const z = Math.floor(from.z + Math.sin(step / 24 * Math.PI * 2) * radius);
+      let deep = true; for (let y = 62; y >= 55; y -= 1) if (game().blockAt(x, y, z) !== "water") deep = false;
+      if (deep) spot = { x, z };
+    }
+    if (spot === null) return null;
+    game().command(`/tp ${spot.x + 0.5} 59 ${spot.z + 0.5}`); game().advance(0.5);
+    let most = 0; let found = -1;
+    for (let second = 0; second < 90; second += 1) {
+      game().advance(1);
+      const count = game().snapshot().mobs.filter((mob) => mob.kind === "paddleback").length;
+      most = Math.max(most, count);
+      if (count > 0 && found < 0) found = second;
+      if (found >= 0 && second > found + 20) break;
+    }
+    const mob = game().snapshot().mobs.find((entry) => entry.kind === "paddleback") ?? null;
+    return { spot, most, found, mob: mob === null ? null : { y: mob.position.y, in: game().blockAt(Math.floor(mob.position.x), Math.floor(mob.position.y + 0.3), Math.floor(mob.position.z)), health: mob.health } };
+  });
+  expect(sea).not.toBeNull();
+  expect(sea!.most).toBe(1);
+  expect(sea!.mob).not.toBeNull();
+  expect(["water", "ribbonweed"]).toContain(sea!.mob!.in);
+  expect(sea!.mob!.y).toBeLessThan(60);
+  expect(sea!.mob!.health).toBe(20);
+
+  // It wants ribbonweed; an empty hand gets nothing, a ribbon of weed gets a hold on its shell.
+  const taken = await page.evaluate(() => {
+    game().command("/gamemode survival"); game().advance(0.1);
+    const mob = stand();
+    const bare = game().snapshot().prompt?.text ?? null;
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.05);
+    const refused = game().snapshot().mount;
+    // A while under water unaided costs breath.
+    game().advance(4);
+    const winded = game().snapshot().player.air;
+    game().give("ribbonweed", 3); game().advance(0.1); hold("ribbonweed");
+    stand();
+    const offered = game().snapshot().prompt?.text ?? null;
+    const before = game().events().length;
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.05);
+    const now = game().snapshot();
+    return { id: mob.id, bare, refused, winded, offered, mount: now.mount, tow: now.tow, prompt: now.prompt?.text ?? null, left: game().inspectInventory()!["ribbonweed"], began: game().events().slice(before).some((event) => event.kind === "tow-began"), milestone: now.milestones.includes("towed") };
+  });
+  expect(taken.bare).toBe("It would tow you for ribbonweed");
+  expect(taken.refused).toBeNull();
+  expect(taken.winded).toBeLessThan(700);
+  expect(taken.offered).toBe("Offer the ribbonweed and take hold");
+  expect(taken.mount).toBe(taken.id);
+  expect(taken.tow).toBeGreaterThan(2350);
+  expect(taken.prompt).toBe("Look where you would go; sneak to let go");
+  expect(taken.left).toBe(2);
+  expect(taken.began).toBe(true);
+  expect(taken.milestone).toBe(true);
+
+  // It goes where the wayfarer looks, fast, and its air is theirs; steered at the sky it still keeps under.
+  const towed = await page.evaluate((spot) => {
+    const start = game().snapshot().player.position;
+    game().setLook(Math.atan2(-(spot.x + 0.5 - start.x), -(spot.z + 0.5 - start.z)), 0.1); game().setMove(0, -1); game().advance(4);
+    const along = game().snapshot().player.position;
+    const air = game().snapshot().player.air;
+    game().setLook(game().snapshot().player.yaw, 1.3); game().advance(5);
+    const up = game().snapshot();
+    game().setMove(0, 0); game().advance(0.5);
+    const mob = up.mobs.find((entry) => entry.id === up.mount)!;
+    return { went: Math.hypot(along.x - start.x, along.z - start.z), air, top: up.player.position.y, under: up.player.eyeInWater, health: up.player.health, astride: Math.hypot(mob.position.x - up.player.position.x, mob.position.z - up.player.position.z) };
+  }, sea!.spot);
+  expect(towed.went).toBeGreaterThan(12);
+  expect(towed.air).toBeGreaterThan(taken.winded);
+  expect(towed.under).toBe(true);
+  expect(towed.top).toBeLessThan(62);
+  expect(towed.health).toBe(20);
+  expect(towed.astride).toBeLessThan(0.2);
+
+  // More ribbonweed held out on the way buys the whole tow again; sneaking lets go without a word.
+  const loosed = await page.evaluate(() => {
+    game().advance(6);
+    const low = game().snapshot().tow;
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.05);
+    const fed = { tow: game().snapshot().tow, left: game().inspectInventory()!["ribbonweed"] };
+    const before = game().events().length; const said = game().snapshot().chatLog.length;
+    game().setHeld({ sneak: true }); game().advance(0.2); game().setHeld({ sneak: false }); game().advance(0.1);
+    return { low, fed, mount: game().snapshot().mount, tow: game().snapshot().tow, ended: game().events().slice(before).some((event) => event.kind === "tow-ended"), words: game().snapshot().chatLog.length - said };
+  });
+  expect(loosed.low).toBeLessThan(1600);
+  expect(loosed.fed.tow).toBeGreaterThan(2350);
+  expect(loosed.fed.left).toBe(1);
+  expect(loosed.mount).toBeNull();
+  expect(loosed.tow).toBe(0);
+  expect(loosed.ended).toBe(true);
+  expect(loosed.words).toBe(0);
+
+  // Left to run out, the tow flags, and then the paddleback shrugs its passenger off.
+  const spent = await page.evaluate(() => {
+    stand();
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.05);
+    const held = game().snapshot().mount;
+    // One call to advance runs a bounded number of ticks, so a long wait is taken a second at a time.
+    for (let second = 0; second < 36; second += 1) game().advance(1);
+    const flagging = game().snapshot().chatLog.at(-1);
+    const air = game().snapshot().player.air;
+    game().advance(6);
+    const end = game().snapshot();
+    game().command("/gamemode creative"); game().advance(0.1);
+    return { held, flagging, air, mount: end.mount, said: end.chatLog.at(-1), left: game().inspectInventory()!["ribbonweed"] ?? 0, alive: end.phase };
+  });
+  expect(spent.held).toBe(taken.id);
+  expect(spent.flagging).toBe("The paddleback is slowing: it wants more ribbonweed");
+  expect(spent.air).toBe(900);
+  expect(spent.mount).toBeNull();
+  expect(spent.said).toBe("The paddleback shrugs you off and rows on");
+  expect(spent.left).toBe(0);
+  expect(spent.alive).toBe("playing");
+  expect(pageErrors).toEqual([]);
+});

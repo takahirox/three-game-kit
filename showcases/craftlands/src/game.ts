@@ -92,6 +92,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "relay", title: "Second Thoughts", description: "Send a signal through a relay or a contrary", item: "*relayed", icon: "relay" },
   { id: "shunt", title: "Heave-Ho", description: "Shove a block with a shunt", item: "*shunted", icon: "shunt" },
   { id: "chime", title: "First Notes", description: "Set a chime ringing", item: "*chime", icon: "chime" },
+  { id: "towed", title: "Shell and Wake", description: "Hold ribbonweed out to a paddleback in deep water, and let it tow you", item: "*towed", icon: "ribbonweed" },
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
@@ -234,7 +235,10 @@ const STRIKE_FAR = 72;
 const STRIKE_REACH = 3;
 const STRIKE_HARM = 8;
 /** A daystar takes forty seconds of the wayfarer's company to kindle, and loses ground as fast as it gained it while they are away. */
-export const KINDLE_TICKS = 2400;
+export /** How long a paddleback tows for one ribbon of weed. */
+const TOW_TICKS = 2400;
+const TOW_FLAGGING = 300;
+const KINDLE_TICKS = 2400;
 const KINDLE_REACH = 6;
 const KINDLE_LOSS = 1;
 /** How far above everything around it a daystar must stand before it will catch. */
@@ -491,6 +495,7 @@ class Game implements CraftlandsGame {
   private dawn = 0;
   private waymarks: readonly Waymark[] = Object.freeze([]);
   private waymarkTick = -1;
+  private towTicks = 0;
   private hasSave = false;
   private lastSaveTick: number | null = null;
   private dirtySinceSave = false;
@@ -1408,6 +1413,7 @@ class Game implements CraftlandsGame {
   private rideMount(tick: number): boolean {
     const mob = this.mobs.find((candidate) => candidate.id === this.mounted && candidate.deadTicks === 0);
     const player = this.player;
+    if (mob !== undefined && mob.kind === "paddleback") return this.rideTow(mob, tick);
     if (mob === undefined || !mob.saddled) { this.mounted = null; return false; }
     const height = MOB_DEFINITIONS[mob.kind].height;
     if (this.held.sneak && this.screen === "none" && tick - this.boardedTick > 12) {
@@ -1439,6 +1445,57 @@ class Game implements CraftlandsGame {
       this.hoofTravel = 0;
       const sound = this.world.definition(Math.floor(mob.position.x), Math.floor(mob.position.y - 0.05), Math.floor(mob.position.z)).sound;
       if (sound !== "none") this.emit("hoofbeat", sound);
+    }
+    return true;
+  }
+
+  /**
+   * Keeps the wayfarer along the shell of the paddleback that tows them: it swims where they look for as long as its
+   * mouthful of ribbonweed lasts, and the air it carries under its shell is theirs to breathe meanwhile.
+   */
+  private rideTow(mob: Mob, tick: number): boolean {
+    const player = this.player;
+    const released = this.held.sneak && this.screen === "none" && tick - this.boardedTick > 12;
+    this.towTicks -= 1;
+    if (released || this.towTicks <= 0 || !mob.inWater) {
+      this.mounted = null;
+      this.towTicks = 0;
+      player.velocity = vec3(mob.velocity.x * 0.5, 0, mob.velocity.z * 0.5);
+      player.fallStart = player.position.y;
+      if (!released) this.chat(mob.inWater ? "The paddleback shrugs you off and rows on" : "The paddleback will not leave the water");
+      this.emit("tow-ended", mob.kind, mob.id);
+      return false;
+    }
+    if (this.towTicks === TOW_FLAGGING) { this.chat("The paddleback is slowing: it wants more ribbonweed"); this.emit("tow-flagging", mob.kind, mob.id); }
+    player.position = vec3(mob.position.x, mob.position.y + 0.3, mob.position.z);
+    player.velocity = vec3(0, 0, 0);
+    player.grounded = false;
+    player.fallStart = player.position.y;
+    player.inWater = true; player.inLava = false;
+    player.eyeInWater = this.world.submerged(player.position.x, player.position.y + this.eyeHeight(), player.position.z);
+    player.sprinting = false; player.sneaking = false; player.flying = false;
+    player.walkPhase = 0;
+    return true;
+  }
+
+  /** What use does to a paddleback under the crosshair: a ribbon of weed buys a tow; more of it, held out mid-tow, buys a longer one. */
+  private handlePaddleback(tick: number): boolean {
+    const slot = this.heldStack();
+    if (slot?.key !== "ribbonweed" || this.riding !== null || this.aboard !== null) return false;
+    const towing = this.mounted === null ? null : this.mobs.find((candidate) => candidate.id === this.mounted && candidate.kind === "paddleback" && candidate.deadTicks === 0) ?? null;
+    if (this.mounted !== null && towing === null) return false;
+    const mob = towing ?? this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : 3.5, (candidate) => candidate.kind === "paddleback");
+    if (mob === null) return false;
+    if (towing !== null && this.towTicks > TOW_TICKS - 100) return true;
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.swing = 1;
+    this.towTicks = TOW_TICKS;
+    this.renderer?.emitDebris(vec3(mob.position.x, mob.position.y + 0.8, mob.position.z), 0x7fd6c2, 9, tick);
+    this.emit("mob-fed", mob.kind, mob.id);
+    if (towing === null) {
+      this.mounted = mob.id; this.boardedTick = tick; this.drawTicks = 0;
+      this.pendingObtained.add("*towed");
+      this.emit("tow-began", mob.kind, mob.id);
     }
     return true;
   }
@@ -1626,7 +1683,10 @@ class Game implements CraftlandsGame {
   private stepSurvival(tick: number): void {
     const player = this.player;
     if (this.mode === "creative") { player.air = TUNING.maximumAir; return; }
-    if (player.eyeInWater) {
+    if (player.eyeInWater && this.towTicks > 0 && this.mounted !== null) {
+      // A paddleback shares the air under its shell.
+      player.air = Math.min(TUNING.maximumAir, player.air + 2);
+    } else if (player.eyeInWater) {
       if (!this.effects.has("deepbreath")) player.air -= 1;
       if (player.air <= 0) { player.air = 0; if (tick % 60 === 0) this.hurt(2, "drowning", 0); }
     } else player.air = Math.min(TUNING.maximumAir, player.air + 4);
@@ -2191,6 +2251,7 @@ class Game implements CraftlandsGame {
       if (found !== null) { this.aboard = found.trundle.id; this.boardedTick = tick; this.drawTicks = 0; this.swing = 1; this.emit("trundle-boarded", PLAYER_ID); return; }
     }
     if (pressedUse && item?.key === "trundle" && this.setTrundle()) return;
+    if (pressedUse && this.handlePaddleback(tick)) return;
     if (pressedUse && this.handleLoper(tick)) return;
     // A bare hand on a snuffler that has taken to the wayfarer tells it to wait, or calls it along again.
     if (pressedUse && slot === null) {
@@ -2778,7 +2839,7 @@ class Game implements CraftlandsGame {
 
   private stepMobs(tick: number): void {
     const daylight = this.daylight();
-    const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, squalls: this.daybreak !== null ? "still" as const : this.kindling !== null ? "gale" as const : "wild" as const, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump } };
+    const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, squalls: this.daybreak !== null ? "still" as const : this.kindling !== null ? "gale" as const : "wild" as const, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump, pitch: this.player.pitch } };
     const events = [...stepMobs(this.mobs, context, () => this.nextEntityId++), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
       if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit(mob.kind === "stonewake" ? "wake-rears" : mob.kind === "squall" ? "squall-stoops" : "sporecap-swell", mob.kind, mob.id); }
@@ -2914,6 +2975,7 @@ class Game implements CraftlandsGame {
     if (this.riding === null && this.skiffUnderCrosshair(4) !== null) return say("Board the skiff");
     if (this.aboard === null && this.riding === null && this.mounted === null && this.trundleUnderCrosshair(4) !== null) return say("Climb into the trundle");
     if (item?.key === "trundle" && this.target !== null && isTrack(this.world.get(this.target.x, this.target.y, this.target.z))) return say("Set the trundle on the track");
+    if (this.mounted === null && this.riding === null && this.aboard === null && this.mobUnderCrosshair(3.5, (mob) => mob.kind === "paddleback") !== null) return say(item?.key === "ribbonweed" ? "Offer the ribbonweed and take hold" : "It would tow you for ribbonweed");
     const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
     if (peddler !== null) return say(`Barter with ${peddlerName(peddler.home?.x ?? peddler.position.x, peddler.home?.z ?? peddler.position.z, this.world.seed)}`);
     if (this.mounted === null && this.riding === null) {
@@ -2970,6 +3032,7 @@ class Game implements CraftlandsGame {
     }
     if (this.riding !== null && tick - this.boardedTick < 420) return say("Sneak to step out");
     if (this.aboard !== null && tick - this.boardedTick < 420) return say("Forward to punt along; sneak to climb out");
+    if (this.mounted !== null && this.towTicks > 0) return tick - this.boardedTick < 420 ? say("Look where you would go; sneak to let go") : null;
     if (this.mounted !== null && tick - this.boardedTick < 420) return say("Sneak to dismount");
     return null;
   }
@@ -4298,7 +4361,7 @@ class Game implements CraftlandsGame {
       }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
-      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|driftling|peddler|squall|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
+      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|paddleback|driftling|peddler|squall|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
       case "peace": {
         if (args[0] !== "on" && args[0] !== "off") { this.chat("Usage: /peace <on|off>"); break; }
         this.setPeaceful(args[0] === "on");
@@ -4445,6 +4508,7 @@ class Game implements CraftlandsGame {
       skiffs: Object.freeze(this.skiffs.map((skiff) => Object.freeze({ id: skiff.id, position: skiff.position, yaw: skiff.yaw }))),
       riding: this.riding,
       mount: this.mounted,
+      tow: this.mounted !== null ? this.towTicks : 0,
       trundles: Object.freeze(this.trundles.map((trundle) => Object.freeze({ id: trundle.id, position: trundle.position, yaw: trundle.yaw, pitch: trundle.pitch, speed: trundle.speed }))),
       aboard: this.aboard,
       prompt: this.prompt !== null && this.prompt.text !== "" ? this.prompt : null,

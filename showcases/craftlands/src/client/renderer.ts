@@ -83,6 +83,8 @@ export const SHADOW_LAYER = 1;
 /** The darkest the world is ever drawn, and where brightsight lifts that to. */
 const DARK_FLOOR = new THREE.Color(0.03, 0.032, 0.045);
 const SIGHT_FLOOR = new THREE.Color(0.5, 0.56, 0.6);
+/** The least the sea bed can look to an eye that is under water by day: water scatters what light it has. */
+const WATER_FLOOR = new THREE.Color(0.13, 0.25, 0.3);
 const PALETTE = Object.freeze({
   zenithDay: new THREE.Color(0x3a8ad8), zenithDusk: new THREE.Color(0x4b4a9c), zenithNight: new THREE.Color(0x060a1a),
   horizonDay: new THREE.Color(0xc4e6f0), horizonDusk: new THREE.Color(0xffa565), horizonNight: new THREE.Color(0x131c38),
@@ -143,6 +145,7 @@ class Renderer implements CraftlandsRenderer {
   /** The last bolt of lightning: a jagged ribbon from the cloud to what it struck, drawn for a fifth of a second. */
   private readonly bolt: THREE.Mesh;
   private boltUntil = -1;
+  private wetSight = 0;
   private boltLive = false;
   private flash = 0;
   /** Slow lights adrift in the Gloam's air. */
@@ -1307,7 +1310,7 @@ class Renderer implements CraftlandsRenderer {
     const curve = (level: number): number => level * level * (0.55 + 0.45 * level);
     const sky = curve(this.world.skyLight(bx, by, bz) / 15) * this.daylight;
     const block = curve(this.world.blockLight(bx, by, bz) / 15);
-    return Math.min(1.1, Math.max(0.05 + this.sight * 0.5, sky + block * 0.95));
+    return Math.min(1.1, Math.max(0.05 + this.sight * 0.5 + this.wetSight * 0.3, sky + block * 0.95));
   }
 
   render(): void {
@@ -1330,7 +1333,9 @@ class Renderer implements CraftlandsRenderer {
       const eye = this.eye;
       // Underground the sky and fog go nearly black so unloaded space beyond a cavern never reads as daylight.
       const eyeSky = this.world === null ? 15 : this.world.skyLight(Math.floor(eye.x), Math.floor(eye.y), Math.floor(eye.z));
-      const caveDark = Math.max(0.06, Math.pow(eyeSky / 15, 1.5));
+      // An eye under water adjusts to it: the gloom lifts a little, more by day than by night.
+      this.wetSight += ((underwater ? 0.3 + 0.7 * day : 0) - this.wetSight) * 0.1;
+      const caveDark = Math.max(0.06 + 0.4 * this.wetSight, Math.pow(eyeSky / 15, 1.5));
 
       const sky = this.skyUniforms;
       sky.zenithColor.value.copy(PALETTE.zenithNight).lerp(PALETTE.zenithDay, day).lerp(PALETTE.zenithDusk, dusk * 0.55 * Math.max(0.25, day));
@@ -1341,7 +1346,7 @@ class Renderer implements CraftlandsRenderer {
       const light = this.lightUniforms;
       // Brightsight lifts the darkest the world can look, easing in and out over a moment.
       this.sight += ((snapshot.effects.some((effect) => effect.kind === "brightsight") ? 1 : 0) - this.sight) * 0.08;
-      light.lightFloor.value.copy(DARK_FLOOR).lerp(SIGHT_FLOOR, this.sight);
+      light.lightFloor.value.copy(DARK_FLOOR).lerp(WATER_FLOOR, this.wetSight).lerp(SIGHT_FLOOR, this.sight);
       if (sunHeight >= 0) {
         sky.sunDir.value.copy(this.sunPosition);
         light.sunColor.value.copy(PALETTE.sunLow).lerp(PALETTE.sunHigh, smoothstep(0.05, 0.5, sunHeight)).multiplyScalar(smoothstep(0, 0.16, sunHeight));

@@ -204,6 +204,18 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
     part("legR", null, [-0.14, 0.62, 0], [0.26, 0.62, 0.28], [0, -0.31, 0], uniform(T.peddlerPack)),
   ],
   // Finlet: a narrow body with a tail that beats from side to side, a back fin and two small side fins.
+  // Paddleback: a low dome of shell, a blunt head out in front, and four paddles that row in pairs.
+  paddleback: [
+    part("body", null, [0, 0.3, 0], [1.0, 0.36, 1.25], [0, 0.02, 0], uniform(T.paddlebackShell)),
+    part("crown", "body", [0, 0.2, 0], [0.7, 0.14, 0.9], [0, 0.05, 0], uniform(T.paddlebackShell)),
+    part("plate", "body", [0, -0.16, 0], [0.9, 0.08, 1.1], [0, -0.03, 0], uniform(T.paddlebackSkin)),
+    part("head", "body", [0, -0.02, -0.62], [0.3, 0.24, 0.34], [0, 0, -0.15], withFront(T.paddlebackFace, T.paddlebackSkin)),
+    part("paddleFL", "body", [0.45, -0.1, -0.36], [0.6, 0.07, 0.3], [0.3, 0, 0], uniform(T.paddlebackSkin), [0, -0.35, 0]),
+    part("paddleFR", "body", [-0.45, -0.1, -0.36], [0.6, 0.07, 0.3], [-0.3, 0, 0], uniform(T.paddlebackSkin), [0, 0.35, 0]),
+    part("paddleBL", "body", [0.42, -0.1, 0.48], [0.36, 0.06, 0.24], [0.18, 0, 0], uniform(T.paddlebackSkin), [0, 0.5, 0]),
+    part("paddleBR", "body", [-0.42, -0.1, 0.48], [0.36, 0.06, 0.24], [-0.18, 0, 0], uniform(T.paddlebackSkin), [0, -0.5, 0]),
+    part("tail", "body", [0, -0.1, 0.62], [0.1, 0.07, 0.2], [0, 0, 0.1], uniform(T.paddlebackSkin)),
+  ],
   finlet: [
     part("body", null, [0, 0.15, 0], [0.14, 0.2, 0.4], [0, 0, 0], withFront(T.finletFace, T.finletScale)),
     part("tail", "body", [0, 0, 0.2], [0.04, 0.22, 0.18], [0, 0, 0.09], uniform(T.finletFin)),
@@ -449,6 +461,16 @@ class Renderer implements MobRenderer {
         if (right !== undefined) right.rotation.z = -beat;
         if (tail !== undefined) tail.rotation.y = Math.sin(timeSeconds * 3 + view.id) * 0.3;
         model.root.rotation.x = stoop ? -0.7 : hang ? -0.35 : 0;
+      }
+      // A paddleback rows: fore paddles sweep down and back together, hind ones trail and steer.
+      if (view.kind === "paddleback") {
+        const stroke = view.deadTicks > 0 ? 0 : Math.sin(view.walkPhase * 0.9 + timeSeconds * 1.6 + view.id);
+        const reach = 0.42;
+        const fl = model.parts.get("paddleFL"); const fr = model.parts.get("paddleFR"); const bl = model.parts.get("paddleBL"); const br = model.parts.get("paddleBR");
+        if (fl !== undefined) { fl.rotation.z = stroke * reach; fl.rotation.y = -0.35 + stroke * 0.25; }
+        if (fr !== undefined) { fr.rotation.z = -stroke * reach; fr.rotation.y = 0.35 - stroke * 0.25; }
+        if (bl !== undefined) bl.rotation.z = -stroke * reach * 0.5;
+        if (br !== undefined) br.rotation.z = stroke * reach * 0.5;
       }
       // A driftling carries its own soft light, and bobs where it hangs.
       const lit = brightnessAt(view.position.x, view.position.y + definition.height * 0.5, view.position.z);

@@ -8,7 +8,7 @@ import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
 import { HEIGHT, realmAt } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake" | "driftling" | "squall";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake" | "driftling" | "squall" | "paddleback";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -64,6 +64,7 @@ export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.
   stonewake: define("stonewake", "Stonewake", { halfWidth: 0.7, height: 2.8, eyeHeight: 2.35, maxHealth: 150, speed: 1.8, hostile: true, drops: [{ key: "wakeheart", min: 1, max: 1 }, { key: "amber_shard", min: 4, max: 8 }], xp: 60, attackDamage: 9, attackReach: 4, favourite: null, boss: true }),
   driftling: define("driftling", "Driftling", { halfWidth: 0.3, height: 0.9, eyeHeight: 0.6, maxHealth: 6, speed: 0.9, hostile: false, drops: [{ key: "drift_silk", min: 1, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "starbloom", floats: true }),
   squall: define("squall", "Squall", { halfWidth: 0.4, height: 0.45, eyeHeight: 0.25, maxHealth: 12, speed: 5, hostile: true, drops: [{ key: "feather", min: 1, max: 3 }, { key: "drift_silk", min: 0, max: 1 }], xp: 6, attackDamage: 3, attackReach: 1.4, favourite: null, flies: true }),
+  paddleback: define("paddleback", "Paddleback", { halfWidth: 0.55, height: 0.6, eyeHeight: 0.35, maxHealth: 20, speed: 1.1, hostile: false, drops: [], xp: 3, attackDamage: 0, attackReach: 0, favourite: "ribbonweed", aquatic: true }),
   thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6, favourite: null }),
 });
 
@@ -165,7 +166,7 @@ export interface MobWorldContext {
   readonly peaceful?: boolean;
   /** How the Gloam's air stands: "still" once it has a morning (no squalls come), "gale" while a daystar kindles (they come thick and fast). */
   readonly squalls?: "still" | "gale" | "wild";
-  readonly rider?: Readonly<{ readonly mobId: number; readonly yaw: number; readonly forward: number; readonly strafe: number; readonly jump: boolean }> | null;
+  readonly rider?: Readonly<{ readonly mobId: number; readonly yaw: number; readonly forward: number; readonly strafe: number; readonly jump: boolean; readonly pitch?: number }> | null;
 }
 
 /** A ridden loper's pace flat out, sideways and backing up, and the spring in its leap (a block and a half and a bit). */
@@ -211,6 +212,10 @@ export const SLAM_WINDUP = 36;
 export const SLAM_RADIUS = 5.5;
 const PASSIVE_CAP = 12;
 const AQUATIC_CAP = 8;
+/** How fast a paddleback tows whoever holds its shell, and how deep the water must stand for one to live in it. */
+export const TOW_SPEED = 4.4;
+const PADDLEBACK_DEPTH = 6;
+const PADDLEBACK_CHANCE = 0.2;
 const LOPER_CAP = 2;
 const HOSTILE_CAP = 10;
 
@@ -437,6 +442,19 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       mob.moving = true;
       mob.headYaw = mob.yaw;
       mob.headPitch = 0;
+    } else if (rider !== null && definition.aquatic) {
+      // With a hand on its shell it swims where the wayfarer looks, up and down as well as along, and keeps under the surface.
+      mob.panicTicks = 0;
+      mob.yaw = rider.yaw; mob.wanderYaw = rider.yaw; mob.headYaw = rider.yaw; mob.headPitch = 0;
+      const pitch = rider.pitch ?? 0;
+      const push = Math.max(0, rider.forward) * TOW_SPEED;
+      wishX = -Math.sin(mob.yaw) * Math.cos(pitch) * push;
+      wishZ = -Math.cos(mob.yaw) * Math.cos(pitch) * push;
+      mob.drift = (Math.sin(pitch) * push + (rider.jump ? 1.6 : 0)) / definition.speed;
+      if (world.definition(Math.floor(mob.position.x), Math.floor(mob.position.y + 2.1), Math.floor(mob.position.z)).fluid !== "water") mob.drift = Math.min(mob.drift, -0.4);
+      if (mob.inWater) mob.dryTicks = 0;
+      mob.moving = push > 0.05;
+      mob.wanderTicks = 60;
     } else if (rider !== null) {
       // Under the saddle it goes where it is pointed: no wandering, no bolting, no balking at edges.
       mob.panicTicks = 0; mob.fondTicks = 0;
@@ -519,7 +537,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       let pace = 1;
       if (definition.aquatic) {
         // Swimmers keep to the water: turn from banks and the bed, level off under the surface.
-        const wet = (px: number, py: number, pz: number): boolean => world.isLiquid(Math.floor(px), Math.floor(py), Math.floor(pz));
+        const wet = (px: number, py: number, pz: number): boolean => world.definition(Math.floor(px), Math.floor(py), Math.floor(pz)).fluid === "water";
         mob.wanderTicks -= 1;
         if (mob.wanderTicks <= 0) {
           mob.wanderTicks = 60 + Math.floor(roll(1) * 160);
@@ -528,11 +546,13 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         }
         if (mob.inWater) {
           mob.dryTicks = 0;
-          const aheadX = mob.position.x - Math.sin(mob.wanderYaw) * 0.9;
-          const aheadZ = mob.position.z - Math.cos(mob.wanderYaw) * 0.9;
+          const aheadX = mob.position.x - Math.sin(mob.wanderYaw) * (0.7 + definition.halfWidth);
+          const aheadZ = mob.position.z - Math.cos(mob.wanderYaw) * (0.7 + definition.halfWidth);
           if (!wet(aheadX, mob.position.y + 0.15, aheadZ)) { mob.wanderYaw += Math.PI * (0.55 + roll(6) * 0.5); mob.wanderTicks = Math.max(mob.wanderTicks, 20); }
           if (!wet(mob.position.x, mob.position.y + 0.9, mob.position.z)) mob.drift = -0.5;
           else if (!wet(mob.position.x, mob.position.y - 0.5, mob.position.z)) mob.drift = 0.4;
+          // A paddleback keeps near the bed, where the ribbonweed is.
+          else if (mob.kind === "paddleback" && wet(mob.position.x, mob.position.y - 2.5, mob.position.z)) mob.drift = Math.min(mob.drift, -0.25);
           mob.moving = true;
           pace = mob.panicTicks > 0 ? 2.4 : 1;
         } else {
@@ -711,7 +731,8 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     }
     if (rider !== null && rider.jump && mob.grounded && !mob.inWater) { vy = RIDE_JUMP_SPEED; mob.grounded = false; }
     // A ridden loper takes a full block in its stride.
-    const resolved = moveWithCollision(world, mob.position, definition.halfWidth, definition.height, vx * dt, vy * dt, vz * dt, false, rider !== null ? 1.05 : 0.6);
+    // A towing paddleback makes room for whoever lies along its shell.
+    const resolved = moveWithCollision(world, mob.position, definition.halfWidth, rider !== null && definition.aquatic ? 1.9 : definition.height, vx * dt, vy * dt, vz * dt, false, rider !== null && !definition.aquatic ? 1.05 : 0.6);
     mob.position = resolved.position;
     if (resolved.hitX) vx = 0;
     if (resolved.hitZ) vz = 0;
@@ -884,6 +905,20 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
       if (!world.isLoaded(ox, oz) || world.get(ox, oy, oz) !== WATER) continue;
       spawn("finlet", ox, oy + 0.3, oz, context.rng(salt + 6 + member) * Math.PI * 2);
       aquatic += 1;
+    }
+  }
+
+  // A paddleback rows alone along the bed of deep water: never more than one about.
+  if (!mobs.some((mob) => mob.kind === "paddleback" && mob.deadTicks === 0) && context.rng(3100) < PADDLEBACK_CHANCE) {
+    const angle = context.rng(3101) * Math.PI * 2;
+    const radius = 18 + context.rng(3102) * 26;
+    const x = Math.floor(px + Math.cos(angle) * radius);
+    const z = Math.floor(pz + Math.sin(angle) * radius);
+    const surface = world.isLoaded(x, z) ? world.heightAt(x, z) : -1;
+    if (surface >= PADDLEBACK_DEPTH + 1 && world.get(x, surface, z) === WATER) {
+      let depth = 1;
+      while (depth < 24 && world.get(x, surface - depth, z) === WATER) depth += 1;
+      if (depth >= PADDLEBACK_DEPTH) spawn("paddleback", x, surface - depth + 1.4, z, context.rng(3103) * Math.PI * 2);
     }
   }
 

@@ -137,6 +137,8 @@ export interface CraftlandsSnapshot {
   readonly riding: number | null;
   /** Id of the loper the wayfarer is riding, if any. */
   readonly mount: number | null;
+  /** Ticks left of a paddleback's tow; zero when not towed. */
+  readonly tow: number;
   /** Shelves in view with something on them: the wall each hangs on, and the item keys standing left and right ("" for a bare place). */
   readonly shelves: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly facing: number; readonly items: readonly string[] }>[];
   /** Trundles on their tracks; `position` is the middle of the wheels' footing, `speed` is along the line (blocks a second). */

@@ -1144,6 +1144,37 @@ const PIPWING_FACE = [
   "................",
 ];
 
+function paddlebackShell(px: number, py: number, noise: number): Pixel {
+  // Plates eight across, each with a pale seam round it and a darker heart.
+  const cx = px % 8; const cy = py % 8;
+  const seam = cx === 0 || cy === 0;
+  const heart = cx >= 3 && cx <= 5 && cy >= 3 && cy <= 5;
+  return solid(seam ? 0xa9d6c0 : heart ? 0x1f5f58 : 0x2f8073, 0.9 + noise * 0.16);
+}
+
+function paddlebackSkin(px: number, py: number, noise: number): Pixel {
+  return solid((px * 5 + py * 3) % 13 === 0 ? 0x8c7448 : 0xd8c28e, 0.9 + noise * 0.14);
+}
+
+const PADDLEBACK_FACE = [
+  "................",
+  "................",
+  "................",
+  "................",
+  "KKK..........KKK",
+  "KWK..........KWK",
+  "KKK..........KKK",
+  "................",
+  "................",
+  "................",
+  "..MMMMMMMMMMMM..",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+];
+
 const SQUALL_FACE = [
   "................",
   "................",
@@ -2524,6 +2555,10 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [MOB_TILE.peddlerPack]: (px, py, noise) => py === 4 || py === 11 ? speckle(0x5a4630, noise, 0.06) : px === 3 || px === 12 ? speckle(0x6b5338, noise, 0.06) : speckle(0x9c7f55, noise, 0.1),
   [MOB_TILE.peddlerRoll]: (px, _py, noise) => px % 5 === 2 ? speckle(0x5a4630, noise, 0.06) : speckle(0xa8473a, noise, 0.1),
   // Finlet: silver flanks under an amber back, scales picked out in a staggered grid.
+  // Paddleback: sea-green plates ringed pale, over sandy skin freckled dark.
+  [MOB_TILE.paddlebackShell]: paddlebackShell,
+  [MOB_TILE.paddlebackSkin]: paddlebackSkin,
+  [MOB_TILE.paddlebackFace]: mobFace(paddlebackSkin, PADDLEBACK_FACE, { K: 0x14181a, W: 0xfdf8ec, M: 0x6d5a3c }),
   [MOB_TILE.squallBack]: (px, py, noise) => solid((px * 3 + py * 5) % 11 === 0 ? 0x4a5a8c : 0x1d2440, 0.9 + noise * 0.2),
   [MOB_TILE.squallBelly]: (px, py, noise) => solid(py % 4 === 0 ? 0x9fb4c8 : 0xc9d8e4, 0.9 + noise * 0.1 - (px === 0 || px === 15 ? 0.2 : 0)),
   [MOB_TILE.squallFace]: mobFace((px, py, noise) => solid((px * 3 + py * 5) % 11 === 0 ? 0x4a5a8c : 0x1d2440, 0.9 + noise * 0.2), SQUALL_FACE, { Y: 0xfff3a8, K: 0x0b0e1a, M: 0xc9d8e4 }),

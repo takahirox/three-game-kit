@@ -27,4 +27,6 @@ export const MOB_TILE = Object.freeze({
   driftlingBell: 315, driftlingFace: 316, driftlingRibbon: 317,
   // Squall: a dark ray of the Gloam's air, pale underneath, with a whip of a tail.
   squallBack: 320, squallBelly: 321, squallFace: 322,
+  // Paddleback: a domed sea-green shell over sandy skin, rowing along the sea bed.
+  paddlebackShell: 327, paddlebackSkin: 328, paddlebackFace: 329,
 });
