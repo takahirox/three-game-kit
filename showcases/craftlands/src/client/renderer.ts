@@ -68,6 +68,8 @@ export interface CraftlandsRendererInspection {
   readonly cloudShadow: number;
   /** Cookfires near enough that their smoke is drawn. */
   readonly smoking: number;
+  /** Leaves that have let go of the crowns round the eye since the renderer was made. */
+  readonly leavesShed: number;
   /** Where the haze closes, in blocks from the eye. */
   readonly fogFar: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
@@ -93,6 +95,7 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   readonly debris: ParticleEmitter;
   readonly flames: ParticleEmitter;
   readonly smoke: ParticleEmitter;
+  readonly leafFall: ParticleEmitter;
   readonly disposed: boolean;
   readonly screenshotReady: boolean;
   readonly atlasCanvas: HTMLCanvasElement;
@@ -180,6 +183,17 @@ interface Fire { readonly x: number; readonly y: number; readonly z: number; rea
 /** How far off a cookfire's smoke is still drawn, and how often (in frames) each fire lets a puff go. */
 const SMOKE_REACH = 56;
 const SMOKE_EVERY = 0.16;
+/** Leaves let go: how often the crowns round the eye are tried, how many columns a try looks down, and how far out. */
+const SHED_EVERY = 0.3;
+const SHED_TRIES = 3;
+const SHED_REACH = 14;
+/** One opaque pixel, so a particle is drawn as a plain square the size of a block-art texel or two. */
+function speckTexture(): THREE.DataTexture {
+  const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+  texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 /** A puff of smoke as the block art would draw it: a blunt-cornered square of pixels, thicker at the heart. */
 const PUFF = ["..oooo..", ".oooooo.", "oooOOooo", "ooOOOOoo", "ooOOOOoo", "oooOOooo", ".oooooo.", "..oooo.."];
 function puffTexture(): THREE.DataTexture {
@@ -222,6 +236,7 @@ class Renderer implements CraftlandsRenderer {
   readonly debris: ParticleEmitter;
   readonly flames: ParticleEmitter;
   readonly smoke: ParticleEmitter;
+  readonly leafFall: ParticleEmitter;
   readonly atlasCanvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -261,6 +276,11 @@ class Renderer implements CraftlandsRenderer {
   private smoking = 0;
   private smokeAt = 0;
   private readonly puff = puffTexture();
+  private readonly speck = speckTexture();
+  private shedAt = 0;
+  private shedSeed = 1;
+  private shed = 0;
+  private readonly leafColours: (number | null | undefined)[] = [];
   private dayLight = 1;
   private readonly farMaterial: THREE.ShaderMaterial;
   private far: FarTerrain | null = null;
@@ -612,6 +632,22 @@ class Renderer implements CraftlandsRenderer {
       renderOrder: 12,
       texture: this.puff,
     });
+    // Leaves that have let go: single specks that sink slowly, turning, and drift the way the smoke leans.
+    this.leafFall = createParticleEmitter(this.scene, {
+      capacity: 160,
+      seed: 31,
+      shape: { kind: "box", halfExtents: { x: 0.4, y: 0.02, z: 0.4 } },
+      speed: [0, 0.25],
+      lifetimeMs: [3600, 6200],
+      size: [0.07, 0.11],
+      angularVelocity: [-3.5, 3.5],
+      opacityOverLife: [{ time: 0, value: 1 }, { time: 0.85, value: 1 }, { time: 1, value: 0 }],
+      acceleration: { x: -0.4, y: -1.35, z: -0.11 },
+      drag: 1.25,
+      blending: "normal",
+      renderOrder: 12,
+      texture: this.speck,
+    });
     this.resize(testMode ? 1280 : innerWidth, testMode ? 720 : innerHeight);
     if (!testMode) this.pool = createMeshPool(
       (result) => {
@@ -804,6 +840,28 @@ class Renderer implements CraftlandsRenderer {
 
   /** Mean colours of the ground's tiles, read off the atlas, for painting the far land to match the near. */
   /** What a block looks like from afar: grass, snow, water and the three kinds of crown take the long view's own colours; anything else, its top tile's mean. */
+  /** A roll for the leaf fall: the renderer's own small generator, so the simulation's randomness is left alone. */
+  private shedRoll(): number {
+    this.shedSeed = (Math.imul(this.shedSeed, 1664525) + 1013904223) >>> 0;
+    return this.shedSeed / 4294967296;
+  }
+
+  /** The colour a falling leaf of this block takes, or null if the block is no leaf. */
+  private leafColour(id: number): number | null {
+    const known = this.leafColours[id];
+    if (known !== undefined) return known;
+    const definition = blockById(id);
+    let colour: number | null = null;
+    if (definition.key.endsWith("_leaves")) {
+      const tint = definition.tint === "foliage" ? [0.44, 0.75, 0.29] : definition.tint === "amber" ? [0.93, 0.6, 0.22] : definition.tint === "pine" ? [0.24, 0.52, 0.44] : [1, 1, 1];
+      const { tinted, plain } = this.tileParts(definition.tiles.top);
+      const channel = (index: number) => Math.min(255, Math.round((tinted[index]! * tint[index]! + plain[index]!) * 255));
+      colour = (channel(0) << 16) | (channel(1) << 8) | channel(2);
+    }
+    this.leafColours[id] = colour;
+    return colour;
+  }
+
   private describeFar(id: number): FarStuff {
     const known = this.farStuff[id];
     if (known !== undefined) return known;
@@ -1870,6 +1928,22 @@ class Renderer implements CraftlandsRenderer {
         }
         this.smoking = smoking;
       }
+      if (this.world !== null && (snapshot.time - this.shedAt >= SHED_EVERY || snapshot.time < this.shedAt)) {
+        this.shedAt = snapshot.time;
+        // Now and then a leaf with air under it lets go. A couple of columns round the eye are looked down each time, so a wood sheds steadily and a lone tree seldom.
+        for (let attempt = 0; attempt < SHED_TRIES; attempt += 1) {
+          const x = Math.floor(eye.x + (this.shedRoll() - 0.5) * 2 * SHED_REACH); const z = Math.floor(eye.z + (this.shedRoll() - 0.5) * 2 * SHED_REACH);
+          let y = Math.min(HEIGHT - 1, Math.floor(eye.y) + 12); const floor = Math.max(1, Math.floor(eye.y) - 12);
+          let colour: number | null = null;
+          for (; y >= floor; y -= 1) { colour = this.leafColour(this.world.get(x, y, z)); if (colour !== null && this.world.get(x, y - 1, z) === AIR) break; colour = null; }
+          if (colour === null) continue;
+          this.shed += 1;
+          // It takes the light of the air it drops into, as the crown over it does.
+          const light = Math.min(1, this.brightnessAt(x + 0.5, y - 0.5, z + 0.5));
+          const r = Math.round(((colour >> 16) & 255) * light); const g = Math.round(((colour >> 8) & 255) * light); const b = Math.round((colour & 255) * light);
+          if (!this.testMode) this.leafFall.emit(1, { position: { x: x + 0.5, y: y - 0.06, z: z + 0.5 }, color: (r << 16) | (g << 8) | b, seed: (this.shedSeed ^ (x * 73856093) ^ (z * 19349663)) >>> 0 });
+        }
+      }
       if (!this.testMode && this.frameCount % 3 === 0) {
         for (const entry of this.chunks.values()) for (const torch of entry.torches) {
           if (Math.abs(torch.x - eye.x) > 24 || Math.abs(torch.z - eye.z) > 24) continue;
@@ -1947,6 +2021,7 @@ class Renderer implements CraftlandsRenderer {
       farGlows: this.far?.glows ?? 0,
       cloudShadow: this.lightUniforms.cloudShadow.value.x,
       smoking: this.smoking,
+      leavesShed: this.shed,
       fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),
@@ -1983,6 +2058,7 @@ class Renderer implements CraftlandsRenderer {
     this.far = null;
     this.coverTexture.dispose();
     this.puff.dispose();
+    this.speck.dispose();
     this.pool?.dispose();
     this.pool = null;
     this.meshing.clear();

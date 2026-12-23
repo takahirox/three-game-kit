@@ -571,7 +571,7 @@ class Game implements CraftlandsGame {
       const renderer = this.renderer;
       features.push(
         feature("craftlands.camera", "Publishes the first-person eye transform each presentation frame", { kind: "system", id: "craftlands.camera.view", domain: "client-presentation", phase: "camera-view", priority: 0, run: () => renderer.setCamera(this.eyePosition(), this.player.yaw, this.player.pitch) }),
-        createParticleFeature({ emitters: [renderer.debris, renderer.flames, renderer.smoke] }),
+        createParticleFeature({ emitters: [renderer.debris, renderer.flames, renderer.smoke, renderer.leafFall] }),
         createRenderingFeature({ renderer }),
       );
     }
@@ -1700,21 +1700,38 @@ class Game implements CraftlandsGame {
     player.walkPhase += moved * 4;
     if (player.grounded && !inWater && !player.flying) {
       this.stepDistance += moved;
-      if (this.stepDistance >= (sneaking ? 2.4 : 1.7)) { this.stepDistance = 0; const sound = this.groundSound(); if (sound !== "none") this.emit("step", sound); }
+      if (this.stepDistance >= (sneaking ? 2.4 : 1.7)) {
+        this.stepDistance = 0;
+        const ground = this.groundBlock();
+        if (ground !== null) {
+          this.emit("step", ground.sound);
+          // A runner's heels kick a little of the ground up.
+          if (player.sprinting) this.renderer?.emitDebris(vec3(resolved.position.x, resolved.position.y + 0.08, resolved.position.z), ground.color, 3, tick);
+        }
+      }
     }
-    if (inWater && !this.wasInWater && player.velocity.y < -2.5) this.emit("splash", PLAYER_ID, -player.velocity.y);
+    if (inWater && !this.wasInWater && player.velocity.y < -2.5) {
+      this.emit("splash", PLAYER_ID, -player.velocity.y);
+      this.renderer?.emitDebris(vec3(resolved.position.x, resolved.position.y + 0.6, resolved.position.z), 0xbfe6f2, Math.min(36, Math.round(8 - player.velocity.y * 2)), tick);
+    }
     this.wasInWater = inWater;
     if (player.sprinting && moved > 0) this.addExhaustion(0.1 * moved);
     player.position = resolved.position;
     if (resolved.hitX) vx = 0;
     if (resolved.hitZ) vz = 0;
+    const land = (): void => {
+      const fall = player.fallStart - player.position.y;
+      if (!inWater && !player.flying && fall > 3) { const damage = Math.max(0, Math.round(fall - 3)); if (damage > 0) { this.hurt(damage, "fall", 10); this.renderer?.emitDebris(player.position, 0x8a5a33, 14, tick); this.emit("hard-landing", PLAYER_ID, fall); } }
+      else if (fall > 1) {
+        const ground = this.groundBlock();
+        this.emit("landed", ground === null ? "stone" : ground.sound, fall);
+        // Coming down off a ledge raises a puff of whatever was landed on.
+        if (ground !== null && !inWater && !player.flying) this.renderer?.emitDebris(vec3(player.position.x, player.position.y + 0.08, player.position.z), ground.color, Math.min(12, Math.round(3 + fall * 2)), tick);
+      }
+    };
     if (resolved.hitY) {
       if (vy < 0) {
-        if (!player.grounded) {
-          const fall = player.fallStart - player.position.y;
-          if (!inWater && !player.flying && fall > 3) { const damage = Math.max(0, Math.round(fall - 3)); if (damage > 0) { this.hurt(damage, "fall", 10); this.renderer?.emitDebris(player.position, 0x8a5a33, 14, tick); this.emit("hard-landing", PLAYER_ID, fall); } }
-          else if (fall > 1) { const sound = this.groundSound(); this.emit("landed", sound === "none" ? "stone" : sound, fall); }
-        }
+        if (!player.grounded) land();
         player.grounded = true;
         player.fallStart = player.position.y;
       }
@@ -1722,6 +1739,8 @@ class Game implements CraftlandsGame {
     } else {
       // Standing still on a flat floor never hits Y (dy is tiny), so probe just under the feet before declaring free fall.
       const onFloor = vy <= 0 && !player.flying && overlapsSolid(this.world, player.position.x - TUNING.halfWidth, player.position.y - 0.06, player.position.z - TUNING.halfWidth, player.position.x + TUNING.halfWidth, player.position.y, player.position.z + TUNING.halfWidth);
+      // A fall that ends the tick a hair above the floor has landed all the same: it is owed its thud, and its hurt.
+      if (onFloor && !player.grounded && vy < 0) land();
       player.grounded = onFloor;
       if (onFloor) vy = 0;
       if (vy > 0 || inWater || player.flying || this.gliding) player.fallStart = player.position.y;
@@ -1746,14 +1765,15 @@ class Game implements CraftlandsGame {
   private pushingWall = false;
 
   /** Sound family of the block under any corner of the player's footprint (edges count as the block still under a foot). */
-  private groundSound(): BlockDefinition["sound"] {
+  /** What the wayfarer stands on: the block under the middle of their feet, or failing that under a corner. Null over nothing that sounds. */
+  private groundBlock(): BlockDefinition | null {
     const p = this.player.position;
     const y = Math.floor(p.y - 0.05);
     for (const [dx, dz] of [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
       const definition = this.world.definition(Math.floor(p.x + dx * (TUNING.halfWidth - 0.02)), y, Math.floor(p.z + dz * (TUNING.halfWidth - 0.02)));
-      if (definition.solid && definition.sound !== "none") return definition.sound;
+      if (definition.solid && definition.sound !== "none") return definition;
     }
-    return "none";
+    return null;
   }
 
   private addExhaustion(amount: number): void {

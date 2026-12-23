@@ -5671,7 +5671,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands cloud shadows and smoke: the cloud sheet shades the land when the option is on, eases under an overcast, and is absent from the Gloam; cookfires near by send up smoke", async ({ page }) => {
+test("Craftlands air: cloud shadows come and go with the option, the weather and the realm; cookfires and furnaces smoke; leaves let go; water splashes and the ground is kicked up", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -5720,5 +5720,37 @@ test("Craftlands cloud shadows and smoke: the cloud sheet shades the land when t
   await page.evaluate(() => { game().command("/gamemode creative"); game().command("/tp 110.5 66 -167.5"); });
   expect(await smoking()).toBe(0);
   expect(await page.evaluate(() => game().blockAt(37, 66, -171))).toBe("cookfire");
+
+  // Leaves: nothing falls where there are no crowns; under a leaf ceiling some let go.
+  await page.evaluate(() => { game().command("/tp 40.5 66 -167.5"); game().setLook(0, 0); });
+  const shedOver = (steps: number) => page.evaluate(async (steps) => {
+    const before = game().inspectRenderer()!.leavesShed;
+    for (let step = 0; step < steps; step += 1) { game().advance(0.4); await new Promise((resolve) => requestAnimationFrame(resolve)); }
+    return game().inspectRenderer()!.leavesShed - before;
+  }, steps);
+  expect(await shedOver(20)).toBe(0);
+  await page.evaluate(() => { for (let dx = -5; dx <= 5; dx += 1) for (let dz = -5; dz <= 5; dz += 1) game().command(`/setblock ${40 + dx} 71 ${-168 + dz} oak_leaves`); });
+  expect(await shedOver(40)).toBeGreaterThan(2);
+
+  // Coming down off a height raises dust, running kicks it up, and dropping into water throws spray.
+  const emitted = () => page.evaluate(() => game().inspectRenderer()!.particles.emitted);
+  const count = (type: string) => page.evaluate((type) => game().events().filter((event) => event.kind === type).length, type);
+  let before = await emitted();
+  const landings = await count("landed");
+  await page.evaluate(() => { game().command("/tp 40.5 68.5 -167.5"); for (let i = 0; i < 4; i += 1) game().advance(0.5); });
+  expect(await count("landed")).toBe(landings + 1);
+  expect(await emitted()).toBeGreaterThan(before);
+  before = await emitted();
+  await page.evaluate(() => { game().setLook(0, 0); game().setHeld({ sprint: true }); game().setMove(0, -1); for (let i = 0; i < 4; i += 1) game().advance(0.5); game().setMove(0, 0); game().setHeld({ sprint: false }); game().advance(0.2); });
+  expect(await emitted()).toBeGreaterThan(before);
+  before = await emitted();
+  const splashes = await count("splash");
+  await page.evaluate(() => {
+    for (const y of [65, 64, 63]) game().command(`/setblock 44 ${y} -165 water`);
+    game().command("/tp 44.5 71 -164.5");
+    for (let i = 0; i < 4; i += 1) game().advance(0.5);
+  });
+  expect(await count("splash")).toBe(splashes + 1);
+  expect(await emitted()).toBeGreaterThanOrEqual(before + 8);
   expect(pageErrors).toEqual([]);
 });
