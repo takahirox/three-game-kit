@@ -1028,6 +1028,15 @@ test("Craftlands honing: a whetstone trades levels and amber for a finer edge", 
   await page.evaluate(() => { game().give("rushes", 4); game().advance(0.1); game().press("inventory"); game().advance(0.1); });
   await page.locator('.slot.recipe.ready[data-key="thatch"]').click();
   expect(await page.evaluate(() => game().snapshot().craftResult)).toMatchObject({ key: "thatch", count: 1 });
+
+  // --- Dyes: a poppy grinds into red dye, and dye beside wool colours it ---
+  await page.evaluate(() => { game().give("poppy", 1); game().give("white_wool", 1); game().advance(0.1); });
+  await page.locator('.slot.recipe.ready[data-key="red_dye"]').click();
+  expect(await page.evaluate(() => game().snapshot().craftResult)).toMatchObject({ key: "red_dye", count: 2 });
+  await page.evaluate(() => { game().clickSlot("craft-result", 0, "left", true); game().advance(0.1); });
+  expect(await page.evaluate(() => game().inspectInventory()["red_dye"])).toBe(2);
+  await page.locator('.slot.recipe.ready[data-key="red_wool"]').click();
+  expect(await page.evaluate(() => game().snapshot().craftResult)).toMatchObject({ key: "red_wool", count: 1 });
   expect(pageErrors).toEqual([]);
 });
 

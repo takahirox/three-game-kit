@@ -4,7 +4,7 @@
  * sky sprites, item icons and mob skins. Every pixel is computed from deterministic hashes; no image
  * files, data URLs or remote resources are involved.
  */
-import { TILE } from "../shared/blocks.js";
+import { DYES, TILE } from "../shared/blocks.js";
 import { ITEM_TILE } from "../shared/items.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 import { hash2 } from "../shared/noise.js";
@@ -267,6 +267,12 @@ function ice(px: number, py: number, noise: number): Pixel {
 }
 
 /** Knitted wool: rows of small V stitches. */
+/** A colour pushed toward white (amount above zero) or toward black (below). */
+function lighten(hex: number, amount: number): number {
+  const channel = (value: number): number => Math.max(0, Math.min(255, Math.round(amount >= 0 ? value + (255 - value) * amount : value * (1 + amount))));
+  return (channel((hex >> 16) & 255) << 16) | (channel((hex >> 8) & 255) << 8) | channel(hex & 255);
+}
+
 function knit(px: number, py: number, noise: number, base = 0xefe7d6): Pixel {
   const stitch = (px + (py % 4 < 2 ? 0 : 2)) % 4;
   const row = py % 2;
@@ -1260,6 +1266,7 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.dandelion]: DANDELION,
   [TILE.poppy]: POPPY,
   [TILE.wool]: (px, py, noise) => knit(px, py, noise),
+  ...Object.fromEntries(DYES.map((dye, index) => [TILE.dyedWool + index, (px: number, py: number, noise: number): Pixel => knit(px, py, noise, dye.color)])),
   [TILE.mossyCobblestone]: (px, py, noise) => (smooth(px, py, 913, 4) > 0.58 ? wash(hash2(px, py, 914) < 0.2 ? 0x8fd06a : 0x4f9a5a, px, py, noise, 915, 0.1, 0.06) : cobble(px, py, noise)),
   [TILE.cactusSide]: cactusSide,
   [TILE.cactusTop]: (px, py, noise) => { const ring = Math.max(Math.abs(px - 7.5), Math.abs(py - 7.5)); return solid(ring > 6.6 ? 0x2f6a3e : ring < 2 ? 0x8fd06a : 0x4f9a5a, (Math.floor(ring) % 2 === 0 ? 1.06 : 0.96) + (noise - 0.5) * 0.04); },
@@ -1531,6 +1538,25 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     ".....LLLLLL.....",
     "................",
   ], { L: 0xa0673e }),
+  // Dyes: a heap of ground pigment in a shallow dish, in each colour.
+  ...Object.fromEntries(DYES.map((dye, index) => [ITEM_TILE.dye + index, item([
+    "................",
+    "................",
+    "................",
+    "................",
+    "......PP........",
+    ".....PLPP.......",
+    "....PPPPPPP.....",
+    "...PPLPPPPDP....",
+    "..BPPPPPPDDPB...",
+    "..BBPPPPDDDBB...",
+    "...BBBBBBBBB....",
+    "....SSSSSSS.....",
+    "................",
+    "................",
+    "................",
+    "................",
+  ], { P: dye.color, L: lighten(dye.color, 0.35), D: lighten(dye.color, -0.3), B: 0x9a7b4f, S: 0x6b4f2c })])),
   [ITEM_TILE.sporePowder]: item([
     "................",
     "................",

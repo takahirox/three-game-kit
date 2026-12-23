@@ -81,6 +81,13 @@ export const SPOREKEG = 111;
 export const RUSHES = 112;
 export const RUSH_STALK = 113;
 export const THATCH = 114;
+/** Dyed wool: eight block ids from here, in the order of `DYES`. */
+export const DYED_WOOL = 115;
+/** The dye colours, with the tone each gives wool. */
+export const DYES: readonly Readonly<{ key: string; name: string; color: number }>[] = Object.freeze([
+  { key: "red", name: "Red", color: 0xb8433a }, { key: "orange", name: "Orange", color: 0xe0872e }, { key: "yellow", name: "Yellow", color: 0xe8c84a }, { key: "green", name: "Green", color: 0x5f9a3e },
+  { key: "teal", name: "Teal", color: 0x3f9a96 }, { key: "blue", name: "Blue", color: 0x3f6fc4 }, { key: "purple", name: "Purple", color: 0x8a56b5 }, { key: "black", name: "Black", color: 0x2e2e35 },
+]);
 
 /** Atlas tile indices: a 16 × 16 grid of 16 px tiles (256 × 256 px), row-major. Rows 0–3 are blocks, 4–7 items, 8–11 mob skins. */
 export const TILE = Object.freeze({
@@ -88,7 +95,7 @@ export const TILE = Object.freeze({
   leaves: 16, glass: 17, diamondOre: 18, craftingTop: 19, craftingSide: 20, craftingFront: 21, furnaceSide: 22, furnaceFront: 23, furnaceFrontLit: 24, furnaceTop: 25, torch: 26, snow: 27, grassSideSnow: 28, sandstoneTop: 29, sandstoneSide: 30, bricks: 31,
   stoneBricks: 32, obsidian: 33, tallGrass: 34, dandelion: 35, poppy: 36, wool: 37, mossyCobblestone: 38, cactusSide: 39, cactusTop: 40, deadBush: 41, birchLogSide: 42, birchLogTop: 43, birchLeaves: 44, glowstone: 45, bookshelf: 46, ice: 47,
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
-  doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219,
+  doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, dyedWool: 248,
   clay: 48, sapling: 49, crack0: 50, crack1: 51, crack2: 52, crack3: 53, crack4: 54, crack5: 55, crack6: 56, crack7: 57, crack8: 58, crack9: 59, sun: 60, moon: 61, cloud: 62, arm: 63,
 });
 
@@ -285,6 +292,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   // Rushes stand in clumps at the water's edge: a plumed tip over plain stalks.
   block(RUSHES, "rushes", "Rushes", { solid: false, opaque: false, shape: "cross", hardness: 0, top: TILE.rushes, color: 0x7fa650, sound: "grass" }),
   block(RUSH_STALK, "rush_stalk", "Rushes", { solid: false, opaque: false, shape: "cross", hardness: 0, item: "rushes", drop: "rushes", top: TILE.rushStalk, color: 0x7fa650, sound: "grass" }),
+  ...DYES.map((dye, index) => block(DYED_WOOL + index, `${dye.key}_wool`, `${dye.name} Wool`, { hardness: 0.8, top: TILE.dyedWool + index, color: dye.color, sound: "cloth" })),
   block(THATCH, "thatch", "Thatch", { hardness: 0.5, top: TILE.thatch, color: 0xd9b25a, sound: "grass" }),
   block(SPOREKEG, "sporekeg", "Sporekeg", { hardness: 0.6, tool: "axe", top: TILE.sporekegTop, side: TILE.sporekegSide, color: 0x9a7fc0, sound: "wood" }),
   block(WHETSTONE, "whetstone", "Whetstone", { hardness: 2.5, tool: "pickaxe", tier: 1, top: TILE.whetstoneTop, side: TILE.whetstoneSide, bottom: TILE.basalt, color: 0x8d97a3 }),

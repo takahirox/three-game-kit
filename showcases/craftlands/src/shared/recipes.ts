@@ -1,4 +1,5 @@
 /** Crafting and smelting recipes. Authority-neutral: pure data plus matching functions over a grid of item keys. */
+import { DYES } from "./blocks.js";
 
 export interface ItemStack { readonly key: string; readonly count: number; }
 export type Grid = readonly (string | null)[];
@@ -85,6 +86,16 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "bowl", count: 4 }, ["P P", " P "], { P: ["planks"] }),
   shapeless({ key: "ember_stew", count: 1 }, [["bowl"], ["embercap"], ["embercap"]]),
   shaped({ key: "basalt_bricks", count: 4 }, ["BB", "BB"], { B: ["basalt"] }),
+  // Dyes come from flowers, fruit, fungus and coal; two dyes side by side blend into a third.
+  shaped({ key: "red_dye", count: 2 }, ["F"], { F: ["poppy"] }),
+  shaped({ key: "yellow_dye", count: 2 }, ["F"], { F: ["dandelion"] }),
+  shaped({ key: "orange_dye", count: 2 }, ["F"], { F: ["embercap"] }),
+  shaped({ key: "blue_dye", count: 1 }, ["F"], { F: ["dewberries"] }),
+  shaped({ key: "black_dye", count: 2 }, ["F"], { F: ["coal", "charcoal"] }),
+  shaped({ key: "orange_dye", count: 2 }, ["RY"], { R: ["red_dye"], Y: ["yellow_dye"] }),
+  shaped({ key: "purple_dye", count: 2 }, ["RB"], { R: ["red_dye"], B: ["blue_dye"] }),
+  shaped({ key: "teal_dye", count: 2 }, ["GB"], { G: ["green_dye"], B: ["blue_dye"] }),
+  ...DYES.map((dye) => shaped({ key: `${dye.key}_wool`, count: 1 }, ["WD"], { W: ["white_wool"], D: [`${dye.key}_dye`] })),
   shaped({ key: "chart", count: 1 }, ["RRR", "RAR", "RRR"], { R: ["rushes"], A: ["amber_shard"] }),
   shaped({ key: "thatch", count: 1 }, ["RR", "RR"], { R: ["rushes"] }),
   shaped({ key: "string", count: 1 }, ["RRR"], { R: ["rushes"] }),
@@ -114,7 +125,7 @@ export const SMELTING: readonly SmeltingRecipe[] = Object.freeze([
   { input: "raw_rib", output: { key: "cooked_rib", count: 1 }, seconds: 10, xp: 0.35 },
   { input: "raw_fowl", output: { key: "cooked_fowl", count: 1 }, seconds: 10, xp: 0.35 },
   { input: "raw_finlet", output: { key: "cooked_finlet", count: 1 }, seconds: 8, xp: 0.35 },
-  { input: "cactus", output: { key: "dead_bush", count: 1 }, seconds: 10, xp: 0.2 },
+  { input: "cactus", output: { key: "green_dye", count: 1 }, seconds: 10, xp: 0.2 },
 ].map((recipe) => Object.freeze({ ...recipe, output: Object.freeze({ ...recipe.output }) })));
 
 const SMELT_BY_INPUT: ReadonlyMap<string, SmeltingRecipe> = new Map(SMELTING.map((recipe) => [recipe.input, recipe]));
