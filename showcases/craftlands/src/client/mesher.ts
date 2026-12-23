@@ -7,6 +7,7 @@
  * biome tint) and light (sky visibility, block light, ambient occlusion).
  */
 import { AIR, BEDROCK, GRASS, TILE, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
+import { trackShape } from "../shared/tracks.js";
 import { hash3 } from "../shared/noise.js";
 import { linkMask, renderBoxes, type Box } from "../shared/shapes.js";
 import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, CHUNK, HEIGHT, chunkIndex } from "../shared/terrain.js";
@@ -165,6 +166,28 @@ class GeometryBuilder {
     }
     this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     this.quadCount += 1;
+  }
+
+  /**
+   * A length of track: one quad over the cell with a height at each corner (north-west, north-east, south-east,
+   * south-west), its tile turned clockwise by quarter turns.
+   */
+  track(x: number, y: number, z: number, uv: readonly [number, number, number, number], heights: readonly [number, number, number, number], turns: number, light: readonly [number, number]): void {
+    const base = this.positions.length / 3;
+    // South-west, south-east, north-east, north-west: the winding of an upward face.
+    const corners = [[0, 1, 3], [1, 1, 2], [1, 0, 1], [0, 0, 0]] as const;
+    const tile = [[0, 0], [1, 0], [1, 1], [0, 1]] as const;
+    for (let corner = 0; corner < 4; corner += 1) {
+      const [cx, cz, height] = corners[corner]!;
+      const [u, v] = tile[(corner + turns) % 4]!;
+      this.positions.push(x + cx, y + heights[height]!, z + cz);
+      this.uvs.push(uv[0] + (uv[2] - uv[0]) * u, uv[1] + (uv[3] - uv[1]) * v);
+      this.normals.push(0, 1, 0);
+      this.colors.push(1, 1, 1);
+      this.lights.push(light[0], light[1], 1);
+    }
+    this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2);
+    this.quadCount += 2;
   }
 
   /** Four upright planes in a # pattern for row crops; both sides are drawn. */
@@ -391,6 +414,22 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
     }
     if (definition.shape === "crop") {
       cutout.hash(x, y, z, tileUv(definition.tiles.top), blockLightSample(world, x, y, z), WHITE);
+      continue;
+    }
+    if (definition.shape === "track") {
+      const shape = trackShape((tx, ty, tz) => world.get(tx, ty, tz), x, y, z);
+      if (shape === null) continue;
+      const bend = shape.b !== (shape.a + 2) % 4;
+      // Heights by corner (north-west, north-east, south-east, south-west): the two on a climbing end stand a block up.
+      const lift = 1 / 16;
+      const raised = (facing: number): number => shape.high === facing ? 1 + lift : lift;
+      const heights: [number, number, number, number] = shape.high === null ? [lift, lift, lift, lift]
+        : shape.high === 0 || shape.high === 2 ? [raised(0), raised(0), raised(2), raised(2)] : [raised(3), raised(1), raised(1), raised(3)];
+      const sampled = blockLightSample(world, x, y, z);
+      const tile = bend ? definition.tiles.side : definition.tiles.top;
+      // A straight is drawn north-south and a bend north-to-east; west-and-north is the bend turned three times.
+      const turns = bend ? (shape.a === 0 && shape.b === 3 ? 3 : shape.a) : shape.a === 1 ? 1 : 0;
+      cutout.track(x, y, z, tileUv(tile), heights, turns, glow > sampled[1] ? [sampled[0], glow] : sampled);
       continue;
     }
     if (definition.shape !== "cube" && definition.shape !== "liquid") {

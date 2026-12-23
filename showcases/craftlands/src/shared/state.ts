@@ -133,6 +133,10 @@ export interface CraftlandsSnapshot {
   readonly riding: number | null;
   /** Id of the loper the wayfarer is riding, if any. */
   readonly mount: number | null;
+  /** Trundles on their tracks; `position` is the middle of the wheels' footing, `speed` is along the line (blocks a second). */
+  readonly trundles: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly yaw: number; readonly pitch: number; readonly speed: number }>[];
+  /** Id of the trundle the wayfarer is sitting in, if any. */
+  readonly aboard: number | null;
   readonly quills: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly velocity: Vec3; readonly stuck: boolean }>[];
   readonly mobs: readonly MobSnapshot[];
   readonly eating: number;

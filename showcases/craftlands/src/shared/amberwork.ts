@@ -3,10 +3,11 @@
  * Authority-neutral and pure — given a way to read blocks and the place something changed, it returns the
  * block swaps and device actions that bring the network there to rest. Thread carries a signal fifteen
  * blocks from its source, runs across level ground and up or down single steps, and gives it to whatever
+ * device touches it; drive track carries one just the same.
  * device touches it. A relay or a contrary lies in the thread's way and gives a signal only to the cell
  * at its front, taking its own only from the cell at its back.
  */
-import { AMBER_THREAD, AMBER_THREAD_LIT, CHIME, FACING_OFFSET, GLOWLAMP, GLOWLAMP_LIT, SPOREKEG, blockById } from "./blocks.js";
+import { AMBER_THREAD, AMBER_THREAD_LIT, CHIME, DRIVE_TRACK, DRIVE_TRACK_LIT, FACING_OFFSET, GLOWLAMP, GLOWLAMP_LIT, SPOREKEG, blockById } from "./blocks.js";
 
 /** How many threads a signal crosses before it gives out. */
 export const SIGNAL_REACH = 15;
@@ -41,7 +42,9 @@ const keyOf = (x: number, y: number, z: number): string => `${x},${y},${z}`;
  * directly can tell the signal has only now arrived or left.
  */
 export function planAmberwork(get: (x: number, y: number, z: number) => number, x: number, y: number, z: number, was: ReadonlyMap<string, boolean> = new Map()): AmberPlan {
-  const isThread = (id: number): boolean => id === AMBER_THREAD || id === AMBER_THREAD_LIT;
+  // Drive track carries a signal along itself just as thread does, and the two pass it to each other.
+  const isThread = (id: number): boolean => id === AMBER_THREAD || id === AMBER_THREAD_LIT || id === DRIVE_TRACK || id === DRIVE_TRACK_LIT;
+  const isLit = (id: number): boolean => id === AMBER_THREAD_LIT || id === DRIVE_TRACK_LIT;
   /** Whether the block at (nx, ny, nz) gives a signal to the cell (cx, cy, cz) beside it: now, or as things stood before this change. */
   const gives = (nx: number, ny: number, nz: number, cx: number, cy: number, cz: number, before: boolean): boolean => {
     const definition = blockById(get(nx, ny, nz));
@@ -79,8 +82,10 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
 
   const sets: [number, number, number, number][] = [];
   for (const [key, at] of threads) {
-    const want = depth.has(key) ? AMBER_THREAD_LIT : AMBER_THREAD;
-    if (get(at[0], at[1], at[2]) !== want) sets.push([at[0], at[1], at[2], want]);
+    const now = get(at[0], at[1], at[2]);
+    const track = now === DRIVE_TRACK || now === DRIVE_TRACK_LIT;
+    const want = depth.has(key) ? (track ? DRIVE_TRACK_LIT : AMBER_THREAD_LIT) : track ? DRIVE_TRACK : AMBER_THREAD;
+    if (now !== want) sets.push([at[0], at[1], at[2], want]);
     for (const [dx, dy, dz] of SIX) devices.set(keyOf(at[0] + dx, at[1] + dy, at[2] + dz), [at[0] + dx, at[1] + dy, at[2] + dz]);
   }
 
@@ -89,7 +94,7 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
     const nx = cx + dx; const ny = cy + dy; const nz = cz + dz;
     const key = keyOf(nx, ny, nz);
     const id = get(nx, ny, nz);
-    if (isThread(id)) return before || !threads.has(key) ? id === AMBER_THREAD_LIT : depth.has(key);
+    if (isThread(id)) return before || !threads.has(key) ? isLit(id) : depth.has(key);
     return gives(nx, ny, nz, cx, cy, cz, before);
   });
 
@@ -115,7 +120,7 @@ export function planAmberwork(get: (x: number, y: number, z: number) => number, 
       const bx = cx - fx; const bz = cz - fz;
       const behind = get(bx, cy, bz);
       const key = keyOf(bx, cy, bz);
-      relays.push([cx, cy, cz, isThread(behind) ? (threads.has(key) ? depth.has(key) : behind === AMBER_THREAD_LIT) : gives(bx, cy, bz, cx, cy, cz, false)]);
+      relays.push([cx, cy, cz, isThread(behind) ? (threads.has(key) ? depth.has(key) : isLit(behind)) : gives(bx, cy, bz, cx, cy, cz, false)]);
       continue;
     }
     if (definition.amber === "shunt") { const now = signalAt(cx, cy, cz, false); if (now !== definition.open) shunts.push([cx, cy, cz, now]); continue; }

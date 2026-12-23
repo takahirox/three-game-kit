@@ -22,6 +22,7 @@ import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DO
 import { CHIME, CONTRARY, COOKFIRE, GLOWLAMP_LIT, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, shuntDirection } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork } from "./shared/amberwork.js";
+import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
@@ -78,6 +79,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "diamond", title: "Deep Sparkle", description: "Pry a diamond out of the deep rock", item: "diamond" },
   { id: "amber", title: "Light in the Basalt", description: "Chip an amber shard out of the deep", item: "amber_shard" },
   { id: "honed", title: "A Finer Edge", description: "Hone a tool on a whetstone", item: "*honed", icon: "whetstone" },
+  { id: "trundle", title: "Rolling Stock", description: "Ride a trundle along a track", item: "*rolled", icon: "trundle" },
   { id: "skiff", title: "Out on the Water", description: "Climb aboard a skiff", item: "*rowed", icon: "skiff" },
   { id: "barter", title: "Fair Exchange", description: "See what a peddler has set out", item: "*barter", icon: "lantern" },
   { id: "catch", title: "First Catch", description: "Land something with an angling rod", item: "*catch", icon: "angling_rod" },
@@ -227,6 +229,12 @@ const KEG_RADIUS = 3.6;
 
 /** A small boat: `position` is the middle of the hull's underside. */
 interface Skiff { id: number; position: Vec3; velocity: Vec3; yaw: number; }
+/** A trundle: its place on the line (see `Cart`), and where that puts it in the world. */
+interface Trundle extends Cart { id: number; position: Vec3; yaw: number; pitch: number; }
+/** How high a rider's feet sit above the rails, and how tall and wide a trundle is to the crosshair. */
+const TRUNDLE_SEAT = 0.12;
+const TRUNDLE_HEIGHT = 0.75;
+const TRUNDLE_HALF_WIDTH = 0.5;
 const SKIFF_HALF_WIDTH = 0.55;
 const SKIFF_HEIGHT = 0.5;
 /** Height of the deck above the hull's underside; the waterline settles a little below it. */
@@ -283,6 +291,7 @@ type SaveShape = Readonly<{
   readonly armor?: SaveValue;
   readonly lastFall?: SaveValue;
   readonly skiffs?: SaveValue;
+  readonly trundles?: SaveValue;
   readonly kegs?: SaveValue;
   readonly plates?: SaveValue;
   readonly effects?: SaveValue;
@@ -358,6 +367,9 @@ class Game implements CraftlandsGame {
   private items: ItemEntity[] = [];
   private quills: Quill[] = [];
   private skiffs: Skiff[] = [];
+  private trundles: Trundle[] = [];
+  /** Id of the trundle the wayfarer is sitting in, if any. */
+  private aboard: number | null = null;
   private bobber: Bobber | null = null;
   private kegs: Keg[] = [];
   private boulders: Boulder[] = [];
@@ -545,6 +557,8 @@ class Game implements CraftlandsGame {
       armor: this.armor.serialize().map((entry) => [...entry]),
       mobs: serializeMobs(this.mobs) as SaveValue,
       skiffs: this.skiffs.map((skiff) => [skiff.position.x, skiff.position.y, skiff.position.z, skiff.yaw]),
+      // Trundles: the cell each stands in, how far through it, and its speed.
+      trundles: this.trundles.slice(0, 1024).map((trundle) => [trundle.x, trundle.y, trundle.z, Math.round(trundle.s * 1000) / 1000, Math.round(trundle.speed * 1000) / 1000]),
       kegs: this.kegs.map((keg) => [keg.position.x, keg.position.y, keg.position.z, keg.fuse]),
       plates: [...this.plates.values()].map((plate) => [plate.x, plate.y, plate.z]),
       effects: [...this.effects].map(([kind, ticks]) => [kind, ticks]),
@@ -608,7 +622,7 @@ class Game implements CraftlandsGame {
     for (let slot = 0; slot < 4; slot += 1) if (armorOf(this.armor.get(slot)?.key)?.slot !== slot) this.armor.set(slot, null);
     this.mobs = deserializeMobs(data.mobs);
     this.nextEntityId = this.mobs.reduce((max, mob) => Math.max(max, mob.id + 1), 1);
-    this.riding = null; this.mounted = null;
+    this.riding = null; this.mounted = null; this.aboard = null;
     this.bobber = null;
     this.kegs = [];
     this.skiffs = [];
@@ -675,6 +689,12 @@ class Game implements CraftlandsGame {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isFinite(value))) continue;
       this.kegs.push({ id: this.nextEntityId++, position: vec3(entry[0] as number, entry[1] as number, entry[2] as number), velocity: vec3(0, 0, 0), fuse: Math.max(1, Math.floor(entry[3] as number)) });
     }
+    this.trundles = [];
+    if (Array.isArray(data.trundles)) for (const entry of data.trundles) {
+      if (!Array.isArray(entry) || entry.length !== 5 || !entry.every((value) => typeof value === "number" && Number.isFinite(value)) || this.trundles.length >= 1024) continue;
+      const [tx, ty, tz, ts, speed] = entry as number[];
+      this.trundles.push({ id: this.nextEntityId++, x: Math.floor(tx!), y: Math.floor(ty!), z: Math.floor(tz!), s: Math.min(1, Math.max(0, ts!)), speed: Math.max(-CART_TOP_SPEED, Math.min(CART_TOP_SPEED, speed!)), position: vec3(tx! + 0.5, ty!, tz! + 0.5), yaw: 0, pitch: 0 });
+    }
     if (Array.isArray(data.skiffs)) for (const entry of data.skiffs) {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isFinite(value))) continue;
       this.skiffs.push({ id: this.nextEntityId++, position: vec3(entry[0] as number, entry[1] as number, entry[2] as number), velocity: vec3(0, 0, 0), yaw: entry[3] as number });
@@ -727,7 +747,8 @@ class Game implements CraftlandsGame {
     this.items = [];
     this.quills = [];
     this.skiffs = [];
-    this.riding = null; this.mounted = null;
+    this.trundles = [];
+    this.riding = null; this.mounted = null; this.aboard = null;
     this.bobber = null;
     this.kegs = [];
     this.boulders = [];
@@ -792,7 +813,7 @@ class Game implements CraftlandsGame {
   }
 
   private die(cause: string): void {
-    this.riding = null; this.mounted = null;
+    this.riding = null; this.mounted = null; this.aboard = null;
     this.effects.clear();
     this.stats.deaths += 1;
     this.held = NEUTRAL_HELD;
@@ -961,6 +982,7 @@ class Game implements CraftlandsGame {
     if (tick % 120 === 0) this.world.unloadBeyond(Math.floor(player.position.x / CHUNK), Math.floor(player.position.z / CHUNK), this.simulationDistance + 2);
 
     this.stepSkiffs();
+    this.stepTrundles(tick);
     this.stepMovement(tick);
     this.stepSurvival(tick);
     this.updateTarget();
@@ -1067,6 +1089,126 @@ class Game implements CraftlandsGame {
     return best;
   }
 
+  /** Nearest trundle the view ray meets within reach, with the distance to it. */
+  private trundleUnderCrosshair(reach: number): { trundle: Trundle; distance: number } | null {
+    const eye = this.eyePosition();
+    const dir = this.viewDirection();
+    let best: { trundle: Trundle; distance: number } | null = null;
+    for (const trundle of this.trundles) {
+      if (trundle.id === this.aboard) continue;
+      let tMin = 0; let tMax = best?.distance ?? reach;
+      let hit = true;
+      const at = trundle.position;
+      for (const [o, d, lo, hi] of [[eye.x, dir.x, at.x - TRUNDLE_HALF_WIDTH, at.x + TRUNDLE_HALF_WIDTH], [eye.y, dir.y, at.y, at.y + TRUNDLE_HEIGHT], [eye.z, dir.z, at.z - TRUNDLE_HALF_WIDTH, at.z + TRUNDLE_HALF_WIDTH]] as const) {
+        if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { hit = false; break; } continue; }
+        let t1 = (lo - o) / d; let t2 = (hi - o) / d;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tMin = Math.max(tMin, t1); tMax = Math.min(tMax, t2);
+        if (tMin > tMax) { hit = false; break; }
+      }
+      // The track it stands on is a sliver under it, so only a block well in front of the trundle hides it.
+      if (!hit || (this.target !== null && this.target.distance < tMin - 0.2)) continue;
+      best = { trundle, distance: tMin };
+    }
+    return best;
+  }
+
+  /** Works out where a trundle's place on the line puts it in the world. */
+  private seatTrundle(trundle: Trundle): void {
+    const shape = trackShape((x, y, z) => this.world.get(x, y, z), trundle.x, trundle.y, trundle.z);
+    if (shape === null) return;
+    const point = trackPoint(shape, trundle.s);
+    trundle.position = vec3(trundle.x + point.x, trundle.y + point.y + 1 / 16, trundle.z + point.z);
+    trundle.yaw = Math.atan2(-point.dx, -point.dz);
+    trundle.pitch = Math.asin(Math.max(-1, Math.min(1, point.dy)));
+  }
+
+  /** Sets a trundle from the hand onto the length of track under the crosshair. */
+  private setTrundle(): boolean {
+    const target = this.target;
+    if (target === null || !isTrack(this.world.get(target.x, target.y, target.z))) return false;
+    if (this.trundles.some((other) => other.x === target.x && other.y === target.y && other.z === target.z) || this.trundles.length >= 1024) return false;
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    const trundle: Trundle = { id: this.nextEntityId++, x: target.x, y: target.y, z: target.z, s: 0.5, speed: 0, position: vec3(target.x + 0.5, target.y, target.z + 0.5), yaw: 0, pitch: 0 };
+    this.seatTrundle(trundle);
+    this.trundles.push(trundle);
+    this.swing = 1;
+    this.dirtySinceSave = true;
+    this.emit("trundle-set", `${target.x},${target.y},${target.z}`);
+    return true;
+  }
+
+  /** Rolls every trundle on. A rider punts theirs along the line, the way they face; one whose track is taken up falls back into something to carry. */
+  private stepTrundles(tick: number): void {
+    if (this.trundles.length === 0) return;
+    const get = (x: number, y: number, z: number): number => this.world.get(x, y, z);
+    const lost: Trundle[] = [];
+    for (const trundle of this.trundles) {
+      if (!this.world.isLoaded(trundle.x, trundle.z)) continue;
+      const ridden = trundle.id === this.aboard && this.phase === "playing";
+      let push = 0;
+      if (ridden && this.screen === "none" && this.move.z !== 0) {
+        // Forward punts it along whichever way down the line the wayfarer is facing; back hauls against that.
+        const facing = -Math.sin(this.player.yaw) * -Math.sin(trundle.yaw) + -Math.cos(this.player.yaw) * -Math.cos(trundle.yaw) >= 0 ? 1 : -1;
+        push = this.move.z < 0 ? facing : -facing;
+      }
+      const before = trundle.speed;
+      const step = stepCart(get, trundle, DT, push);
+      if (!step.onTrack) { lost.push(trundle); continue; }
+      this.seatTrundle(trundle);
+      if (ridden) {
+        if (step.crossed > 0) { this.emit("trundle-clack", `${trundle.x},${trundle.y},${trundle.z}`, Math.round(Math.abs(trundle.speed) * 10)); this.pendingObtained.add("*rolled"); }
+        if (step.stopped && Math.abs(before) > 1) this.emit("trundle-stopped", `${trundle.x},${trundle.y},${trundle.z}`, Math.round(Math.abs(before) * 10));
+      }
+      if (trundle.speed !== 0 || before !== 0) this.dirtySinceSave = true;
+    }
+    for (const trundle of lost) this.breakTrundle(trundle, tick);
+  }
+
+  /** Knocks a trundle back into something that can be carried, setting down whoever was in it. */
+  private breakTrundle(trundle: Trundle, tick: number): void {
+    this.trundles = this.trundles.filter((other) => other !== trundle);
+    if (this.aboard === trundle.id) { this.aboard = null; this.player.position = vec3(trundle.position.x, trundle.position.y + 0.05, trundle.position.z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = this.player.position.y; }
+    if (this.mode === "survival") this.spawnItem("trundle", 1, 0, vec3(trundle.position.x, trundle.position.y + 0.3, trundle.position.z), 0, 0.5);
+    this.renderer?.emitDebris(vec3(trundle.position.x, trundle.position.y + 0.3, trundle.position.z), 0xc8955a, 14, tick);
+    this.dirtySinceSave = true;
+    this.emit("trundle-broken", PLAYER_ID);
+  }
+
+  /** Seats the wayfarer in the trundle they are riding. Returns false once they have climbed out. */
+  private rideTrundle(tick: number): boolean {
+    const trundle = this.trundles.find((candidate) => candidate.id === this.aboard);
+    const player = this.player;
+    if (trundle === undefined) { this.aboard = null; return false; }
+    if (this.held.sneak && this.screen === "none" && tick - this.boardedTick > 12) {
+      this.aboard = null;
+      // Out onto footing beside the line if there is any within a stride; otherwise straight up out of the tub.
+      let landing: Vec3 | null = null;
+      for (let ring = 1; ring <= 2 && landing === null; ring += 1) for (let dx = -ring; dx <= ring && landing === null; dx += 1) for (let dz = -ring; dz <= ring && landing === null; dz += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+        for (let y = trundle.y + 1; y >= trundle.y - 1; y -= 1) {
+          const spot = vec3(trundle.x + dx + 0.5, y, trundle.z + dz + 0.5);
+          if (!isFullCube(this.world.definition(trundle.x + dx, y - 1, trundle.z + dz)) || isTrack(this.world.get(trundle.x + dx, y, trundle.z + dz)) || this.world.isLiquid(trundle.x + dx, y, trundle.z + dz) || overlapsSolid(this.world, spot.x - TUNING.halfWidth, spot.y, spot.z - TUNING.halfWidth, spot.x + TUNING.halfWidth, spot.y + TUNING.height, spot.z + TUNING.halfWidth)) continue;
+          landing = spot;
+          break;
+        }
+      }
+      player.position = landing ?? vec3(trundle.position.x, trundle.position.y + TRUNDLE_HEIGHT + 0.05, trundle.position.z);
+      player.velocity = vec3(0, 0, 0);
+      player.fallStart = player.position.y;
+      this.emit("trundle-left", PLAYER_ID);
+      return false;
+    }
+    player.position = vec3(trundle.position.x, trundle.position.y + TRUNDLE_SEAT, trundle.position.z);
+    player.velocity = vec3(0, 0, 0);
+    player.grounded = true;
+    player.fallStart = player.position.y;
+    player.inWater = false; player.eyeInWater = false; player.inLava = false;
+    player.sprinting = false; player.sneaking = false; player.flying = false;
+    player.walkPhase = 0;
+    return true;
+  }
+
   /** Sets a skiff from the hand onto the water (or the ground) under the crosshair. */
   private launchSkiff(): boolean {
     const hit = this.world.raycast(this.eyePosition(), this.viewDirection(), this.mode === "creative" ? TUNING.creativeReach : TUNING.reach, true);
@@ -1126,9 +1268,9 @@ class Game implements CraftlandsGame {
   private rideSkiff(): boolean {
     const skiff = this.skiffs.find((candidate) => candidate.id === this.riding);
     const player = this.player;
-    if (skiff === undefined) { this.riding = null; this.mounted = null; return false; }
+    if (skiff === undefined) { this.riding = null; this.mounted = null; this.aboard = null; return false; }
     if (this.held.sneak && this.screen === "none") {
-      this.riding = null; this.mounted = null;
+      this.riding = null; this.mounted = null; this.aboard = null;
       // Step out onto dry footing if any lies within a stride; otherwise over the side.
       let landing: Vec3 | null = null;
       const bx = Math.floor(skiff.position.x); const by = Math.floor(skiff.position.y + 0.5); const bz = Math.floor(skiff.position.z);
@@ -1237,6 +1379,7 @@ class Game implements CraftlandsGame {
   private stepMovement(tick: number): void {
     if (this.riding !== null && this.rideSkiff()) return;
     if (this.mounted !== null && this.rideMount(tick)) return;
+    if (this.aboard !== null && this.rideTrundle(tick)) return;
     const player = this.player;
     const uiOpen = this.screen !== "none";
     const move = uiOpen ? NEUTRAL_MOVE : this.move;
@@ -1715,6 +1858,9 @@ class Game implements CraftlandsGame {
       }
       // A knock on a chime rings it as it is tuned.
       if (this.pressed.has("attack-start") && this.target !== null && this.target.blockKey === "chime") this.ringChime(this.target.x, this.target.y, this.target.z, tick);
+      // So does a blow to an empty trundle.
+      const cart = this.pressed.has("attack-start") ? this.trundleUnderCrosshair(4) : null;
+      if (cart !== null) { this.breakTrundle(cart.trundle, tick); this.swing = 1; return; }
       // A blow to an empty skiff knocks it back into something that can be carried.
       const found = this.pressed.has("attack-start") ? this.skiffUnderCrosshair(4) : null;
       if (found !== null) {
@@ -1812,6 +1958,12 @@ class Game implements CraftlandsGame {
       if (found !== null) { this.riding = found.skiff.id; this.boardedTick = tick; this.drawTicks = 0; this.swing = 1; this.pendingObtained.add("*rowed"); this.emit("skiff-boarded", PLAYER_ID); return; }
     }
     if (pressedUse && item?.key === "skiff" && this.launchSkiff()) return;
+    // A trundle under the crosshair is climbed into; one in hand is set on the track.
+    if (pressedUse && this.aboard === null && this.riding === null && this.mounted === null) {
+      const found = this.trundleUnderCrosshair(4);
+      if (found !== null) { this.aboard = found.trundle.id; this.boardedTick = tick; this.drawTicks = 0; this.swing = 1; this.emit("trundle-boarded", PLAYER_ID); return; }
+    }
+    if (pressedUse && item?.key === "trundle" && this.setTrundle()) return;
     if (pressedUse && this.handleLoper(tick)) return;
     // A peddler under the crosshair lays out their wares.
     if (pressedUse) {
@@ -2131,7 +2283,7 @@ class Game implements CraftlandsGame {
     for (;;) {
       if (cy < 1 || cy >= HEIGHT || !this.world.isLoaded(cx, cz)) { this.emit("shunt-jammed", where); return; }
       const definition = this.world.definition(cx, cy, cz);
-      if (definition.id === AIR || definition.fluid !== null || definition.replaceable || (!definition.solid && (definition.shape === "cross" || definition.shape === "torch" || definition.shape === "crop" || definition.amber === "thread" || definition.rug))) break;
+      if (definition.id === AIR || definition.fluid !== null || definition.replaceable || (!definition.solid && (definition.shape === "cross" || definition.shape === "torch" || definition.shape === "crop" || definition.amber === "thread" || definition.shape === "track" || definition.rug))) break;
       const shoves = definition.shape === "cube" && definition.solid && definition.amber === null && Number.isFinite(definition.hardness) && !SHUNT_FAST.has(definition.id) && !this.world.blockEntities.has(`${cx},${cy},${cz}`);
       if (!shoves || row.length >= SHUNT_REACH) { this.emit("shunt-jammed", where); return; }
       row.push(definition.id);
@@ -2237,6 +2389,7 @@ class Game implements CraftlandsGame {
       case "crop": if (below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
       case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK))) { blocked(); return; } break;
       case "lantern": if (!below.solid) { blocked(); return; } break;
+      case "track": if (!isFullCube(below)) { blocked(); return; } break;
       // A gate bars the way of whoever sets it; a hatch hinges on the far edge, in the floor or the top of the cell.
       case "gate": definition = blockById(base.id + (facingFromYaw(this.player.yaw) % 2)); break;
       case "hatch": {
@@ -2464,6 +2617,8 @@ class Game implements CraftlandsGame {
     const slot = this.heldStack();
     const item = itemByKey(slot?.key ?? "");
     if (this.riding === null && this.skiffUnderCrosshair(4) !== null) return say("Board the skiff");
+    if (this.aboard === null && this.riding === null && this.mounted === null && this.trundleUnderCrosshair(4) !== null) return say("Climb into the trundle");
+    if (item?.key === "trundle" && this.target !== null && isTrack(this.world.get(this.target.x, this.target.y, this.target.z))) return say("Set the trundle on the track");
     const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
     if (peddler !== null) return say(`Barter with ${peddlerName(peddler.home?.x ?? peddler.position.x, peddler.home?.z ?? peddler.position.z, this.world.seed)}`);
     if (this.mounted === null && this.riding === null) {
@@ -2504,6 +2659,7 @@ class Game implements CraftlandsGame {
       }
     }
     if (this.riding !== null && tick - this.boardedTick < 420) return say("Sneak to step out");
+    if (this.aboard !== null && tick - this.boardedTick < 420) return say("Forward to punt along; sneak to climb out");
     if (this.mounted !== null && tick - this.boardedTick < 420) return say("Sneak to dismount");
     return null;
   }
@@ -2704,7 +2860,7 @@ class Game implements CraftlandsGame {
   private hearthReturn(tick: number): void {
     if (this.hearthTicks > 0) { this.emit("hearth-cold", "hearthstone", Math.ceil(this.hearthTicks / 60)); this.chat(`The hearthstone is still cold (${Math.ceil(this.hearthTicks / 60)}s)`); return; }
     const from = this.player.position;
-    this.riding = null; this.mounted = null;
+    this.riding = null; this.mounted = null; this.aboard = null;
     this.bobber = null;
     this.player.position = this.spawn;
     this.player.velocity = vec3(0, 0, 0);
@@ -3105,7 +3261,7 @@ class Game implements CraftlandsGame {
       default: break;
     }
     // Thread and tread plates lie on a floor and come up when it goes.
-    if ((definition.amber === "thread" || definition.amber === "plate" || definition.amber === "relay" || definition.rug) && !isFullCube(this.world.definition(x, y - 1, z))) { this.pop(x, y, z, definition); return; }
+    if ((definition.amber === "thread" || definition.amber === "plate" || definition.amber === "relay" || definition.rug || definition.shape === "track") && !isFullCube(this.world.definition(x, y - 1, z))) { this.pop(x, y, z, definition); return; }
     if ((id === TILLED_SOIL || id === TILLED_SOIL_WET) && isFullCube(this.world.definition(x, y + 1, z))) { this.world.set(x, y, z, DIRT); return; }
     if (definition.key === "sand" || definition.key === "gravel") {
       const below = blockById(this.world.get(x, y - 1, z));
@@ -3477,7 +3633,7 @@ class Game implements CraftlandsGame {
       case "xp": { const levels = Math.max(0, Math.min(100, Math.floor(Number(args[0] ?? 1)) || 0)); this.player.level += levels; this.chat(`Gave ${levels} level${levels === 1 ? "" : "s"}`); break; }
       case "gamemode": { const mode = args[0] === "creative" || args[0] === "1" || args[0] === "c" ? "creative" : "survival"; this.setMode(mode); this.chat(`Set own game mode to ${mode}`); break; }
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
-      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.mounted = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
+      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.mounted = null; this.aboard = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
       case "weather": {
         const kind = args[0] === "rain" ? "rain" : args[0] === "clear" ? "clear" : null;
         if (kind === null) { this.chat("Usage: /weather <clear|rain>"); break; }
@@ -3629,6 +3785,8 @@ class Game implements CraftlandsGame {
       skiffs: Object.freeze(this.skiffs.map((skiff) => Object.freeze({ id: skiff.id, position: skiff.position, yaw: skiff.yaw }))),
       riding: this.riding,
       mount: this.mounted,
+      trundles: Object.freeze(this.trundles.map((trundle) => Object.freeze({ id: trundle.id, position: trundle.position, yaw: trundle.yaw, pitch: trundle.pitch, speed: trundle.speed }))),
+      aboard: this.aboard,
       prompt: this.prompt !== null && this.prompt.text !== "" ? this.prompt : null,
       kegs: Object.freeze(this.kegs.map((keg) => Object.freeze({ id: keg.id, position: keg.position, fuse: keg.fuse }))),
       boulders: Object.freeze(this.boulders.map((boulder) => Object.freeze({ id: boulder.id, position: boulder.position }))),
@@ -3748,7 +3906,7 @@ class Game implements CraftlandsGame {
     if (this.phase === "dead") this.respawn();
     if (this.phase === "paused") this.transition("playing", "qa-scenario");
     if (this.screen !== "none") this.closeScreen();
-    this.riding = null; this.mounted = null;
+    this.riding = null; this.mounted = null; this.aboard = null;
     this.bobber = null;
     const player = this.player;
     player.velocity = vec3(0, 0, 0);

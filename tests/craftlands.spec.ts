@@ -2786,3 +2786,183 @@ test("Craftlands relays: a relay passes a signal one way after its wait, a contr
   expect(resumed.prompt).toBe("Set the relay's wait (now 0.8 s)");
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands trackway: track joins itself into bends and climbs, drive track hurries a trundle round a loop, and a trundle can be ridden, stopped, broken and saved", async ({ page }) => {
+  test.setTimeout(150_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        const target = game.snapshot().target?.blockKey ?? null;
+        game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false });
+        return target;
+      },
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    const I = "iron_ingot"; const P = "planks";
+    return [matchRecipe([I, null, I, I, "stick", I, I, null, I], 3)?.result ?? null, matchRecipe([I, null, I, I, "stick", I, I, "amber_shard", I], 3)?.result ?? null, matchRecipe([P, null, P, P, P, P, I, null, I], 3)?.result ?? null];
+  });
+  expect(made).toEqual([{ key: "track", count: 16 }, { key: "drive_track", count: 6 }, { key: "trundle", count: 1 }]);
+
+  // How lengths of track read the track around them: a lone length runs north-south, two neighbours make a straight
+  // or a bend, a step up at one end makes a climb, and drive track never bends.
+  const shapes = await page.evaluate(async () => {
+    const { trackShape } = await import("/showcases/craftlands/src/shared/tracks.ts" as string) as { trackShape: (get: (x: number, y: number, z: number) => number, x: number, y: number, z: number) => { a: number; b: number; high: number | null; drive: boolean; lit: boolean } | null };
+    const { TRACK, DRIVE_TRACK } = await import("/showcases/craftlands/src/shared/blocks.ts" as string) as { TRACK: number; DRIVE_TRACK: number };
+    const laid = (cells: Record<string, number>) => (x: number, y: number, z: number): number => cells[`${x},${y},${z}`] ?? 0;
+    const read = (cells: Record<string, number>): string => { const shape = trackShape(laid(cells), 0, 0, 0); return shape === null ? "none" : `${shape.a}${shape.b}${shape.high ?? "-"}`; };
+    return {
+      none: read({}), lone: read({ "0,0,0": TRACK }), east: read({ "0,0,0": TRACK, "1,0,0": TRACK }), through: read({ "0,0,0": TRACK, "1,0,0": TRACK, "-1,0,0": TRACK }),
+      bend: read({ "0,0,0": TRACK, "1,0,0": TRACK, "0,0,1": TRACK }), climb: read({ "0,0,0": TRACK, "1,1,0": TRACK, "-1,0,0": TRACK }), top: read({ "0,0,0": TRACK, "1,-1,0": TRACK, "-1,0,0": TRACK }),
+      meeting: read({ "0,0,0": TRACK, "1,0,0": TRACK, "-1,0,0": TRACK, "0,0,1": TRACK }), drive: read({ "0,0,0": DRIVE_TRACK, "1,0,0": TRACK, "0,0,1": TRACK }),
+    };
+  });
+  expect(shapes).toEqual({ none: "none", lone: "02-", east: "13-", through: "13-", bend: "12-", climb: "131", top: "13-", meeting: "13-", drive: "02-" });
+
+  // A loop round the basin: a hill of two steps on the north side, five lengths of drive track on the south with a thrown lever.
+  const built = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    const set = (x: number, y: number, z: number, key: string): void => { game().command(`/setblock ${x} ${y} ${z} ${key}`); };
+    for (let x = 34; x <= 44; x += 1) set(x, 66, -164, x >= 37 && x <= 41 ? "drive_track" : "track");
+    for (let z = -172; z <= -165; z += 1) { set(34, 66, z, "track"); set(44, 66, z, "track"); }
+    for (const [x, height] of [[35, 0], [36, 1], [37, 2], [38, 2], [39, 2], [40, 2], [41, 1], [42, 0], [43, 0]] as const) {
+      for (let lift = 0; lift < height; lift += 1) set(x, 66 + lift, -172, "stone");
+      set(x, 66 + height, -172, "track");
+    }
+    set(39, 66, -163, "lever_on");
+    game().advance(0.5);
+    // Laid where nothing holds it up, track will not stay.
+    set(46, 67, -168, "track"); game().advance(0.3);
+    return { drive: [36, 37, 39, 41, 42].map((x) => game().blockAt(x, 66, -164)), floating: game().blockAt(46, 67, -168) };
+  });
+  expect(built.drive).toEqual(["track", "drive_track_lit", "drive_track_lit", "drive_track_lit", "track"]);
+  expect(built.floating).toBe("air");
+
+  // Set on the track, climbed into and punted west, the trundle is taken up to speed by the drive track and then
+  // goes round and round on its own: over the hill, through all four bends.
+  const ridden = await page.evaluate(() => {
+    game().give("trundle", 2); game().press("select-9"); game().advance(0.05); hold("trundle");
+    game().command("/tp 43.5 66 -162.5"); game().advance(0.2);
+    const eye = game().snapshot().player.position;
+    game().setLook(0, Math.atan2(66.05 - (eye.y + 1.62), 1)); game().advance(0.1);
+    const prompts = [game().snapshot().prompt?.text];
+    game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.2);
+    const set = game().snapshot().trundles.map((trundle) => [trundle.position.x, trundle.position.z, trundle.speed]);
+    prompts.push(game().snapshot().prompt?.text);
+    game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.2);
+    const aboard = game().snapshot().aboard !== null;
+    const seat = game().snapshot().player.position;
+    prompts.push(game().snapshot().prompt?.text);
+    game().setLook(Math.PI / 2, 0); game().setMove(0, -1); game().advance(1.5); game().setMove(0, 0);
+    const lap = { minX: 99, maxX: -99, minZ: 99, maxZ: -999, maxY: 0, top: 0 };
+    for (let step = 0; step < 80; step += 1) {
+      game().advance(0.25);
+      const trundle = game().snapshot().trundles[0]!;
+      lap.minX = Math.min(lap.minX, trundle.position.x); lap.maxX = Math.max(lap.maxX, trundle.position.x);
+      lap.minZ = Math.min(lap.minZ, trundle.position.z); lap.maxZ = Math.max(lap.maxZ, trundle.position.z);
+      lap.maxY = Math.max(lap.maxY, trundle.position.y); lap.top = Math.max(lap.top, Math.abs(trundle.speed));
+    }
+    const rider = game().snapshot().player.position; const cart = game().snapshot().trundles[0]!.position;
+    return { prompts, set, aboard, seat: [seat.x, seat.z], lap, together: Math.hypot(rider.x - cart.x, rider.z - cart.z) < 0.01, clacks: game().events().filter((event) => event.kind === "trundle-clack").length, milestone: game().snapshot().milestones.includes("trundle") };
+  });
+  expect(ridden.prompts).toEqual(["Set the trundle on the track", "Climb into the trundle", "Forward to punt along; sneak to climb out"]);
+  expect(ridden.set).toEqual([[43.5, -163.5, 0]]);
+  expect(ridden.aboard).toBe(true);
+  expect(ridden.seat).toEqual([43.5, -163.5]);
+  expect(ridden.lap.minX).toBeLessThan(34.7);
+  expect(ridden.lap.maxX).toBeGreaterThan(44.3);
+  expect(ridden.lap.minZ).toBeLessThan(-171.3);
+  expect(ridden.lap.maxZ).toBeGreaterThan(-163.7);
+  expect(ridden.lap.maxY).toBeGreaterThan(68);
+  expect(ridden.lap.top).toBeGreaterThan(8.5);
+  expect(ridden.lap.top).toBeLessThanOrEqual(12);
+  expect(ridden.together).toBe(true);
+  // Twenty seconds is several laps of forty lengths.
+  expect(ridden.clacks).toBeGreaterThan(120);
+  expect(ridden.milestone).toBe(true);
+
+  // With the lever thrown back the drive track goes dark and holds the trundle fast. Sneaking climbs out beside the line.
+  const held = await page.evaluate(() => {
+    game().command("/setblock 39 66 -163 lever"); game().advance(0.3);
+    const dark = [37, 39, 41].map((x) => game().blockAt(x, 66, -164));
+    let waited = 0;
+    while (waited < 20 && game().snapshot().trundles[0]!.speed !== 0) { game().advance(0.5); waited += 0.5; }
+    const cart = game().snapshot().trundles[0]!;
+    const under = game().blockAt(Math.floor(cart.position.x), 66, Math.floor(cart.position.z));
+    game().advance(1);
+    const still = game().snapshot().trundles[0]!.position.x === cart.position.x;
+    game().setHeld({ sneak: true }); game().advance(0.1); game().setHeld({ sneak: false }); game().advance(0.3);
+    const out = game().snapshot().player.position;
+    return { dark, stopped: cart.speed === 0, under, still, aboard: game().snapshot().aboard, out: [out.y, game().blockAt(Math.floor(out.x), 66, Math.floor(out.z))], cart: [cart.position.x, cart.position.z] };
+  });
+  expect(held.dark).toEqual(["drive_track", "drive_track", "drive_track"]);
+  expect(held.stopped).toBe(true);
+  expect(held.under).toBe("drive_track");
+  expect(held.still).toBe(true);
+  expect(held.aboard).toBeNull();
+  expect(held.out).toEqual([66, "air"]);
+
+  // A blow knocks an empty trundle back into something to carry; so does taking up the track under one. At the end
+  // of a line a trundle simply stops.
+  const broken = await page.evaluate((at) => {
+    const count = (kind: string): number => game().events().filter((event) => event.kind === kind).length;
+    game().command(`/tp ${at[0]} 66 ${at[1] + 1.6}`); game().advance(0.2);
+    const eye = game().snapshot().player.position;
+    game().setLook(0, Math.atan2(66.4 - (eye.y + 1.62), 1.6)); game().advance(0.1);
+    const prompt = game().snapshot().prompt?.text;
+    game().setHeld({ attack: true }); game().advance(1 / 60); game().setHeld({ attack: false }); game().advance(0.2);
+    const afterBlow = { carts: game().snapshot().trundles.length, broken: count("trundle-broken"), dropped: game().snapshot().items.some((item) => item.key === "trundle") };
+    // A short spur with a dead end: set a trundle on it and punt it east into the end.
+    for (const x of [46, 47, 48, 49]) game().command(`/setblock ${x} 66 -168 track`);
+    game().advance(0.3); hold("trundle");
+    useAt([46.5, 66, -166.5], [46.5, 66.05, -167.5]); game().advance(0.2);
+    useAt([46.5, 66, -166.5], [46.5, 66.4, -167.5]); game().advance(0.2);
+    const aboard = game().snapshot().aboard !== null;
+    game().setLook(-Math.PI / 2, 0); game().setMove(0, -1); game().advance(4); game().setMove(0, 0); game().advance(0.5);
+    const end = game().snapshot().trundles[0]!;
+    const stops = count("trundle-stopped");
+    // Take up the track under it.
+    game().command("/setblock 49 66 -168 air"); game().advance(0.3);
+    const rider = game().snapshot().player.position;
+    return { prompt, afterBlow, aboard, end: [end.position.x, end.position.z, end.speed], stops, lost: { carts: game().snapshot().trundles.length, broken: count("trundle-broken"), aboard: game().snapshot().aboard, y: rider.y } };
+  }, held.cart);
+  expect(broken.prompt).toBe("Climb into the trundle");
+  expect(broken.afterBlow).toEqual({ carts: 0, broken: 1, dropped: true });
+  expect(broken.aboard).toBe(true);
+  expect(broken.end).toEqual([50, -167.5, 0]);
+  expect(broken.stops).toBe(1);
+  expect(broken.lost.carts).toBe(0);
+  expect(broken.lost.broken).toBe(2);
+  expect(broken.lost.aboard).toBeNull();
+
+  // A trundle left standing is still there, on its length of track, after saving and coming back.
+  await page.evaluate(() => {
+    game().command("/gamemode creative"); game().give("trundle", 1); game().press("select-9"); game().advance(0.05); hold("trundle");
+    useAt([36.5, 66, -162.5], [36.5, 66.05, -163.5]); game().advance(0.3);
+    game().press("save"); game().advance(0.1);
+  });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const kept = await page.evaluate(() => { game().advance(0.3); return game().snapshot().trundles.map((trundle) => [trundle.position.x, trundle.position.y, trundle.position.z, trundle.speed]); });
+  expect(kept).toEqual([[36.5, 66.0625, -163.5, 0]]);
+  expect(pageErrors).toEqual([]);
+});

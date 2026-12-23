@@ -109,6 +109,7 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
       };
       return freeze([along(12 * P, 1, true), along(0, 12 * P, false)]);
     }
+    case "track": return freeze([[0, 0, 0, 1, 2 * P, 1]]);
     case "fire": return freeze([purpose === "render" ? [P, 0, P, 15 * P, 4 * P, 15 * P] : [P, 0, P, 15 * P, 8 * P, 15 * P]]);
     case "gate": return freeze(gateBoxes(definition, purpose));
     // A hatch lies flat in the floor or the top of its cell; open, the leaf stands against its hinge edge.

@@ -949,6 +949,13 @@ function wireSounds(target: CraftlandsGame): void {
       case "skiff-boarded": playSound("hit.wood", 0.5, 0.8); break;
       case "skiff-left": playSound("hit.wood", 0.4, 1.1); break;
       case "skiff-broken": playSound("hit.wood", 0.8, 0.7); break;
+      case "trundle-set": playSound("hit.wood", 0.6, 1.2); playSound("click", 0.5, 0.6); break;
+      case "trundle-boarded": playSound("hit.wood", 0.5, 0.9); break;
+      case "trundle-left": playSound("hit.wood", 0.4, 1.2); break;
+      case "trundle-broken": playSound("hit.wood", 0.8, 0.8); break;
+      // Value is ten times the speed: the faster it rolls, the brighter and louder each joint in the rails.
+      case "trundle-clack": playSound("click", Math.min(0.7, 0.2 + (event.value ?? 0) / 160), 0.55 + Math.min(0.5, (event.value ?? 0) / 200)); break;
+      case "trundle-stopped": playSound("hit.wood", Math.min(1, 0.3 + (event.value ?? 0) / 100), 0.6); break;
       case "armor-donned": playSound("dig.cloth", 0.7, 0.8); break;
       case "armor-broke": playSound("hit.wood", 0.7, 0.6); break;
       case "bow-draw": playSound("dig.cloth", 0.35, 1.7); break;

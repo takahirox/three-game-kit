@@ -7,7 +7,7 @@ export const ITEM_TILE = Object.freeze({
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
   woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124, emberStew: 125, rawFinlet: 126, cookedFinlet: 127,
-  hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268,
+  hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268, trundle: 297,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -149,6 +149,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("hearthstone", "Hearthstone", ITEM_TILE.hearthstone, 0xffd98a, { maxStack: 1 }),
   material("chart", "Wayfinder's Chart", ITEM_TILE.chart, 0xe6d3a3, { maxStack: 1 }),
   material("skiff", "Skiff", ITEM_TILE.skiff, 0xc79a5a, { maxStack: 1, fuel: 20 }),
+  material("trundle", "Trundle", ITEM_TILE.trundle, 0xc8955a, { maxStack: 1 }),
   material("bowl", "Bowl", ITEM_TILE.bowl, 0x9a7b4f, { fuel: 5 }),
   material("amber_shard", "Amber Shard", ITEM_TILE.amberShard, 0xf2a93a),
   material("feather", "Feather", ITEM_TILE.feather, 0xf2f2f2),

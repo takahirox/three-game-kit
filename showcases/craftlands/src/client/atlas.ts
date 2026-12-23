@@ -139,6 +139,14 @@ function cobble(px: number, py: number, noise: number, seed = 13, mortar = 0x3f4
 }
 
 /** Honey boards: four planks per tile with a lit top row, a dark seam, staggered joints and pegs. */
+/** A straight length of track running up the tile: a rail down each side over sleepers, with nothing between them. */
+function trackTile(px: number, py: number, noise: number, rail: number, shadow: number): Pixel {
+  if (px === 3 || px === 12) return solid(rail, 0.95 + noise * 0.12);
+  if (px === 2 || px === 13) return solid(shadow, 0.95 + noise * 0.1);
+  if (py % 4 === 1 || py % 4 === 2) return px >= 1 && px <= 14 ? solid(0x86582f, (py % 4 === 1 ? 1.05 : 0.88) + noise * 0.15) : CLEAR;
+  return CLEAR;
+}
+
 /** Turns a painter drawn pointing up the tile (north) to point north, east, south or west. */
 function turned(facing: number, painter: Painter): Painter {
   return (px, py, noise) => facing === 0 ? painter(px, py, noise) : facing === 1 ? painter(py, 15 - px, noise) : facing === 2 ? painter(15 - px, 15 - py, noise) : painter(15 - py, px, noise);
@@ -1323,6 +1331,24 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     if (reach < 3.6) return solid(0x86582f, 0.95 + noise * 0.1);
     return planks(px, py, noise);
   },
+  // Track, seen from above and running north and south: two iron rails on oak sleepers, clear between.
+  [TILE.trackStraight]: (px, py, noise) => trackTile(px, py, noise, 0x9aa0a8, 0x5f656d),
+  // Drive track: the same line with amber let into the rails and a studded sleeper, bright when a signal is on it.
+  [TILE.driveTrack]: (px, py, noise) => (py % 4 === 1 && px >= 6 && px <= 9 ? solid(0x8a5a1c, 0.95 + noise * 0.1) : trackTile(px, py, noise, 0xa9823f, 0x6e5220)),
+  [TILE.driveTrackLit]: (px, py, noise) => (py % 4 === 1 && px >= 6 && px <= 9 ? solid(0xffd27a, 1 + noise * 0.06) : trackTile(px, py, noise, 0xffc861, 0xc98a2b)),
+  // A bend joining the north edge to the east: both rails swing round the north-east corner.
+  [TILE.trackBend]: (px, py, noise) => {
+    const reach = Math.hypot(px - 15.5, py + 0.5);
+    // The rails meet the straights' own: bright at 3.5 and 12.5 pixels out from the corner, shadowed on their outer sides.
+    if (Math.abs(reach - 3.5) < 0.55 || Math.abs(reach - 12.5) < 0.55) return solid(0x9aa0a8, 0.95 + noise * 0.12);
+    if (Math.abs(reach - 2.5) < 0.5 || Math.abs(reach - 13.5) < 0.5) return solid(0x5f656d, 0.95 + noise * 0.1);
+    // Three sleepers fan out from the corner.
+    if (reach > 1.5 && reach < 14.6) {
+      const turn = Math.atan2(py + 0.5, 15.5 - px) / (Math.PI / 2);
+      for (const spoke of [1 / 6, 1 / 2, 5 / 6]) if (Math.abs(turn - spoke) * (Math.PI / 2) * reach < 1.05) return solid(0x86582f, (turn < spoke ? 1.05 : 0.88) + noise * 0.15);
+    }
+    return CLEAR;
+  },
   // Relays and contraries, seen from above: a stone tablet with its mark pointing the way the signal runs on.
   ...Object.fromEntries([0, 1, 2, 3].flatMap((facing) => [false, true].flatMap((lit) => [
     [TILE.relay + facing * 2 + (lit ? 1 : 0), turned(facing, (bx, by, noise) => tablet(bx, by, noise, false, lit))],
@@ -2092,6 +2118,24 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     "..PPPPPPPPPPPP..",
     "................",
   ], { P: 0xa8874f, L: 0xe6d3a3, G: 0x7fa650, B: 0x5f9fd6, R: 0xd9483b, D: 0x6b4f2c }),
+  [ITEM_TILE.trundle]: item([
+    "................",
+    "................",
+    "................",
+    ".L............L.",
+    ".PLLLLLLLLLLLLP.",
+    ".PPPPPPPPPPPPPP.",
+    ".IIIIIIIIIIIIII.",
+    ".PPPPPPPPPPPPPP.",
+    ".PDPPPPPPPPPPDP.",
+    "..DDDDDDDDDDDD..",
+    "..WWW......WWW..",
+    ".WWSWW....WWSWW.",
+    "..WWW......WWW..",
+    "................",
+    "................",
+    "................",
+  ], { L: 0xe6c487, P: 0xc8955a, D: 0x86582f, I: 0x8f959c, W: 0x4a4f57, S: 0xb8bec8 }),
   [ITEM_TILE.skiff]: item([
     "................",
     "................",

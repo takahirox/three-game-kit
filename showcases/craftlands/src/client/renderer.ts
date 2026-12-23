@@ -158,6 +158,8 @@ class Renderer implements CraftlandsRenderer {
   private readonly skiffs = new Map<number, { group: THREE.Group; material: THREE.ShaderMaterial; oars: THREE.Group[]; x: number; z: number; stroke: number }>();
   private oarPart: THREE.BoxGeometry[] | null = null;
   private skiffParts: THREE.BoxGeometry[] | null = null;
+  private readonly trundles = new Map<number, { group: THREE.Group; material: THREE.ShaderMaterial }>();
+  private trundleParts: THREE.BoxGeometry[] | null = null;
   private readonly kegs = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
   private kegGeometry: THREE.BoxGeometry | null = null;
   /** 0 to 1: how far brightsight has lifted the dark. */
@@ -688,6 +690,7 @@ class Renderer implements CraftlandsRenderer {
     if (snapshot.held.attack && target !== null && playing) this.swing = Math.max(this.swing, 0.4);
     this.syncItems(snapshot);
     this.syncSkiffs(snapshot);
+    this.syncTrundles(snapshot);
     this.syncKegs(snapshot);
     this.syncBoulders(snapshot);
     this.syncSigns(snapshot);
@@ -969,6 +972,65 @@ class Renderer implements CraftlandsRenderer {
     for (const [id, entry] of this.skiffs) if (!seen.has(id)) { this.scene.remove(entry.group); entry.material.dispose(); this.skiffs.delete(id); }
   }
 
+  /** Which way a rider sits in their trundle: along the line, whichever way is nearer to where they are looking. */
+  private trundleSeatYaw(snapshot: CraftlandsSnapshot): number | null {
+    const trundle = snapshot.trundles.find((candidate) => candidate.id === snapshot.aboard);
+    if (trundle === undefined) return null;
+    return Math.cos(snapshot.player.yaw - trundle.yaw) >= 0 ? trundle.yaw : trundle.yaw + Math.PI;
+  }
+
+  /** A trundle: a plank tub banded in iron on four stone wheels. It rolls along −z. */
+  private trundleGeometry(): THREE.BoxGeometry[] {
+    if (this.trundleParts !== null) return this.trundleParts;
+    const planks = blockByKey("planks")!;
+    const iron = blockByKey("iron_block") ?? blockByKey("stone")!;
+    const dark = blockByKey("basalt") ?? blockByKey("cobblestone")!;
+    const boxes: readonly (readonly [number, number, number, number, number, number, BlockDefinition])[] = [
+      // Floor, two long sides, two ends.
+      [0.8, 0.08, 1.0, 0, 0.22, 0, planks],
+      [0.08, 0.42, 1.0, 0.4, 0.45, 0, planks],
+      [0.08, 0.42, 1.0, -0.4, 0.45, 0, planks],
+      [0.88, 0.42, 0.08, 0, 0.45, 0.5, planks],
+      [0.88, 0.42, 0.08, 0, 0.45, -0.5, planks],
+      // An iron band round the rim.
+      [0.92, 0.07, 0.1, 0, 0.66, 0.5, iron], [0.92, 0.07, 0.1, 0, 0.66, -0.5, iron],
+      [0.1, 0.07, 1.0, 0.41, 0.66, 0, iron], [0.1, 0.07, 1.0, -0.41, 0.66, 0, iron],
+      // Axles and wheels.
+      [0.72, 0.06, 0.06, 0, 0.14, 0.3, iron], [0.72, 0.06, 0.06, 0, 0.14, -0.3, iron],
+      [0.08, 0.28, 0.28, 0.32, 0.14, 0.3, dark], [0.08, 0.28, 0.28, -0.32, 0.14, 0.3, dark],
+      [0.08, 0.28, 0.28, 0.32, 0.14, -0.3, dark], [0.08, 0.28, 0.28, -0.32, 0.14, -0.3, dark],
+    ];
+    this.trundleParts = boxes.map(([width, height, depth, x, y, z, block]) => {
+      const box = new THREE.BoxGeometry(width, height, depth);
+      box.translate(x, y, z);
+      this.paintBlockGeometry(box, block);
+      return box;
+    });
+    return this.trundleParts;
+  }
+
+  private syncTrundles(snapshot: CraftlandsSnapshot): void {
+    const seen = new Set<number>();
+    for (const trundle of snapshot.trundles) {
+      seen.add(trundle.id);
+      let entry = this.trundles.get(trundle.id);
+      if (entry === undefined) {
+        const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } } });
+        const group = new THREE.Group();
+        for (const part of this.trundleGeometry()) group.add(new THREE.Mesh(part, material));
+        entry = { group, material };
+        this.trundles.set(trundle.id, entry);
+        this.scene.add(group);
+      }
+      // A little rattle at speed, a little out of step from one trundle to the next.
+      const rattle = Math.min(1, Math.abs(trundle.speed) / 8) * Math.sin(snapshot.time * 31 + trundle.id) * 0.012;
+      entry.group.position.set(trundle.position.x, trundle.position.y + rattle, trundle.position.z);
+      entry.group.rotation.set(trundle.pitch, trundle.yaw, rattle * 1.5, "YXZ");
+      (entry.material.uniforms["brightness"]!.value as THREE.Color).setScalar(this.brightnessAt(trundle.position.x, trundle.position.y + 0.7, trundle.position.z));
+    }
+    for (const [id, entry] of this.trundles) if (!seen.has(id)) { this.scene.remove(entry.group); entry.material.dispose(); this.trundles.delete(id); }
+  }
+
   private syncItems(snapshot: CraftlandsSnapshot): void {
     const seen = new Set<number>();
     for (const item of snapshot.items) {
@@ -1235,7 +1297,7 @@ class Renderer implements CraftlandsRenderer {
           this.flames.emit(1, { position: { x: torch.x, y: torch.y, z: torch.z }, color: (this.frameCount % 6 === 0) ? 0xffd14a : 0x555555, seed: (this.frameCount * 7 + Math.floor(torch.x) * 13 + Math.floor(torch.z) * 31) >>> 0 });
         }
       }
-      this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks, seatYaw: snapshot.mount !== null ? snapshot.mobs.find((mob) => mob.id === snapshot.mount)?.yaw ?? null : snapshot.riding === null ? null : snapshot.skiffs.find((skiff) => skiff.id === snapshot.riding)?.yaw ?? null, astride: snapshot.mount !== null, armor: snapshot.armor.map((slot) => armorOf(slot?.key)?.material ?? null) } : null);
+      this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks, seatYaw: snapshot.mount !== null ? snapshot.mobs.find((mob) => mob.id === snapshot.mount)?.yaw ?? null : snapshot.aboard !== null ? this.trundleSeatYaw(snapshot) : snapshot.riding === null ? null : snapshot.skiffs.find((skiff) => skiff.id === snapshot.riding)?.yaw ?? null, astride: snapshot.mount !== null, armor: snapshot.armor.map((slot) => armorOf(slot?.key)?.material ?? null) } : null);
       this.highlight.visible = this.highlight.visible && snapshot.phase === "playing";
     }
     this.renderShadows();
@@ -1324,6 +1386,8 @@ class Renderer implements CraftlandsRenderer {
     for (const mesh of this.quills.values()) this.scene.remove(mesh);
     for (const entry of this.skiffs.values()) { this.scene.remove(entry.group); entry.material.dispose(); }
     this.skiffs.clear();
+    for (const entry of this.trundles.values()) { this.scene.remove(entry.group); entry.material.dispose(); }
+    this.trundles.clear();
     for (const entry of this.kegs.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
     this.kegs.clear();
     for (const entry of this.boulders.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }

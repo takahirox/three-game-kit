@@ -119,6 +119,10 @@ export const SHUNT_ARM = 200;
 export const RELAY = 206;
 /** Contraries: eight ids laid out like relays. A contrary gives a signal exactly when it is not being given one. */
 export const CONTRARY = 214;
+/** Trackway: plain track, and drive track dark and lit. */
+export const TRACK = 222;
+export const DRIVE_TRACK = 223;
+export const DRIVE_TRACK_LIT = 224;
 /** The ways a shunt can point, in the order of its ids: up first, since that is how it lies in the hand. */
 export const SHUNT_DIRECTIONS: readonly (readonly [number, number, number])[] = Object.freeze([[0, 1, 0], [0, -1, 0], [0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]]);
 /** Which way a shunt or its arm points, as an index into `SHUNT_DIRECTIONS`; -1 for anything else. */
@@ -145,6 +149,8 @@ export const TILE = Object.freeze({
   shuntFace: 271, shuntSide: 272, shuntBack: 273, shuntOpen: 274, shuntHead: 275, shuntShaft: 276,
   // Relays and contraries: eight tiles each from here, in the order of their block ids.
   relay: 277, contrary: 285,
+  // Track is drawn running north and south, and its bend joining north to east; the mesher turns them to suit.
+  trackStraight: 293, trackBend: 294, driveTrack: 295, driveTrackLit: 296,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -152,7 +158,7 @@ export const TILE = Object.freeze({
 });
 
 export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "bow" | "rod" | "shears" | "armor" | "none";
-export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "sign" | "gate" | "hatch" | "pane" | "fire" | "arm";
+export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "sign" | "gate" | "hatch" | "pane" | "fire" | "arm" | "track";
 /** 0 north (−z), 1 east (+x), 2 south (+z), 3 west (−x). */
 export type Facing = 0 | 1 | 2 | 3;
 export const FACING_OFFSET: readonly (readonly [number, number])[] = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
@@ -374,6 +380,9 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(GLASS_PANE, "glass_pane", "Glass Pane", { opaque: false, shape: "pane", lightFilter: 0, hardness: 0.3, drop: null, top: TILE.glass, color: 0xc0f0ff, sound: "glass" }),
   block(CHIME, "chime", "Chime", { hardness: 0.8, tool: "axe", top: TILE.chimeTop, side: TILE.chimeSide, bottom: TILE.planks, color: 0xc8955a, sound: "wood" }),
   ...([[RELAY, "relay", "Relay", TILE.relay], [CONTRARY, "contrary", "Contrary", TILE.contrary]] as const).flatMap(([id, key, name, tile]) => FACING_NAME.flatMap((facing, index) => [false, true].map((lit) => block(id + index * 2 + (lit ? 1 : 0), `${key}${index === 0 ? "" : `_${facing}`}${lit ? "_lit" : ""}`, name, { solid: false, opaque: false, shape: "slab", slabHeight: 2 / 16, lightFilter: 0, hardness: 0.4, light: lit ? 4 : 0, top: tile + index * 2 + (lit ? 1 : 0), side: TILE.stone, color: 0x8f959c, item: key, facing: index as Facing, amber: "relay", lit })))),
+  block(TRACK, "track", "Track", { solid: false, opaque: false, shape: "track", lightFilter: 0, hardness: 0.7, tool: "pickaxe", top: TILE.trackStraight, side: TILE.trackBend, color: 0x8b6a3e, sound: "wood" }),
+  block(DRIVE_TRACK, "drive_track", "Drive Track", { solid: false, opaque: false, shape: "track", lightFilter: 0, hardness: 0.7, tool: "pickaxe", top: TILE.driveTrack, color: 0x8a5a1c, sound: "wood", amber: "thread" }),
+  block(DRIVE_TRACK_LIT, "drive_track_lit", "Drive Track", { solid: false, opaque: false, shape: "track", lightFilter: 0, hardness: 0.7, tool: "pickaxe", light: 4, top: TILE.driveTrackLit, color: 0xf6bd55, sound: "wood", item: "drive_track", amber: "thread", lit: true }),
   // A shunt's tiles are named for its own ends, whichever way it points: `top` is its working face, `bottom` its back.
   ...SHUNT_NAMES.flatMap((direction, index) => [false, true].map((out) => block(SHUNT + index + (out ? 6 : 0), index === 0 && !out ? "shunt" : `shunt_${direction}${out ? "_out" : ""}`, "Shunt", { hardness: 1.5, tool: "pickaxe", top: out ? TILE.shuntOpen : TILE.shuntFace, side: TILE.shuntSide, bottom: TILE.shuntBack, color: 0x8b6a3e, sound: "wood", item: "shunt", amber: "shunt", open: out }))),
   ...SHUNT_NAMES.map((direction, index) => block(SHUNT_ARM + index, `shunt_arm_${direction}`, "Shunt Arm", { opaque: false, shape: "arm", lightFilter: 0, hardness: 1.5, tool: "pickaxe", drop: null, top: TILE.shuntHead, side: TILE.shuntShaft, color: 0xc8955a, sound: "wood" })),
