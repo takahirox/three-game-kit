@@ -5670,3 +5670,38 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect((await view()).beacons).toBe(1);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands cloud shadows: the cloud sheet shades the land when the option is on, eases under an overcast, and is absent from the Gloam", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const shade = () => page.evaluate(() => { game().advance(0.1); return new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()?.cloudShadow ?? -1)))); });
+
+  // Off by default under test, and a switch among the options.
+  await page.evaluate(() => { game().command("/peace on"); game().command("/weather clear"); game().command("/time set noon"); });
+  expect(await shade()).toBe(0);
+  expect(await page.evaluate(() => game().inspectOptions().clouds)).toBe(0);
+  await expect(page.locator('#options [data-option="clouds"]')).toHaveCount(1);
+  await page.evaluate(() => game().setOption("clouds", 1));
+  expect(await shade()).toBe(1);
+  expect(await page.evaluate(() => document.querySelector('[data-option-value="clouds"]')?.textContent)).toBe("on");
+
+  // Rain dims the sun itself, so the sheet's own shade is eased; clearing brings it back.
+  await page.evaluate(() => { game().command("/weather rain"); for (let i = 0; i < 12; i += 1) game().advance(1); });
+  expect(await shade()).toBeCloseTo(0.4, 2);
+  await page.evaluate(() => { game().command("/weather clear"); for (let i = 0; i < 12; i += 1) game().advance(1); });
+  expect(await shade()).toBe(1);
+
+  // The Gloam has no clouds, and so no shade from them.
+  await page.evaluate(() => { game().loadScenario("gloam"); game().advance(0.3); });
+  expect(await shade()).toBe(0);
+  await page.evaluate(() => { game().loadScenario("basin"); game().advance(0.3); });
+  expect(await shade()).toBe(1);
+  await page.evaluate(() => game().setOption("clouds", 0));
+  expect(await shade()).toBe(0);
+  expect(pageErrors).toEqual([]);
+});

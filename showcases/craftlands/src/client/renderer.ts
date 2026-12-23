@@ -64,6 +64,8 @@ export interface CraftlandsRendererInspection {
   readonly farBeacons: number;
   /** Every far light that glows by night: beacons, hamlet and camp fires, headframe lanterns, lodestars. */
   readonly farGlows: number;
+  /** How strongly passing clouds shade the land, 0 (off, or no clouds overhead) to 1. */
+  readonly cloudShadow: number;
   /** Where the haze closes, in blocks from the eye. */
   readonly fogFar: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
@@ -101,6 +103,8 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   setViewBob(on: boolean): void;
   /** The long view: far land and sea drawn beyond the loaded chunks, and the haze pushed back to show them. */
   setLongView(on: boolean): void;
+  /** Whether the cloud sheet throws its shade on the land under it. */
+  setCloudShadows(on: boolean): void;
   /** Squinting: the view narrows to a third while it is held, to look at something far off. */
   setZoom(on: boolean): void;
   setShadows(enabled: boolean): void;
@@ -208,7 +212,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly cutoutMaterial: THREE.ShaderMaterial;
   private readonly waterMaterial: THREE.ShaderMaterial;
   private readonly skyUniforms: { zenithColor: { value: THREE.Color }; horizonColor: { value: THREE.Color }; sunDir: { value: THREE.Vector3 }; glowColor: { value: THREE.Color }; fogTint: { value: THREE.Color }; fogTintMix: { value: number } };
-  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; lightFloor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number }; carried: { value: THREE.Vector4 } };
+  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; lightFloor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number }; carried: { value: THREE.Vector4 }; cloudShadow: { value: THREE.Vector3 } };
   private readonly skyDome: THREE.Mesh;
   private readonly skyMaterial: THREE.ShaderMaterial;
   /** Worker pool for streaming chunks (absent in test mode, where meshing stays inline and deterministic). */
@@ -234,6 +238,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly haloMaterial: THREE.ShaderMaterial;
   private readonly farGlowMaterial: THREE.ShaderMaterial;
   private carriedLight = 0;
+  private cloudShadows = false;
   private readonly farMaterial: THREE.ShaderMaterial;
   private far: FarTerrain | null = null;
   /** What each block looks like from afar, as the long view asks. */
@@ -364,7 +369,7 @@ class Renderer implements CraftlandsRenderer {
     this.shadowCamera.layers.set(SHADOW_LAYER);
     this.shadowMaterial = this.mat(new THREE.ShaderMaterial({ vertexShader: SHADOW_VERTEX, fragmentShader: SHADOW_FRAGMENT, uniforms: { atlas: { value: this.atlas } }, side: THREE.DoubleSide, colorWrite: false }));
     this.shadowUniforms = { shadowMap: { value: this.shadowTarget.depthTexture }, shadowMatrix: { value: new THREE.Matrix4() }, shadowStrength: { value: 0 }, shadowTexel: { value: 1 / SHADOW_SIZE } };
-    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, lightFloor: { value: DARK_FLOOR.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 }, carried: { value: new THREE.Vector4(0, 0, 0, 0) } };
+    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, lightFloor: { value: DARK_FLOOR.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 }, carried: { value: new THREE.Vector4(0, 0, 0, 0) }, cloudShadow: { value: new THREE.Vector3(0, 0.5, CLOUD_HEIGHT) } };
     // The uniform objects are shared by reference, so one update per frame reaches every material.
     const chunkMaterial = (alphaTest: number, transparent: boolean, doubleSide: boolean): THREE.ShaderMaterial => this.mat(new THREE.ShaderMaterial({
       vertexShader: CHUNK_VERTEX,
@@ -738,6 +743,7 @@ class Renderer implements CraftlandsRenderer {
   /** Whether the view and the hand sway with the wayfarer's step. */
   setViewBob(on: boolean): void { this.viewBob = on; }
   setLongView(on: boolean): void { this.longView = on; if (!on) this.far?.clear(); }
+  setCloudShadows(on: boolean): void { this.cloudShadows = on; }
   setZoom(on: boolean): void { this.zoom = on; }
 
   /** Marks, a texel to a chunk, where real chunks are drawn round the eye: the long view is cut away there. */
@@ -1706,6 +1712,8 @@ class Renderer implements CraftlandsRenderer {
       }
       // A night the aurora is out on is a clear one: the cloud thins to let it be seen.
       this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast - 0.3 * this.aurora;
+      // The sheet's shade on the land: none in the Gloam, which has no clouds to throw it, and eased under an overcast that has dimmed the sun already.
+      light.cloudShadow.value.set(this.cloudShadows && !gloam ? 1 - 0.6 * overcast : 0, 1 - (this.cloudMaterial.uniforms["coverage"]!.value as number), CLOUD_HEIGHT);
       this.updatePrecipitation(snapshot.weather.rain, underwater);
       // Rain leaves the air wet for a minute and a half; a sun low enough behind the wayfarer throws a bow on it as the cloud thins.
       if (snapshot.weather.rain > 0.3 && !snapshot.weather.snowing && !snapshot.weather.dry) this.wetAirAt = snapshot.time;
@@ -1877,6 +1885,7 @@ class Renderer implements CraftlandsRenderer {
       farBuilds: this.far?.builds ?? 0,
       farBeacons: this.far?.beacons ?? 0,
       farGlows: this.far?.glows ?? 0,
+      cloudShadow: this.lightUniforms.cloudShadow.value.x,
       fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),

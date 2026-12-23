@@ -52,6 +52,31 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
+/**
+ * The shade the cloud sheet throws: the same drifting field the clouds are cut from (a little softer, an octave
+ * coarser), read where the ray from a point toward the sun meets the sheet. 0 in the open sun, up to
+ * `cloudShadow.x` under the thick of a cloud; `cloudShadow.y` is the field's edge, `cloudShadow.z` the sheet's height.
+ */
+const CLOUD_SHADOW = /* glsl */ `
+uniform vec3 cloudShadow;
+float cloudShadowHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float cloudShadowNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(cloudShadowHash(i), cloudShadowHash(i + vec2(1.0, 0.0)), u.x), mix(cloudShadowHash(i + vec2(0.0, 1.0)), cloudShadowHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float cloudShadowAt(vec3 world) {
+  if (cloudShadow.x <= 0.001) return 0.0;
+  vec2 at = world.xz + sunDir.xz * ((cloudShadow.z - world.y) / max(sunDir.y, 0.22));
+  vec2 p = at * 0.0065 + vec2(time * 0.008, time * 0.002);
+  float total = 0.0;
+  float amplitude = 0.5;
+  for (int octave = 0; octave < 3; octave++) { total += cloudShadowNoise(p) * amplitude; p = p * 2.03 + vec2(17.0, 9.0); amplitude *= 0.5; }
+  // The fourth octave the clouds themselves carry is taken at its mean.
+  return smoothstep(cloudShadow.y - 0.05, cloudShadow.y + 0.09, total + 0.031) * cloudShadow.x;
+}`;
+
 export const CHUNK_FRAGMENT = /* glsl */ `
 uniform sampler2D atlas;
 uniform vec3 ambientColor;
@@ -70,6 +95,7 @@ uniform mat4 shadowMatrix;
 uniform float shadowStrength;
 uniform float shadowTexel;
 ${SKY_COMMON}
+${CLOUD_SHADOW}
 varying vec2 vUv;
 varying vec3 vColor;
 varying vec3 vLight;
@@ -121,7 +147,10 @@ void main() {
   float hemi = 0.72 + 0.28 * n.y;
   float facing = max(dot(n, sunDir), 0.0);
   float visible = facing > 0.0 ? sunVisibility(vWorld, n) : 1.0;
-  vec3 skyLit = (ambientColor * hemi + sunColor * facing * visible) * sky;
+  // Under a passing cloud the sun is all but taken away, and a little of the sky's fill with it.
+  float clouded = cloudShadowAt(vWorld);
+  visible *= 1.0 - 0.85 * clouded;
+  vec3 skyLit = (ambientColor * hemi * (1.0 - 0.16 * clouded) + sunColor * facing * visible) * sky;
   // Lamp light fills in where daylight is missing rather than stacking on top of it, and bright
   // surfaces roll off softly instead of clipping.
   vec3 lighting = skyLit + torchColor * block * (1.0 - 0.8 * clamp(dot(skyLit, vec3(0.3333)), 0.0, 1.0));
@@ -380,6 +409,7 @@ uniform float time;
 uniform sampler2D cover;
 uniform vec2 coverOrigin;
 ${SKY_COMMON}
+${CLOUD_SHADOW}
 varying vec3 vColor;
 varying float vWater;
 varying vec3 vNormal;
@@ -394,7 +424,8 @@ void main() {
   vec3 view = toEye / max(dist, 0.0001);
   float hemi = 0.72 + 0.28 * n.y;
   float facing = max(dot(n, sunDir), 0.0);
-  vec3 lighting = ambientColor * hemi + sunColor * facing;
+  float clouded = cloudShadowAt(vWorld);
+  vec3 lighting = ambientColor * hemi * (1.0 - 0.16 * clouded) + sunColor * facing * (1.0 - 0.85 * clouded);
   vec3 over = max(lighting - 0.82, 0.0);
   lighting = lighting - over + over / (1.0 + over * 2.2);
   lighting = max(lighting, lightFloor);
@@ -412,7 +443,7 @@ void main() {
     vec3 reflected = skyGradient(reflect(-view, sn));
     vec3 body = vColor * (0.92 + 0.08 * (w1 + w2)) * lighting;
     float glint = pow(max(dot(reflect(-view, sn), sunDir), 0.0), 140.0);
-    vec3 surface = mix(body, reflected, fresnel * 0.75) + sunColor * glint * 1.6;
+    vec3 surface = mix(body, reflected, fresnel * 0.75) + sunColor * glint * 1.6 * (1.0 - clouded);
     // Measured against the near sea at the same angle and hour, which is drawn glass-like over a dark bed.
     color = mix(body * 0.3, surface, mix(0.69, 0.94, fresnel));
   } else if (vWater > 0.3) {

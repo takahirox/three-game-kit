@@ -2767,7 +2767,8 @@ class Game implements CraftlandsGame {
     if (byHand) this.swing = 1;
     // A leaf does not swing through a body: whoever stands where it comes to rest is shouldered aside, and if there is nowhere
     // for the wayfarer to go, it stays as it was.
-    if (this.phase === "playing" && this.riding === null && this.aboard === null && this.mounted === null) {
+    const beside = Math.abs(this.player.position.x - x - 0.5) <= 2 && Math.abs(this.player.position.z - z - 0.5) <= 2 && Math.abs(this.player.position.y - y) <= 3;
+    if (beside && this.phase === "playing" && this.riding === null && this.aboard === null && this.mounted === null) {
       const aside = this.shoulderAside(this.player.position, TUNING.halfWidth, this.held.sneak ? TUNING.sneakHeight : TUNING.height);
       if (aside === null) {
         this.world.set(x, y, z, definition.id);
@@ -3818,7 +3819,8 @@ class Game implements CraftlandsGame {
       const lamp = Math.max(this.world.blockLight(x, y, z), this.world.blockLight(x, y + 1, z)) >= FROST_THAW_LIGHT;
       const wet = this.world.get(x, y - 1, z) === WATER || this.world.get(x + 1, y, z) === WATER || this.world.get(x - 1, y, z) === WATER || this.world.get(x, y, z + 1) === WATER || this.world.get(x, y, z - 1) === WATER;
       const sun = wet && this.rain < 0.1 && this.daylight() > 0.8 && this.world.skyLight(x, y + 1, z) >= 15 && realmAt(z) !== "gloam";
-      if ((lamp && roll < 0.6) || (sun && roll < 0.15)) { this.world.set(x, y, z, WATER); this.dirtySinceSave = true; this.emit("thawed", "ice"); }
+      // Only a skin of ice on water opens again: a block of it set down dry stays a block, whatever burns beside it.
+      if (wet && ((lamp && roll < 0.6) || (sun && roll < 0.15))) { this.world.set(x, y, z, WATER); this.dirtySinceSave = true; this.emit("thawed", "ice"); }
       return;
     }
     if (this.rain < 0.5 || this.world.biomeAt(x, z) !== BIOME.snowy || this.world.skyLight(x, y + 1, z) < 15) return;
