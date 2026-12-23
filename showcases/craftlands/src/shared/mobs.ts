@@ -8,7 +8,7 @@ import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
 import { HEIGHT } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "pig" | "cow" | "sheep" | "chicken" | "zombie" | "creeper" | "skeleton";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "gloomkin" | "sporecap" | "thornback";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -33,13 +33,13 @@ function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind"
 }
 
 export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.freeze({
-  pig: define("pig", "Pig", { halfWidth: 0.45, height: 0.9, eyeHeight: 0.7, maxHealth: 10, speed: 1.6, hostile: false, drops: [{ key: "porkchop", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0 }),
-  cow: define("cow", "Cow", { halfWidth: 0.45, height: 1.4, eyeHeight: 1.2, maxHealth: 10, speed: 1.6, hostile: false, drops: [{ key: "beef", min: 1, max: 3 }, { key: "leather", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0 }),
-  sheep: define("sheep", "Sheep", { halfWidth: 0.45, height: 1.3, eyeHeight: 1.1, maxHealth: 8, speed: 1.6, hostile: false, drops: [{ key: "mutton", min: 1, max: 2 }, { key: "white_wool", min: 1, max: 1 }], xp: 2, attackDamage: 0, attackReach: 0 }),
-  chicken: define("chicken", "Chicken", { halfWidth: 0.2, height: 0.7, eyeHeight: 0.6, maxHealth: 4, speed: 1.4, hostile: false, drops: [{ key: "chicken", min: 1, max: 1 }, { key: "feather", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0 }),
-  zombie: define("zombie", "Zombie", { halfWidth: 0.3, height: 1.95, eyeHeight: 1.74, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "rotten_flesh", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6 }),
-  creeper: define("creeper", "Creeper", { halfWidth: 0.3, height: 1.7, eyeHeight: 1.5, maxHealth: 20, speed: 2.6, hostile: true, drops: [{ key: "gunpowder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3 }),
-  skeleton: define("skeleton", "Skeleton", { halfWidth: 0.3, height: 1.99, eyeHeight: 1.74, maxHealth: 20, speed: 2.4, hostile: true, drops: [{ key: "bone", min: 0, max: 2 }], xp: 5, attackDamage: 2, attackReach: 1.6 }),
+  mossback: define("mossback", "Mossback", { halfWidth: 0.48, height: 0.85, eyeHeight: 0.45, maxHealth: 12, speed: 1.1, hostile: false, drops: [{ key: "raw_haunch", min: 1, max: 3 }, { key: "hide", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0 }),
+  snuffler: define("snuffler", "Snuffler", { halfWidth: 0.35, height: 0.8, eyeHeight: 0.6, maxHealth: 8, speed: 1.9, hostile: false, drops: [{ key: "raw_shank", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0 }),
+  tuftram: define("tuftram", "Tuftram", { halfWidth: 0.45, height: 1.35, eyeHeight: 1.15, maxHealth: 10, speed: 1.5, hostile: false, drops: [{ key: "raw_rib", min: 1, max: 2 }, { key: "white_wool", min: 1, max: 1 }], xp: 2, attackDamage: 0, attackReach: 0 }),
+  pipwing: define("pipwing", "Pipwing", { halfWidth: 0.2, height: 0.8, eyeHeight: 0.7, maxHealth: 4, speed: 1.7, hostile: false, drops: [{ key: "raw_fowl", min: 1, max: 1 }, { key: "feather", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0 }),
+  gloomkin: define("gloomkin", "Gloomkin", { halfWidth: 0.35, height: 1.7, eyeHeight: 1.35, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "amber_shard", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6 }),
+  sporecap: define("sporecap", "Sporecap", { halfWidth: 0.3, height: 1.5, eyeHeight: 0.8, maxHealth: 18, speed: 2.5, hostile: true, drops: [{ key: "spore_powder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3 }),
+  thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6 }),
 });
 
 export const MOB_KINDS: readonly MobKind[] = Object.freeze(Object.keys(MOB_DEFINITIONS) as MobKind[]);
@@ -63,10 +63,11 @@ export interface Mob {
   wanderYaw: number;
   moving: boolean;
   attackCooldown: number;
-  /** Creeper fuse in 60 Hz ticks; explodes at 90. */
-  fuse: number;
-  burning: boolean;
-  burnTicks: number;
+  /** Sporecap swell in 60 Hz ticks; it bursts at 90. */
+  swell: number;
+  /** True while direct daylight is wearing a dusk creature away. */
+  sunstruck: boolean;
+  sunTicks: number;
   walkPhase: number;
   fallStart: number;
 }
@@ -106,11 +107,11 @@ export function createMobRng(seed: number): MobRng {
 }
 
 const GRAVITY = 32;
-const CHICKEN_GRAVITY = 8;
+const FLUTTER_GRAVITY = 8;
 const TERMINAL = 78;
 const JUMP_SPEED = 8.9;
 const DEATH_TICKS = 20;
-const CREEPER_FUSE_TICKS = 90;
+const SWELL_TICKS = 90;
 const CHASE_RANGE = 20;
 const PASSIVE_CAP = 12;
 const HOSTILE_CAP = 10;
@@ -134,9 +135,9 @@ export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
     wanderYaw: 0,
     moving: false,
     attackCooldown: 0,
-    fuse: 0,
-    burning: false,
-    burnTicks: 0,
+    swell: 0,
+    sunstruck: false,
+    sunTicks: 0,
     walkPhase: 0,
     fallStart: position.y,
   };
@@ -158,7 +159,7 @@ export function damageMob(mob: Mob, amount: number, sourceX: number, sourceZ: nu
   const length = Math.hypot(dx, dz);
   if (length < 1e-4) { dx = -Math.sin(mob.yaw); dz = -Math.cos(mob.yaw); } else { dx /= length; dz /= length; }
   mob.velocity = vec3(mob.velocity.x + dx * knockback * 8, 4, mob.velocity.z + dz * knockback * 8);
-  mob.fuse = mob.kind === "creeper" ? mob.fuse : 0;
+  mob.swell = mob.kind === "sporecap" ? mob.swell : 0;
   return mob.health <= 0;
 }
 
@@ -181,7 +182,7 @@ function unsafeAhead(world: World, mob: Mob, yaw: number): boolean {
   return true;
 }
 
-/** Steps every mob in place: AI, physics, burning, death. Returns the events raised during this tick. */
+/** Steps every mob in place: AI, physics, daylight wither, death. Returns the events raised during this tick. */
 export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
   const events: MobEvent[] = [];
   const { world, dt, daylight, player } = context;
@@ -224,19 +225,19 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
       mob.headYaw = mob.yaw;
       mob.headPitch = Math.max(-0.8, Math.min(0.8, Math.atan2(player.eye.y - (mob.position.y + definition.eyeHeight), Math.max(0.01, horizontal))));
       mob.moving = true;
-      if (mob.kind === "creeper") {
+      if (mob.kind === "sporecap") {
         if (distance <= 3) {
           mob.moving = false;
-          mob.fuse += 1;
-          if (mob.fuse >= CREEPER_FUSE_TICKS) {
+          mob.swell += 1;
+          if (mob.swell >= SWELL_TICKS) {
             events.push(Object.freeze({ kind: "explosion" as const, mobId: mob.id, x: mob.position.x, y: mob.position.y + definition.height * 0.5, z: mob.position.z, radius: 3 }));
             exploded = true;
           }
         } else if (distance > 6) {
-          mob.fuse = Math.max(0, mob.fuse - 1);
+          mob.swell = Math.max(0, mob.swell - 1);
         }
-      } else if (mob.kind === "skeleton" && distance <= 15 && distance > 3 && mob.attackCooldown === 0) {
-        // Skeletons keep their distance and loose an arrow every two seconds with a slight lob.
+      } else if (mob.kind === "thornback" && distance <= 15 && distance > 3 && mob.attackCooldown === 0) {
+        // Thornbacks keep their distance and fling a quill every two seconds with a slight lob.
         mob.moving = distance > 8;
         const ox = mob.position.x; const oy = mob.position.y + definition.eyeHeight; const oz = mob.position.z;
         const tx = player.position.x - ox; const ty = player.position.y + 0.9 - oy; const tz = player.position.z - oz;
@@ -245,25 +246,25 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
         const lob = flat * 0.02;
         events.push(Object.freeze({ kind: "shoot" as const, mobId: mob.id, x: ox, y: oy, z: oz, vx: tx / flat * speed, vy: (ty / flat + lob) * speed * 0.9, vz: tz / flat * speed }));
         mob.attackCooldown = 120;
-      } else if (mob.kind === "skeleton" && distance <= 8) {
+      } else if (mob.kind === "thornback" && distance <= 8) {
         mob.moving = false;
         if (distance <= 3 && horizontal <= definition.attackReach && mob.attackCooldown === 0) {
           const length = Math.max(1e-4, horizontal);
           events.push(Object.freeze({ kind: "attack-player" as const, mobId: mob.id, damage: definition.attackDamage, knockbackX: dx / length, knockbackZ: dz / length }));
           mob.attackCooldown = 60;
         }
-      } else if (mob.kind === "skeleton" && distance <= 3 && horizontal <= definition.attackReach && mob.attackCooldown === 0) {
+      } else if (mob.kind === "thornback" && distance <= 3 && horizontal <= definition.attackReach && mob.attackCooldown === 0) {
         const length = Math.max(1e-4, horizontal);
         events.push(Object.freeze({ kind: "attack-player" as const, mobId: mob.id, damage: definition.attackDamage, knockbackX: dx / length, knockbackZ: dz / length }));
         mob.attackCooldown = 60;
-      } else if (mob.kind !== "skeleton" && horizontal <= definition.attackReach && Math.abs(dy) < 2 && mob.attackCooldown === 0) {
+      } else if (mob.kind !== "thornback" && horizontal <= definition.attackReach && Math.abs(dy) < 2 && mob.attackCooldown === 0) {
         const length = Math.max(1e-4, horizontal);
         events.push(Object.freeze({ kind: "attack-player" as const, mobId: mob.id, damage: definition.attackDamage, knockbackX: dx / length, knockbackZ: dz / length }));
         mob.attackCooldown = 60;
       }
       if (mob.moving) { wishX = -Math.sin(mob.yaw) * definition.speed; wishZ = -Math.cos(mob.yaw) * definition.speed; }
     } else {
-      if (mob.kind === "creeper") mob.fuse = Math.max(0, mob.fuse - 1);
+      if (mob.kind === "sporecap") mob.swell = Math.max(0, mob.swell - 1);
       // Hostiles far from a target thin out: two percent per second beyond 32 blocks.
       if (definition.hostile && distance > 32 && context.tick % 60 === 0 && roll(9) < 0.02) {
         mobs.splice(index, 1);
@@ -306,7 +307,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
       const target = headInWater ? 1.5 : -0.3;
       vy += (target - vy) * 0.15;
     } else {
-      const gravity = mob.kind === "chicken" && vy < 0 ? CHICKEN_GRAVITY : GRAVITY;
+      const gravity = mob.kind === "pipwing" && vy < 0 ? FLUTTER_GRAVITY : GRAVITY;
       vy -= gravity * dt;
       if (vy < -TERMINAL) vy = -TERMINAL;
     }
@@ -318,7 +319,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
       if (vy < 0) {
         mob.grounded = true;
         const fall = mob.fallStart - mob.position.y - 3;
-        if (fall > 0 && !mob.inWater && mob.kind !== "chicken") hurt(mob, Math.floor(fall));
+        if (fall > 0 && !mob.inWater && mob.kind !== "pipwing") hurt(mob, Math.floor(fall));
       }
       vy = 0;
     } else {
@@ -334,22 +335,22 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext): MobEvent[] {
     mob.walkPhase += Math.hypot(vx, vz) * dt * 6;
     if (mob.position.y < -8) hurt(mob, 100);
 
-    // --- Burning in daylight ---
-    if ((mob.kind === "zombie" || mob.kind === "skeleton") && daylight > 0.6 && !mob.inWater
+    // --- Dusk creatures wither in direct daylight ---
+    if ((mob.kind === "gloomkin" || mob.kind === "thornback") && daylight > 0.6 && !mob.inWater
       && world.skyLight(Math.floor(mob.position.x), Math.floor(mob.position.y + definition.eyeHeight), Math.floor(mob.position.z)) === 15) {
-      mob.burning = true;
-      mob.burnTicks += 1;
-      if (mob.burnTicks % 30 === 0) hurt(mob, 1);
+      mob.sunstruck = true;
+      mob.sunTicks += 1;
+      if (mob.sunTicks % 30 === 0) hurt(mob, 1);
     } else {
-      mob.burning = false;
-      mob.burnTicks = 0;
+      mob.sunstruck = false;
+      mob.sunTicks = 0;
     }
 
     // --- Death ---
     if (mob.health <= 0) {
       mob.deadTicks = 1;
       mob.moving = false;
-      mob.fuse = 0;
+      mob.swell = 0;
       events.push(Object.freeze({
         kind: "mob-died" as const,
         mobId: mob.id,
@@ -374,11 +375,11 @@ function standable(world: World, x: number, y: number, z: number): boolean {
 }
 
 function passiveKind(roll: number): MobKind {
-  return roll < 0.35 ? "pig" : roll < 0.6 ? "cow" : roll < 0.85 ? "sheep" : "chicken";
+  return roll < 0.3 ? "snuffler" : roll < 0.55 ? "mossback" : roll < 0.8 ? "tuftram" : "pipwing";
 }
 
 function hostileKind(roll: number): MobKind {
-  return roll < 0.45 ? "zombie" : roll < 0.7 ? "skeleton" : "creeper";
+  return roll < 0.45 ? "gloomkin" : roll < 0.7 ? "thornback" : "sporecap";
 }
 
 /** Attempts natural spawns once per second: passive herds on lit grass, hostiles in darkness. Never spawns in creative mode. */

@@ -47,18 +47,18 @@ const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
   },
 });
 const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-/** Minecraft-style advancements: id, title, description, and the item that unlocks it when first obtained. */
-export const ADVANCEMENTS: readonly Readonly<{ id: string; title: string; description: string; item: string }>[] = Object.freeze([
-  { id: "wood", title: "Getting Wood", description: "Punch a tree until a block of wood pops out", item: "oak_log" },
-  { id: "planks", title: "Benchmarking", description: "Craft planks and a crafting table", item: "crafting_table" },
-  { id: "pickaxe", title: "Time to Mine!", description: "Use planks and sticks to make a pickaxe", item: "wooden_pickaxe" },
-  { id: "furnace", title: "Hot Topic", description: "Construct a furnace out of cobblestone", item: "furnace" },
-  { id: "iron", title: "Acquire Hardware", description: "Smelt an iron ingot", item: "iron_ingot" },
-  { id: "iron-pickaxe", title: "Isn't It Iron Pick", description: "Upgrade your pickaxe", item: "iron_pickaxe" },
-  { id: "diamond", title: "Diamonds!", description: "Acquire diamonds", item: "diamond" },
-  { id: "torch", title: "Let There Be Light", description: "Craft a torch", item: "torch" },
-  { id: "food", title: "Husbandry", description: "Eat something", item: "*ate" },
-  { id: "monster", title: "Monster Hunter", description: "Kill a hostile monster", item: "*kill" },
+/** Milestones: id, title, description, and the item that unlocks it when first obtained. */
+export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string }>[] = Object.freeze([
+  { id: "wood", title: "First Timber", description: "Bring down a tree and pocket the log", item: "oak_log" },
+  { id: "planks", title: "A Place to Work", description: "Saw planks and build a workbench", item: "crafting_table" },
+  { id: "pickaxe", title: "Break Ground", description: "Lash planks and sticks into a pickaxe", item: "wooden_pickaxe" },
+  { id: "furnace", title: "Stoke the Kiln", description: "Stack cobblestone into a furnace", item: "furnace" },
+  { id: "iron", title: "Ironworks", description: "Smelt your first iron ingot", item: "iron_ingot" },
+  { id: "iron-pickaxe", title: "Harder Edge", description: "Forge an iron pickaxe", item: "iron_pickaxe" },
+  { id: "diamond", title: "Deep Sparkle", description: "Pry a diamond out of the deep rock", item: "diamond" },
+  { id: "torch", title: "Hold Back the Dusk", description: "Make a torch", item: "torch" },
+  { id: "food", title: "Square Meal", description: "Eat something", item: "*ate" },
+  { id: "monster", title: "Night Watch", description: "Drive off a creature of the dusk", item: "*kill" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 
@@ -133,7 +133,7 @@ function clampUnit(value: number): number {
 }
 
 interface ItemEntity { id: number; key: string; count: number; damage: number; position: Vec3; velocity: Vec3; age: number; pickupDelay: number; }
-interface Arrow { id: number; position: Vec3; velocity: Vec3; age: number; stuck: boolean; }
+interface Quill { id: number; position: Vec3; velocity: Vec3; age: number; stuck: boolean; }
 interface XpOrb { id: number; position: Vec3; velocity: Vec3; value: number; age: number; }
 
 interface Player {
@@ -231,7 +231,7 @@ class Game implements CraftlandsGame {
   private craftResult: SlotValue = null;
   private furnacePos: Vec3 | null = null;
   private items: ItemEntity[] = [];
-  private arrows: Arrow[] = [];
+  private quills: Quill[] = [];
   private orbs: XpOrb[] = [];
   private mobs: Mob[] = [];
   private nextEntityId = 1;
@@ -239,7 +239,7 @@ class Game implements CraftlandsGame {
   private attackCooldown = 0;
   private swing = 0;
   private thirdPerson = false;
-  /** 0 first person, 1 behind the player, 2 facing the player (F5 cycles like Minecraft). */
+  /** 0 first person, 1 behind the player, 2 facing the player (F5 cycles). */
   private perspective = 0;
   private debugOverlay = false;
   private hudHidden = false;
@@ -264,7 +264,7 @@ class Game implements CraftlandsGame {
   private saving = false;
   private pendingCommands: string[] = [];
   private stepDistance = 0;
-  private readonly fusing = new Set<number>();
+  private readonly swelling = new Set<number>();
   /** Positions whose neighbours need a block update (gravity blocks, plant support) on the next tick. */
   private blockUpdates: number[] = [];
 
@@ -456,7 +456,7 @@ class Game implements CraftlandsGame {
     this.craft.clear();
     this.cursor = null;
     this.items = [];
-    this.arrows = [];
+    this.quills = [];
     this.orbs = [];
     this.mobs = [];
     this.nextEntityId = 1;
@@ -479,7 +479,7 @@ class Game implements CraftlandsGame {
   }
 
   private seedPassiveMobs(): void {
-    const kinds: MobKind[] = ["pig", "cow", "sheep", "chicken"];
+    const kinds: MobKind[] = ["snuffler", "mossback", "tuftram", "pipwing"];
     let placed = 0;
     for (let attempt = 0; attempt < 40 && placed < 6; attempt += 1) {
       const angle = hash3(attempt, 1, 0, this.world.seed) * Math.PI * 2;
@@ -506,7 +506,7 @@ class Game implements CraftlandsGame {
     this.held = NEUTRAL_HELD;
     this.miningProgress = 0;
     this.screen = "none";
-    // Survival death scatters the inventory as item entities, like Minecraft without keepInventory.
+    // Survival death scatters the inventory as item entities.
     if (this.mode === "survival") {
       this.inventory.slots.forEach((slot, index) => { if (slot !== null) { this.spawnItem(slot.key, slot.count, slot.damage, vec3(this.player.position.x, this.player.position.y + 0.8, this.player.position.z), hash3(index, this.tick, 1, 3) * Math.PI * 2, 2.5); } });
       this.inventory.clear();
@@ -633,11 +633,11 @@ class Game implements CraftlandsGame {
     } else { this.miningProgress = 0; this.eating = 0; }
     this.stepItems(tick);
     this.stepMobs(tick);
-    this.stepArrows(tick);
+    this.stepQuills(tick);
     this.stepOrbs();
     this.stepFurnaces();
     this.stepBlocks(tick);
-    this.stepAdvancements(tick);
+    this.stepMilestones(tick);
     if (this.attackCooldown > 0) this.attackCooldown -= 1;
     if (this.swing > 0) this.swing -= 0.1;
     if (player.hurtTicks > 0) player.hurtTicks -= 1;
@@ -718,7 +718,7 @@ class Game implements CraftlandsGame {
     const jump = this.pressed.has("jump") && !uiOpen;
     if (jump && this.mode === "creative" && tick - player.lastSpaceTick < 18 && tick - player.lastSpaceTick > 2) { player.flying = !player.flying; vy = 0; }
     if (jump) player.lastSpaceTick = tick;
-    // Holding jump keeps rising while flying and keeps swimming up, as in Minecraft.
+    // Holding jump keeps rising while flying and keeps swimming up.
     const holdingJump = this.held.jump && !uiOpen;
     if (player.flying) {
       const rise = jump || holdingJump ? 1 : 0;
@@ -1048,7 +1048,7 @@ class Game implements CraftlandsGame {
       }
       survivors.push(item);
     }
-    // Nearby stacks of the same item merge, as in Minecraft, so a felled tree leaves one pile per material.
+    // Nearby stacks of the same item merge, so a felled tree leaves one pile per material.
     for (let a = 0; a < survivors.length; a += 1) {
       const first = survivors[a]!;
       if (first.count <= 0) continue;
@@ -1073,8 +1073,8 @@ class Game implements CraftlandsGame {
     const context = { world: this.world, tick, dt: DT, daylight, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative" }, rng: (salt: number) => this.mobRng(tick, salt) };
     const events = [...stepMobs(this.mobs, context), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
-      if (mob.fuse > 0 && !this.fusing.has(mob.id)) { this.fusing.add(mob.id); this.emit("creeper-fuse", mob.kind, mob.id); }
-      else if (mob.fuse === 0 && this.fusing.has(mob.id)) this.fusing.delete(mob.id);
+      if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit("sporecap-swell", mob.kind, mob.id); }
+      else if (mob.swell === 0 && this.swelling.has(mob.id)) this.swelling.delete(mob.id);
       if (tick % 60 === mob.id % 60 && mob.deadTicks === 0 && Math.hypot(mob.position.x - this.player.position.x, mob.position.z - this.player.position.z) < 20 && this.mobRng(tick, mob.id * 977 + 5) < (MOB_DEFINITIONS[mob.kind].hostile ? 0.05 : 0.09)) this.emit("mob-say", mob.kind, mob.id);
     }
     for (const event of events) {
@@ -1092,38 +1092,38 @@ class Game implements CraftlandsGame {
       } else if (event.kind === "explosion") {
         this.explode(event.x, event.y, event.z, event.radius, tick);
       } else if (event.kind === "shoot") {
-        this.arrows.push({ id: this.nextEntityId++, position: vec3(event.x, event.y, event.z), velocity: vec3(event.vx, event.vy, event.vz), age: 0, stuck: false });
-        if (this.arrows.length > 64) this.arrows.shift();
-        this.emit("arrow-shot", String(event.mobId));
+        this.quills.push({ id: this.nextEntityId++, position: vec3(event.x, event.y, event.z), velocity: vec3(event.vx, event.vy, event.vz), age: 0, stuck: false });
+        if (this.quills.length > 64) this.quills.shift();
+        this.emit("quill-shot", String(event.mobId));
       } else if (event.kind === "mob-spawned") {
         this.emit("mob-spawned", event.mobKind, event.mobId);
       }
     }
   }
 
-  private stepArrows(tick: number): void {
+  private stepQuills(tick: number): void {
     const player = this.player;
-    const survivors: Arrow[] = [];
-    for (const arrow of this.arrows) {
-      arrow.age += 1;
-      if (arrow.age > 60 * 20) continue;
-      if (arrow.stuck) { survivors.push(arrow); continue; }
-      const vy = arrow.velocity.y - TUNING.gravity * 0.6 * DT;
-      const next = vec3(arrow.position.x + arrow.velocity.x * DT, arrow.position.y + vy * DT, arrow.position.z + arrow.velocity.z * DT);
-      if (this.world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) { arrow.stuck = true; arrow.velocity = vec3(0, 0, 0); this.emit("arrow-hit", "block"); survivors.push(arrow); continue; }
+    const survivors: Quill[] = [];
+    for (const quill of this.quills) {
+      quill.age += 1;
+      if (quill.age > 60 * 20) continue;
+      if (quill.stuck) { survivors.push(quill); continue; }
+      const vy = quill.velocity.y - TUNING.gravity * 0.6 * DT;
+      const next = vec3(quill.position.x + quill.velocity.x * DT, quill.position.y + vy * DT, quill.position.z + quill.velocity.z * DT);
+      if (this.world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) { quill.stuck = true; quill.velocity = vec3(0, 0, 0); this.emit("quill-hit", "block"); survivors.push(quill); continue; }
       const hitsPlayer = this.phase === "playing" && this.mode !== "creative" && next.x > player.position.x - TUNING.halfWidth && next.x < player.position.x + TUNING.halfWidth && next.y > player.position.y && next.y < player.position.y + TUNING.height && next.z > player.position.z - TUNING.halfWidth && next.z < player.position.z + TUNING.halfWidth;
       if (hitsPlayer) {
-        this.hurt(2, "arrow", 20);
-        const push = Math.max(0.1, Math.hypot(arrow.velocity.x, arrow.velocity.z));
-        player.velocity = vec3(player.velocity.x + arrow.velocity.x / push * 4, Math.max(player.velocity.y, 3), player.velocity.z + arrow.velocity.z / push * 4);
-        this.emit("arrow-hit", PLAYER_ID, 2);
+        this.hurt(2, "quill", 20);
+        const push = Math.max(0.1, Math.hypot(quill.velocity.x, quill.velocity.z));
+        player.velocity = vec3(player.velocity.x + quill.velocity.x / push * 4, Math.max(player.velocity.y, 3), player.velocity.z + quill.velocity.z / push * 4);
+        this.emit("quill-hit", PLAYER_ID, 2);
         continue;
       }
-      arrow.position = next;
-      arrow.velocity = vec3(arrow.velocity.x * 0.995, vy, arrow.velocity.z * 0.995);
-      survivors.push(arrow);
+      quill.position = next;
+      quill.velocity = vec3(quill.velocity.x * 0.995, vy, quill.velocity.z * 0.995);
+      survivors.push(quill);
     }
-    this.arrows = survivors;
+    this.quills = survivors;
     void tick;
   }
 
@@ -1149,7 +1149,7 @@ class Game implements CraftlandsGame {
     this.emit("explosion", `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`, radius);
   }
 
-  /** Splits experience into Minecraft-style orbs that drift toward the player and are collected on contact. */
+  /** Splits experience into motes that drift toward the player and are collected on contact. */
   private spawnOrbs(amount: number, origin: Vec3, tick: number): void {
     let remaining = amount;
     let index = 0;
@@ -1202,28 +1202,28 @@ class Game implements CraftlandsGame {
 
   // --- Furnaces --------------------------------------------------------------------------
 
-  // --- Advancements --------------------------------------------------------------------------
+  // --- Milestones ----------------------------------------------------------------------------
 
   private readonly toastQueue: Array<Readonly<{ title: string; description: string; item: string }>> = [];
-  /** Item keys obtained since the last advancement check; UI clicks emit between ticks, so events alone are not enough. */
+  /** Item keys obtained since the last milestone check; UI clicks emit between ticks, so events alone are not enough. */
   private readonly pendingObtained = new Set<string>();
 
-  private stepAdvancements(tick: number): void {
+  private stepMilestones(tick: number): void {
     if (this.toast !== null && tick >= this.toast.until) this.toast = null;
     if (this.toast === null && this.toastQueue.length > 0) { const next = this.toastQueue.shift()!; this.toast = Object.freeze({ ...next, until: tick + 60 * 5 }); }
     // Obtaining events award immediately; the periodic inventory scan catches anything else (loaded saves, drops).
     const obtained = new Set(this.pendingObtained);
     this.pendingObtained.clear();
     const scan = tick % 20 === 0;
-    for (const advancement of ADVANCEMENTS) {
-      if (this.unlocked.has(advancement.id)) continue;
-      const done = advancement.item === "*ate" ? this.stats.eaten > 0
-        : advancement.item === "*kill" ? this.stats.kills > 0
-        : obtained.has(advancement.item) || (scan && this.inventory.count(advancement.item) > 0);
+    for (const milestone of MILESTONES) {
+      if (this.unlocked.has(milestone.id)) continue;
+      const done = milestone.item === "*ate" ? this.stats.eaten > 0
+        : milestone.item === "*kill" ? this.stats.kills > 0
+        : obtained.has(milestone.item) || (scan && this.inventory.count(milestone.item) > 0);
       if (!done) continue;
-      this.unlocked.add(advancement.id);
-      this.toastQueue.push(Object.freeze({ title: advancement.title, description: advancement.description, item: advancement.item === "*ate" ? "apple" : advancement.item === "*kill" ? "iron_sword" : advancement.item }));
-      this.emit("advancement", advancement.id);
+      this.unlocked.add(milestone.id);
+      this.toastQueue.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.item === "*ate" ? "apple" : milestone.item === "*kill" ? "iron_sword" : milestone.item }));
+      this.emit("milestone", milestone.id);
     }
   }
 
@@ -1243,7 +1243,7 @@ class Game implements CraftlandsGame {
         this.updateBlock(x, y, z);
       }
     }
-    // Random ticks: a few loaded columns near the player each tick, like Minecraft's random block ticks.
+    // Random ticks: a few loaded columns near the player each tick.
     for (let sample = 0; sample < 3; sample += 1) {
       const rx = Math.floor(this.player.position.x) + Math.floor((hash3(tick, sample, 1, this.world.seed) - 0.5) * 48);
       const rz = Math.floor(this.player.position.z) + Math.floor((hash3(tick, sample, 2, this.world.seed) - 0.5) * 48);
@@ -1253,7 +1253,7 @@ class Game implements CraftlandsGame {
       const id = this.world.get(rx, ry, rz);
       if (id === blockByKey("sapling")!.id && hash3(tick, rx, rz, this.world.seed + 9) < 0.35) this.growTree(rx, ry, rz, tick);
       else if (id === blockByKey("dirt")!.id && this.world.get(rx, ry + 1, rz) === AIR && this.world.skyLight(rx, ry + 1, rz) >= 9 && hash3(tick, rx, rz, this.world.seed + 10) < 0.2) {
-        // Dirt next to grass grows grass, as in Minecraft.
+        // Dirt next to grass grows grass.
         for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (this.world.get(rx + dx, ry, rz + dz) === blockByKey("grass_block")!.id || this.world.get(rx + dx, ry + 1, rz + dz) === blockByKey("grass_block")!.id || this.world.get(rx + dx, ry - 1, rz + dz) === blockByKey("grass_block")!.id) { this.world.set(rx, ry, rz, blockByKey("grass_block")!.id); break; }
       }
     }
@@ -1461,7 +1461,7 @@ class Game implements CraftlandsGame {
       case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
-      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <pig|cow|sheep|chicken|zombie|creeper|skeleton>"); break; } const d = this.viewDirection(); const p = this.player.position; const spot = vec3(Math.floor(p.x + d.x * 4) + 0.5, this.world.topSolid(Math.floor(p.x + d.x * 4), Math.floor(p.z + d.z * 4)) + 1, Math.floor(p.z + d.z * 4) + 0.5); this.mobs.push(createMob(this.nextEntityId++, kind, spot)); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
+      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|gloomkin|sporecap|thornback>"); break; } const d = this.viewDirection(); const p = this.player.position; const spot = vec3(Math.floor(p.x + d.x * 4) + 0.5, this.world.topSolid(Math.floor(p.x + d.x * 4), Math.floor(p.z + d.z * 4)) + 1, Math.floor(p.z + d.z * 4) + 0.5); this.mobs.push(createMob(this.nextEntityId++, kind, spot)); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
       case "help": this.chat("/time set <day|night>, /gamemode <survival|creative>, /give <item> [n], /tp x y z, /spawn <mob>, /seed, /kill"); break;
       default: this.chat(`Unknown command: /${name}`);
     }
@@ -1542,7 +1542,7 @@ class Game implements CraftlandsGame {
       toastTitle: this.toast?.title ?? "",
       toastDescription: this.toast?.description ?? "",
       toastItem: this.toast?.item ?? "",
-      advancements: this.unlocked.size,
+      milestones: this.unlocked.size,
       version: "Craftlands 0.1 (three-game-kit)",
     };
     return extras;
@@ -1571,7 +1571,7 @@ class Game implements CraftlandsGame {
       progressFraction: furnace.input === null ? 0 : furnace.progress / ((smeltingFor(furnace.input.key)?.seconds ?? 10) * 60),
     });
     const items: ItemEntitySnapshot[] = this.items.map((item) => Object.freeze({ id: item.id, key: item.key, count: item.count, position: item.position, age: item.age }));
-    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, fuse: mob.fuse, burning: mob.burning, health: mob.health }));
+    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health }));
     const inventory = this.inventory.snapshot();
     return Object.freeze({
       tick: this.tick,
@@ -1597,7 +1597,7 @@ class Game implements CraftlandsGame {
       heldItem: this.heldStack(),
       items: Object.freeze(items),
       orbs: Object.freeze(this.orbs.map((orb) => Object.freeze({ id: orb.id, position: orb.position, value: orb.value }))),
-      arrows: Object.freeze(this.arrows.map((arrow) => Object.freeze({ id: arrow.id, position: arrow.position, velocity: arrow.velocity, stuck: arrow.stuck }))),
+      quills: Object.freeze(this.quills.map((quill) => Object.freeze({ id: quill.id, position: quill.position, velocity: quill.velocity, stuck: quill.stuck }))),
       mobs: Object.freeze(mobs),
       eating: this.eating,
       swing: this.swing,
@@ -1618,7 +1618,7 @@ class Game implements CraftlandsGame {
       chatLog: Object.freeze([...this.chatLog]),
       biome: BIOME_NAMES[this.world.biomeAt(Math.floor(player.position.x), Math.floor(player.position.z))] ?? "Plains",
       explosions: Object.freeze([...this.explosions]),
-      advancements: Object.freeze([...this.unlocked]),
+      milestones: Object.freeze([...this.unlocked]),
       toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item }),
     });
   }
@@ -1736,7 +1736,7 @@ class Game implements CraftlandsGame {
       case "crafting": { placeInFront(CRAFTING_TABLE); this.give("oak_log", 8); this.give("cobblestone", 16); this.give("coal", 4); break; }
       case "furnace": { placeInFront(FURNACE); this.give("iron_ore", 4); this.give("coal", 4); this.give("cobblestone", 8); break; }
       case "chest": { placeInFront(CHEST); this.give("cobblestone", 8); break; }
-      case "mobs": { player.position = this.spawn; player.yaw = 0; player.pitch = 0; const x = Math.floor(this.spawn.x); const z = Math.floor(this.spawn.z) - 4; this.mobs.push(createMob(this.nextEntityId++, "pig", vec3(x + 0.5, this.world.topSolid(x, z) + 1, z + 0.5))); this.mobs.push(createMob(this.nextEntityId++, "zombie", vec3(x + 2.5, this.world.topSolid(x + 2, z) + 1, z + 0.5))); break; }
+      case "mobs": { player.position = this.spawn; player.yaw = 0; player.pitch = 0; const x = Math.floor(this.spawn.x); const z = Math.floor(this.spawn.z) - 4; this.mobs.push(createMob(this.nextEntityId++, "snuffler", vec3(x + 0.5, this.world.topSolid(x, z) + 1, z + 0.5))); this.mobs.push(createMob(this.nextEntityId++, "gloomkin", vec3(x + 2.5, this.world.topSolid(x + 2, z) + 1, z + 0.5))); break; }
     }
     this.miningProgress = 0;
     this.loadChunksAround(player.position, this.simulationDistance, Number.POSITIVE_INFINITY);

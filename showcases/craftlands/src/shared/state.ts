@@ -61,8 +61,8 @@ export interface MobSnapshot {
   readonly walkPhase: number;
   readonly hurtTicks: number;
   readonly deadTicks: number;
-  readonly fuse: number;
-  readonly burning: boolean;
+  readonly swell: number;
+  readonly sunstruck: boolean;
   readonly health: number;
 }
 
@@ -92,7 +92,7 @@ export interface CraftlandsSnapshot {
   readonly heldItem: SlotValue;
   readonly items: readonly ItemEntitySnapshot[];
   readonly orbs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly value: number }>[];
-  readonly arrows: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly velocity: Vec3; readonly stuck: boolean }>[];
+  readonly quills: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly velocity: Vec3; readonly stuck: boolean }>[];
   readonly mobs: readonly MobSnapshot[];
   readonly eating: number;
   readonly swing: number;
@@ -113,18 +113,18 @@ export interface CraftlandsSnapshot {
   readonly chatLog: readonly string[];
   readonly biome: string;
   readonly explosions: readonly Vec3[];
-  readonly advancements: readonly string[];
+  readonly milestones: readonly string[];
   readonly toast: Readonly<{ readonly title: string; readonly description: string; readonly item: string }> | null;
 }
 
 export type CraftlandsEvent = Readonly<{ readonly kind: string; readonly tick: number; readonly subject?: string; readonly value?: number }>;
 
 export const DT = 1 / 60;
-export const PLAYER_ID = "steve";
+export const PLAYER_ID = "wayfarer";
 export const SAVE_SLOT = "craftlands-world";
 export const SAVE_VERSION = 1;
 export const DEFAULT_SEED = 8_675_309;
-/** A Minecraft day is 20 real minutes; ticks at 60 Hz. */
+/** A full day lasts 20 real minutes; ticks at 60 Hz. */
 export const DAY_TICKS = 60 * 60 * 20;
 export const START_TIME = 0.3;
 export const AUTOSAVE_TICKS = 60 * 30;
@@ -170,7 +170,7 @@ export function formatClock(timeOfDay: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-/** Experience needed to go from `level` to `level + 1`, following Minecraft's curve. */
+/** Experience needed to go from `level` to `level + 1`. */
 export function xpForLevel(level: number): number {
   if (level >= 30) return 112 + (level - 30) * 9;
   if (level >= 15) return 37 + (level - 15) * 5;

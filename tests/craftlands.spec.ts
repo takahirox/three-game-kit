@@ -40,7 +40,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(started.player.grounded).toBe(true);
   expect(started.biome).not.toBe("Ocean");
   expect(started.mobs.length).toBeGreaterThan(0);
-  expect(started.mobs.every((mob) => ["pig", "cow", "sheep", "chicken"].includes(mob.kind))).toBe(true);
+  expect(started.mobs.every((mob) => ["mossback", "snuffler", "tuftram", "pipwing"].includes(mob.kind))).toBe(true);
   await expect(page.locator('[data-hud-screen="title"]')).toBeHidden();
   await expect(page.locator("#hotbar .slot.selected")).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath("craftlands-spawn.png") });
@@ -63,7 +63,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect((await page.evaluate(() => game().snapshot())).player).toMatchObject({ sneaking: true, eyeHeight: 1.27 });
   await page.evaluate(() => { game().setHeld({ sneak: false }); game().advance(0.1); });
 
-  // --- Punch a tree: Minecraft mining formula (oak log by hand ≈ 3 s), item entity, pickup ---
+  // --- Punch a tree: hardness-based mining time (oak log by hand ≈ 3 s), item entity, pickup ---
   await page.evaluate(() => { game().loadScenario("tree"); game().advance(0.1); });
   expect((await page.evaluate(() => game().snapshot())).target).toMatchObject({ blockKey: "oak_log" });
   await expect(page.locator("#status")).toContainText("Oak Log");
@@ -117,7 +117,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
     game().loadScenario("spawn");
     const slot = game().snapshot().inventory.findIndex((x) => x?.key === "crafting_table");
     game().press(`select-${slot + 1}` as never);
-    // Aim at the ground one block ahead (never the column the player stands in, which Minecraft also refuses).
+    // Aim at the ground one block ahead (never the column the player stands in).
     for (const pitch of [-0.75, -0.6, -0.5]) { game().setLook(0, pitch); game().advance(0.05); const t = game().snapshot().target; if (t !== null && t.z < Math.floor(game().snapshot().player.position.z) - 0.5) break; }
     game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.05);
   });
@@ -185,7 +185,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   // --- Hostile mobs attack at night; swords damage them; XP flows ---
   await page.evaluate(() => { game().loadScenario("mobs"); game().setTimeOfDay(0.85); game().advance(0.1); });
   expect((await page.evaluate(() => game().inspectRenderer()!.stars.visible))).toBe(true);
-  const hostiles = await page.evaluate(() => game().snapshot().mobs.filter((mob) => mob.kind === "zombie").length);
+  const hostiles = await page.evaluate(() => game().snapshot().mobs.filter((mob) => mob.kind === "gloomkin").length);
   expect(hostiles).toBeGreaterThanOrEqual(1);
   await page.evaluate(() => game().advance(4));
   const bitten = await page.evaluate(() => ({ health: game().snapshot().player.health, events: game().events().map(({ kind }) => kind) }));
@@ -195,10 +195,10 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   await page.evaluate(() => {
     for (let swing = 0; swing < 12; swing += 1) {
       const s = game().snapshot();
-      const zombie = s.mobs.find((mob) => mob.kind === "zombie" && mob.deadTicks === 0);
-      if (zombie === undefined) break;
+      const gloomkin = s.mobs.find((mob) => mob.kind === "gloomkin" && mob.deadTicks === 0);
+      if (gloomkin === undefined) break;
       const eye = { x: s.player.position.x, y: s.player.position.y + s.player.eyeHeight, z: s.player.position.z };
-      const dx = zombie.position.x - eye.x; const dy = zombie.position.y + 1 - eye.y; const dz = zombie.position.z - eye.z;
+      const dx = gloomkin.position.x - eye.x; const dy = gloomkin.position.y + 1 - eye.y; const dz = gloomkin.position.z - eye.z;
       game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
       game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(0.6);
     }
@@ -213,13 +213,13 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   // --- Creative flight, third person, debug overlay, chat commands ---
   await page.evaluate(() => { game().press("fly-toggle"); game().advance(0.05); game().press("jump"); game().advance(0.5); });
   expect((await page.evaluate(() => game().snapshot())).player.flying).toBe(true);
-  // Creative palette hands out full stacks; advancements toast on first items.
+  // Creative palette hands out full stacks; milestones toast on first items.
   await page.evaluate(() => { game().press("inventory"); game().advance(0.05); game().clickSlot("creative", 0, "left"); game().advance(0.05); });
   expect((await page.evaluate(() => game().snapshot())).cursor).toMatchObject({ count: 64 });
   await expect(page.locator("#panel-title")).toHaveText("Creative Inventory");
   await page.evaluate(() => { game().clickSlot("creative", 0, "left"); game().press("inventory"); game().advance(0.2); });
   expect((await page.evaluate(() => game().snapshot())).cursor).toBeNull();
-  expect((await page.evaluate(() => game().snapshot())).advancements).toEqual(expect.arrayContaining(["wood", "planks", "pickaxe", "iron"]));
+  expect((await page.evaluate(() => game().snapshot())).milestones).toEqual(expect.arrayContaining(["wood", "planks", "pickaxe", "iron"]));
   await page.evaluate(() => { game().press("toggle-perspective"); game().press("toggle-debug"); game().advance(0.05); });
   expect(await page.evaluate(() => game().inspectRenderer()!.thirdPerson)).toBe(true);
   await expect(page.locator("#debug")).toBeVisible();
@@ -274,7 +274,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
 
-  test("Craftlands plays with pocket-edition style touch controls", async ({ page }, testInfo) => {
+  test("Craftlands plays with touch controls on phones", async ({ page }, testInfo) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto("/showcases/craftlands/index.html?test=1&distance=2&touch=1");

@@ -99,7 +99,7 @@ varying vec3 vWorld;
 void main() {
   vec4 tex = texture2D(atlas, vUv);
   if (tex.a < alphaTest) discard;
-  // Water shimmers with two slow travelling waves, in place of Minecraft's animated water frames.
+  // Water shimmers with two slow travelling waves.
   tex.rgb *= 1.0 + ripple * 0.08 * (sin(vWorld.x * 1.7 + vWorld.z * 0.9 + time * 1.6) + sin(vWorld.z * 2.3 - vWorld.x * 0.6 - time * 1.1));
   float sky = vLight.x * daylight;
   float level = max(sky, vLight.y);
@@ -152,12 +152,12 @@ class Renderer implements CraftlandsRenderer {
   private readonly handArmMaterial: THREE.MeshBasicMaterial;
   private readonly mobs: MobRenderer;
   private readonly items = new Map<number, ItemEntry>();
-  private readonly arrows = new Map<number, THREE.Mesh>();
+  private readonly quills = new Map<number, THREE.Mesh>();
   private readonly orbs = new Map<number, THREE.Mesh>();
   private readonly orbGeometry: THREE.PlaneGeometry;
   private readonly orbMaterial: THREE.MeshBasicMaterial;
-  private readonly arrowGeometry: THREE.BoxGeometry;
-  private readonly arrowMaterial: THREE.MeshBasicMaterial;
+  private readonly quillGeometry: THREE.BoxGeometry;
+  private readonly quillMaterial: THREE.MeshBasicMaterial;
   private readonly itemBlockGeometry: THREE.BoxGeometry;
   private readonly itemFlatGeometry: THREE.PlaneGeometry;
   private readonly chunks = new Map<string, ChunkEntry>();
@@ -187,7 +187,7 @@ class Renderer implements CraftlandsRenderer {
   private pitch = 0;
 
   constructor(canvas: HTMLCanvasElement, private readonly testMode: boolean) {
-    // Minecraft shades in gamma space: raw texel × light with no linear conversion anywhere.
+    // Shading stays in gamma space: raw texel × light with no linear conversion anywhere.
     THREE.ColorManagement.enabled = false;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
     // Phones ship 3× screens; rendering at more than 1.5× costs far more than the pixel art gains.
@@ -267,7 +267,7 @@ class Renderer implements CraftlandsRenderer {
     this.handItem.frustumCulled = false;
     this.handArmMaterial = this.mat(new THREE.MeshBasicMaterial({ map: this.atlas }));
     const armGeometry = this.geo(new THREE.BoxGeometry(0.2, 0.2, 0.75));
-    this.setBoxTiles(armGeometry, [MOB_TILE.steveSkin, MOB_TILE.steveSkin, MOB_TILE.steveSkin, MOB_TILE.steveSkin, MOB_TILE.steveSkin, MOB_TILE.steveShirt]);
+    this.setBoxTiles(armGeometry, [MOB_TILE.wayfarerSkin, MOB_TILE.wayfarerSkin, MOB_TILE.wayfarerSkin, MOB_TILE.wayfarerSkin, MOB_TILE.wayfarerSkin, MOB_TILE.wayfarerTunic]);
     this.handArm = new THREE.Mesh(armGeometry, this.handArmMaterial);
     this.handArm.frustumCulled = false;
     this.handScene.add(this.handBlock, this.handItem, this.handArm);
@@ -276,10 +276,10 @@ class Renderer implements CraftlandsRenderer {
     this.handArm.visible = false;
 
     this.orbGeometry = this.geo(new THREE.PlaneGeometry(0.28, 0.28));
-    this.setPlaneTile(this.orbGeometry, MOB_TILE.xpOrb);
+    this.setPlaneTile(this.orbGeometry, MOB_TILE.mote);
     this.orbMaterial = this.mat(new THREE.MeshBasicMaterial({ map: this.atlas, transparent: true, alphaTest: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-    this.arrowGeometry = this.geo(new THREE.BoxGeometry(0.05, 0.05, 0.6));
-    this.arrowMaterial = this.mat(new THREE.MeshBasicMaterial({ color: 0xd9c9a0 }));
+    this.quillGeometry = this.geo(new THREE.BoxGeometry(0.05, 0.05, 0.6));
+    this.quillMaterial = this.mat(new THREE.MeshBasicMaterial({ color: 0xc23a7a }));
     this.itemBlockGeometry = this.geo(new THREE.BoxGeometry(0.25, 0.25, 0.25));
     this.itemFlatGeometry = this.geo(new THREE.PlaneGeometry(0.3, 0.3));
     this.mobs = createMobRenderer(this.scene, this.atlas, tileUv);
@@ -483,7 +483,7 @@ class Renderer implements CraftlandsRenderer {
     for (const event of events) if (event.kind === "block-mined" || event.kind === "block-placed" || event.kind === "attack" || event.kind === "use") this.swing = 1;
     if (snapshot.held.attack && target !== null && playing) this.swing = Math.max(this.swing, 0.4);
     this.syncItems(snapshot);
-    this.syncArrows(snapshot);
+    this.syncQuills(snapshot);
     this.syncOrbs(snapshot);
   }
 
@@ -501,16 +501,16 @@ class Renderer implements CraftlandsRenderer {
     for (const [id, mesh] of this.orbs) if (!seen.has(id)) { this.scene.remove(mesh); this.orbs.delete(id); }
   }
 
-  private syncArrows(snapshot: CraftlandsSnapshot): void {
+  private syncQuills(snapshot: CraftlandsSnapshot): void {
     const seen = new Set<number>();
-    for (const arrow of snapshot.arrows) {
-      seen.add(arrow.id);
-      let mesh = this.arrows.get(arrow.id);
-      if (mesh === undefined) { mesh = new THREE.Mesh(this.arrowGeometry, this.arrowMaterial); this.scene.add(mesh); this.arrows.set(arrow.id, mesh); }
-      mesh.position.set(arrow.position.x, arrow.position.y, arrow.position.z);
-      if (!arrow.stuck) { const v = arrow.velocity; const length = Math.hypot(v.x, v.y, v.z); if (length > 0.01) mesh.lookAt(arrow.position.x + v.x / length, arrow.position.y + v.y / length, arrow.position.z + v.z / length); }
+    for (const quill of snapshot.quills) {
+      seen.add(quill.id);
+      let mesh = this.quills.get(quill.id);
+      if (mesh === undefined) { mesh = new THREE.Mesh(this.quillGeometry, this.quillMaterial); this.scene.add(mesh); this.quills.set(quill.id, mesh); }
+      mesh.position.set(quill.position.x, quill.position.y, quill.position.z);
+      if (!quill.stuck) { const v = quill.velocity; const length = Math.hypot(v.x, v.y, v.z); if (length > 0.01) mesh.lookAt(quill.position.x + v.x / length, quill.position.y + v.y / length, quill.position.z + v.z / length); }
     }
-    for (const [id, mesh] of this.arrows) if (!seen.has(id)) { this.scene.remove(mesh); this.arrows.delete(id); }
+    for (const [id, mesh] of this.quills) if (!seen.has(id)) { this.scene.remove(mesh); this.quills.delete(id); }
   }
 
   private syncItems(snapshot: CraftlandsSnapshot): void {
@@ -569,7 +569,7 @@ class Renderer implements CraftlandsRenderer {
       const dawn = 1 - smoothstep(0, 0.2, Math.abs(sunHeight));
       this.daylight = 0.3 + daylight * 0.7;
       const underwater = snapshot.player.eyeInWater;
-      // Minecraft keeps the zenith blue while the horizon fog turns orange at sunrise and sunset.
+      // The zenith stays blue while the horizon fog turns orange at sunrise and sunset.
       const sky = SKY_NIGHT.clone().lerp(SKY_DAY, daylight).lerp(SKY_DAWN, dawn * daylight * 0.2);
       const fogColor = SKY_NIGHT.clone().lerp(FOG_DAY, daylight).lerp(SKY_DAWN, dawn * Math.max(0.35, daylight) * 0.9);
       if (underwater) { sky.set(0x0d2f6b); fogColor.set(0x0d2f6b); }
@@ -616,7 +616,7 @@ class Renderer implements CraftlandsRenderer {
       this.camera.position.set(eye.x, eye.y + Math.abs(Math.cos(this.bob)) * 0.025 * Math.min(1, speed / TUNING.walkSpeed) + camOffsetY, eye.z);
       this.camera.rotation.set(this.pitch, this.yaw, snapshot.player.hurtTicks > 0 ? Math.sin(snapshot.player.hurtTicks * 0.8) * 0.015 : 0);
       if (snapshot.phase === "title") {
-        // Title panorama: a slow orbit above the spawn, like Minecraft's rotating menu backdrop.
+        // Title panorama: a slow orbit above the spawn.
         const orbit = (this.testMode ? 0 : performance.now() / 1000) * 0.06;
         const height = (this.world?.heightAt(Math.floor(snapshot.spawn.x), Math.floor(snapshot.spawn.z)) ?? snapshot.spawn.y) + 10;
         this.camera.position.set(snapshot.spawn.x + Math.sin(orbit) * 6, height, snapshot.spawn.z + Math.cos(orbit) * 6);
@@ -755,8 +755,8 @@ class Renderer implements CraftlandsRenderer {
     this.dirty.clear();
     for (const entry of this.items.values()) { this.scene.remove(entry.group); entry.material.dispose(); }
     this.items.clear();
-    for (const mesh of this.arrows.values()) this.scene.remove(mesh);
-    this.arrows.clear();
+    for (const mesh of this.quills.values()) this.scene.remove(mesh);
+    this.quills.clear();
     for (const mesh of this.orbs.values()) this.scene.remove(mesh);
     this.orbs.clear();
     this.mobs.dispose();

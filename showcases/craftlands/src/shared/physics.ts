@@ -27,7 +27,7 @@ export function overlapsSolid(world: World, minX: number, minY: number, minZ: nu
   return false;
 }
 
-/** Moves a box by (dx, dy, dz), resolving each axis against solid blocks in turn (Y first, like Minecraft). */
+/** Moves a box by (dx, dy, dz), resolving each axis against solid blocks in turn (Y first). */
 export function moveWithCollision(world: World, position: Vec3, halfWidth: number, height: number, dx: number, dy: number, dz: number, sneakEdgeGuard = false): MoveResult {
   const half = halfWidth;
   let x = position.x;

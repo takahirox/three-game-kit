@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 /**
- * Touch controls in the spirit of Minecraft's pocket edition: a floating joystick on the left half
+ * Touch controls for phones and tablets: a floating joystick on the left half
  * (push to the rim to sprint), drag on the right half to look, tap to place / use, long-press to
  * mine / attack (or eat when holding food), plus jump, sneak, inventory and pause buttons.
  * The host stays framework-neutral: this module only calls the game handle's public input methods.

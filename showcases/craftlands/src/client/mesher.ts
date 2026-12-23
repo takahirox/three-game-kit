@@ -175,7 +175,7 @@ function vertexAo(world: Sampler, x: number, y: number, z: number, sideA: readon
   return 3 - (a + b + corner);
 }
 
-/** Average light of the four blocks touching a face vertex on the face's outer side (Minecraft "smooth lighting"). */
+/** Average light of the four blocks touching a face vertex on the face's outer side so light falls off smoothly across faces. */
 function vertexLight(world: Sampler, x: number, y: number, z: number, normal: readonly [number, number, number], sideA: readonly [number, number, number], sideB: readonly [number, number, number]): readonly [number, number] {
   const nx = x + normal[0];
   const ny = y + normal[1];
@@ -262,7 +262,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
         continue;
       }
       if (neighbourDefinition.opaque && neighbourDefinition.solid) continue;
-      // Glass, ice and water hide faces between equal neighbours; leaves keep every face like Minecraft's fancy graphics so holes never line up.
+      // Glass, ice and water hide faces between equal neighbours; leaves keep every face so holes never line up.
       if (!definition.opaque && neighbour === id && definition.tint !== "foliage") continue;
       if (neighbour === WATER && !definition.opaque && definition.solid && face.normal[1] === 1) continue;
       const ao: [number, number, number, number] = [3, 3, 3, 3];

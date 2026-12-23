@@ -68,7 +68,7 @@ export interface BlockDefinition {
   readonly opaque: boolean;
   readonly liquid: boolean;
   readonly shape: BlockShape;
-  /** Minecraft-style hardness; mining time derives from hardness, tool type and tier. Infinity is unbreakable. */
+  /** Hardness; mining time derives from hardness, tool type and tier. Infinity is unbreakable. */
   readonly hardness: number;
   readonly tool: ToolType;
   /** Minimum tool tier to harvest a drop: 0 hand, 1 wood, 2 stone, 3 iron, 4 diamond. */
@@ -218,7 +218,7 @@ export function isOpaqueId(id: number): boolean {
 export const TIER_SPEED: readonly number[] = Object.freeze([1, 2, 4, 6, 8]);
 
 /**
- * Seconds of continuous mining for a block, following the Minecraft formula:
+ * Seconds of continuous mining for a block, using a per-tick damage model:
  * damage per tick = speed / hardness / (harvestable ? 30 : 100), 20 ticks per second.
  */
 export function miningSeconds(definition: BlockDefinition, tool: ToolType, tier: number): number {

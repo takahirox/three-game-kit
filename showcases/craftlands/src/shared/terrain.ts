@@ -17,7 +17,7 @@ export const BIOME = Object.freeze({ ocean: 0, beach: 1, plains: 2, forest: 3, b
 export type BiomeId = (typeof BIOME)[keyof typeof BIOME];
 export const BIOME_NAMES: readonly string[] = Object.freeze(["Ocean", "Beach", "Plains", "Forest", "Birch Forest", "Desert", "Snowy Plains", "Mountains", "River"]);
 
-/** Grass / foliage tint per biome as packed RGB, in the spirit of Minecraft's colormaps. */
+/** Grass / foliage tint per biome as packed RGB. */
 export const BIOME_GRASS: readonly number[] = Object.freeze([0x8eb971, 0x91bd59, 0x91bd59, 0x79c05a, 0x88bb67, 0xbfb755, 0x80b497, 0x8ab689, 0x8eb971]);
 export const BIOME_FOLIAGE: readonly number[] = Object.freeze([0x71a74d, 0x77ab2f, 0x77ab2f, 0x59ae30, 0x6ba941, 0xaea42a, 0x60a17b, 0x6da36b, 0x71a74d]);
 

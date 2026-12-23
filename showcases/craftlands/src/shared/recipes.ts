@@ -55,7 +55,7 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "bricks", count: 1 }, ["BB", "BB"], { B: ["brick"] }),
   shaped({ key: "snow_block", count: 1 }, ["SS", "SS"], { S: ["snowball"] }),
   shaped({ key: "bookshelf", count: 1 }, ["PPP", "BBB", "PPP"], { P, B: ["bread"] }),
-  shaped({ key: "glowstone", count: 1 }, ["GG", "GG"], { G: ["gold_ingot"] }),
+  shaped({ key: "glowstone", count: 1 }, ["AA", "AA"], { A: ["amber_shard"] }),
   shaped({ key: "bread", count: 1 }, ["WWW"], { W: ["wheat"] }),
   shaped({ key: "white_wool", count: 1 }, ["SS", "SS"], { S: ["string"] }),
   shapeless({ key: "mossy_cobblestone", count: 1 }, [C, ["sapling"]]),
@@ -76,10 +76,10 @@ export const SMELTING: readonly SmeltingRecipe[] = Object.freeze([
   { input: "oak_log", output: { key: "charcoal", count: 1 }, seconds: 10, xp: 0.15 },
   { input: "birch_log", output: { key: "charcoal", count: 1 }, seconds: 10, xp: 0.15 },
   { input: "clay_ball", output: { key: "brick", count: 1 }, seconds: 10, xp: 0.3 },
-  { input: "porkchop", output: { key: "cooked_porkchop", count: 1 }, seconds: 10, xp: 0.35 },
-  { input: "beef", output: { key: "cooked_beef", count: 1 }, seconds: 10, xp: 0.35 },
-  { input: "mutton", output: { key: "cooked_mutton", count: 1 }, seconds: 10, xp: 0.35 },
-  { input: "chicken", output: { key: "cooked_chicken", count: 1 }, seconds: 10, xp: 0.35 },
+  { input: "raw_shank", output: { key: "cooked_shank", count: 1 }, seconds: 10, xp: 0.35 },
+  { input: "raw_haunch", output: { key: "cooked_haunch", count: 1 }, seconds: 10, xp: 0.35 },
+  { input: "raw_rib", output: { key: "cooked_rib", count: 1 }, seconds: 10, xp: 0.35 },
+  { input: "raw_fowl", output: { key: "cooked_fowl", count: 1 }, seconds: 10, xp: 0.35 },
   { input: "cactus", output: { key: "dead_bush", count: 1 }, seconds: 10, xp: 0.2 },
 ].map((recipe) => Object.freeze({ ...recipe, output: Object.freeze({ ...recipe.output }) })));
 

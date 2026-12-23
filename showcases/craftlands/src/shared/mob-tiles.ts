@@ -1,12 +1,20 @@
-/** Mob and player skin tiles live in atlas rows 8–11 (tile indices 128–191). Shared so the painter and the mob renderer agree. */
+/** Creature and wayfarer skin tiles live in atlas rows 8–11 (tile indices 128–191). Shared so the painter and the creature renderer agree. */
 export const MOB_TILE = Object.freeze({
-  pigFace: 128, pigSkin: 129,
-  cowFace: 130, cowHide: 131,
-  sheepFace: 132, sheepWool: 133, sheepSkin: 134,
-  zombieFace: 135, zombieSkin: 136, zombieShirt: 137, zombiePants: 138,
-  creeperFace: 139, creeperSkin: 140,
-  steveFace: 141, steveSkin: 142, steveShirt: 143, stevePants: 144, steveHair: 145,
-  chickenFace: 146, chickenBody: 147,
-  skeletonFace: 148, skeletonBone: 149,
-  xpOrb: 150,
+  // Mossback: a low grazer carrying a mossy shell.
+  mossbackFace: 128, mossbackSkin: 129, mossbackShell: 130, mossbackShellTop: 131,
+  // Snuffler: a striped burrower with a long snout.
+  snufflerFace: 132, snufflerHide: 133, snufflerSnout: 134,
+  // Tuftram: a shaggy horned highland grazer.
+  tuftramFace: 135, tuftramFleece: 136, tuftramHorn: 137, tuftramLeg: 138,
+  // Pipwing: a small crested ground bird.
+  pipwingFace: 139, pipwingBody: 140, pipwingCrest: 141, pipwingBeak: 142, pipwingLeg: 143,
+  // Gloomkin: a hunched dusk creature with lantern eyes.
+  gloomkinFace: 144, gloomkinHide: 145, gloomkinBelly: 146,
+  // Thornback: a bark-skinned beast that flings its quills.
+  thornbackFace: 147, thornbackBark: 148, thornbackQuill: 149,
+  // Sporecap: a walking mushroom that swells and bursts.
+  sporecapFace: 150, sporecapStem: 151, sporecapCap: 152, sporecapGill: 153,
+  // The wayfarer (player).
+  wayfarerFace: 154, wayfarerSkin: 155, wayfarerHood: 156, wayfarerTunic: 157, wayfarerTrousers: 158, wayfarerScarf: 159, wayfarerPack: 160,
+  mote: 161,
 });

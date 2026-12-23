@@ -66,20 +66,21 @@ const CLIPS: readonly ClipSpec[] = [
   tone("click", 0.05, 0.35, (t, n) => n * decay(t, 90)),
   tone("splash", 0.45, 0.4, (t, n) => n * attack(t, 0.03) * decay(t, 9)),
   tone("explode", 1.3, 0.8, (t, n) => n * decay(t, 3) + Math.sin(2 * Math.PI * 55 * t) * 0.6 * decay(t, 7)),
-  tone("fuse", 1.5, 0.4, (t, n) => n * attack(t, 0.3) * (0.5 + 0.5 * Math.min(1, t / 1.5))),
+  tone("swell", 1.5, 0.4, (t, n) => (Math.sin(2 * Math.PI * (140 + t * 260) * t) * 0.5 + n * 0.25) * attack(t, 0.2) * (0.4 + 0.6 * Math.min(1, t / 1.5))),
   tone("punch", 0.12, 0.45, (t, n) => n * decay(t, 40) + Math.sin(2 * Math.PI * 120 * t) * 0.6 * decay(t, 30)),
-  tone("mob.pig", 0.26, 0.35, (t) => { const f = t < 0.12 ? 380 : 260; return (square(t * f + Math.sin(t * 60) * 0.02) * 0.4 + saw(t * f * 1.005) * 0.4) * (t < 0.12 ? decay(t, 6) : decay(t - 0.12, 12)); }),
-  tone("mob.cow", 0.7, 0.35, (t) => (saw(t * (135 + Math.sin(t * 20) * 4)) * 0.5 + saw(t * 202) * 0.25) * attack(t, 0.08) * decay(t, 3)),
-  tone("mob.sheep", 0.55, 0.32, (t) => saw(t * 270) * (0.7 + 0.3 * Math.sin(t * 2 * Math.PI * 13)) * attack(t, 0.05) * decay(t, 4)),
-  tone("mob.chicken", 0.24, 0.3, (t) => { const local = t % 0.12; return Math.sin(2 * Math.PI * (950 - local * 2500) * local) * decay(local, 25); }),
-  tone("mob.zombie", 0.8, 0.4, (t, n) => (saw(t * (92 + Math.sin(t * 2 * Math.PI * 5) * 3)) * 0.5 + n * 0.3) * attack(t, 0.1) * decay(t, 3)),
-  tone("mob.skeleton", 0.45, 0.3, (t, n) => { const local = t % 0.07; return local < 0.015 ? n * decay(local, 150) : 0; }),
-  tone("mob.creeper", 0.3, 0.3, (t, n) => n * decay(t, 10)),
+  // Creature voices: each is a short synthesised call with its own contour.
+  tone("mob.snuffler", 0.3, 0.33, (t, n) => { const local = t % 0.1; return (n * 0.5 + square(t * 190) * 0.3) * decay(local, 30) * attack(local, 0.008); }),
+  tone("mob.mossback", 0.8, 0.35, (t) => (Math.sin(2 * Math.PI * (88 + Math.sin(t * 9) * 5) * t) * 0.7 + saw(t * 44) * 0.2) * attack(t, 0.15) * decay(t, 2.5)),
+  tone("mob.tuftram", 0.6, 0.32, (t) => saw(t * (210 - t * 60)) * (0.6 + 0.4 * Math.sin(t * 2 * Math.PI * 9)) * attack(t, 0.06) * decay(t, 3.5)),
+  tone("mob.pipwing", 0.3, 0.3, (t) => { const local = t % 0.15; return Math.sin(2 * Math.PI * (1500 + local * 3800) * local) * decay(local, 22) * attack(local, 0.004); }),
+  tone("mob.gloomkin", 0.9, 0.4, (t, n) => (Math.sin(2 * Math.PI * (70 + Math.sin(t * 2 * Math.PI * 3) * 8) * t) * 0.6 + saw(t * 141) * 0.2 + n * 0.12) * attack(t, 0.2) * decay(t, 2.4)),
+  tone("mob.thornback", 0.5, 0.3, (t, n) => { const local = t % 0.055; return (local < 0.012 ? n * decay(local, 160) : 0) + Math.sin(2 * Math.PI * 320 * t) * 0.15 * decay(t, 8); }),
+  tone("mob.sporecap", 0.35, 0.3, (t, n) => (n * 0.6 + Math.sin(2 * Math.PI * (420 - t * 500) * t) * 0.4) * decay(t, 9) * attack(t, 0.02)),
 ];
 
 export interface SoundBank { readonly ids: readonly string[]; readonly buffers: ReadonlyMap<string, AudioBuffer>; }
 
-/** A gentle 48-second pentatonic piano-like loop in the spirit of Minecraft's calm menu and overworld music. */
+/** A gentle 48-second pentatonic piano-like loop for the title screen and the open world. */
 export function synthesiseMusic(context: AudioContext, seed = 5): AudioBuffer {
   const sampleRate = context.sampleRate;
   const seconds = 48;

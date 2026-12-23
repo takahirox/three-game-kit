@@ -608,156 +608,158 @@ function mobFace(base: Painter, rows: readonly string[], palette: Palette): Pain
   return overlay(base, sprite(rows, palette, { shade: 0 }));
 }
 
-const PIG_FACE = [
+// Creature faces: 16 × 16 letter maps laid over each creature's skin painter.
+
+const MOSSBACK_FACE = [
   "................",
   "................",
   "................",
   "................",
+  "..DD........DD..",
+  "..KW........WK..",
+  "..KK........KK..",
   "................",
-  "..WK........KW..",
-  "..WK........KW..",
   "................",
   "................",
-  ".....DDDDDD.....",
-  ".....DNDDND.....",
-  ".....DDDDDD.....",
-  ".....DDDDDD.....",
+  "......N..N......",
+  "................",
+  "...MMMMMMMMMM...",
+  "....M......M....",
+  "................",
+  "................",
+];
+
+const SNUFFLER_FACE = [
+  "................",
+  "SS............SS",
+  "SS............SS",
+  "................",
+  "...KK......KK...",
+  "...KW......WK...",
+  "................",
+  ".....PPPPPP.....",
+  "....PPPPPPPP....",
+  "....PPPPPPPP....",
+  "....PPNPPNPP....",
+  "....PPPPPPPP....",
+  ".....PPPPPP.....",
   "................",
   "................",
   "................",
 ];
 
-const COW_FACE = [
-  "......WWWW......",
-  "......WWWW......",
-  "......WWWW......",
-  "......WWWW......",
-  "......WWWW......",
-  "..WK..WWWW..KW..",
-  "..WK..WWWW..KW..",
-  "......WWWW......",
+const TUFTRAM_FACE = [
+  "FFFFFFFFFFFFFFFF",
+  "FFFFFFFFFFFFFFFF",
+  "FF.FFFFFFFFFF.FF",
+  "F....FFFFFF....F",
   "................",
-  "...PPPPPPPPPP...",
-  "...PPPPPPPPPP...",
-  "...PPNPPPPNPP...",
-  "...PPPPPPPPPP...",
-  "...PPPPPPPPPP...",
+  "..YY........YY..",
+  "..YK........KY..",
+  "..YY........YY..",
   "................",
   "................",
-];
-
-const SHEEP_FACE = [
-  "................",
-  "................",
-  "..FFFFFFFFFFFF..",
-  "..FFFFFFFFFFFF..",
-  "..FFFFFFFFFFFF..",
-  "..FWKFFFFFFKWF..",
-  "..FWKFFFFFFKWF..",
-  "..FFFFFFFFFFFF..",
-  "..FFFFFFFFFFFF..",
-  "..FFFFFNNFFFFF..",
-  "..FFFFFFFFFFFF..",
-  "..FFFFFFFFFFFF..",
-  "..FFFFFFFFFFFF..",
-  "..FFFFFFFFFFFF..",
+  ".....LLLLLL.....",
+  "....LLNLLNLL....",
+  "....LLLLLLLL....",
+  ".....LMMMML.....",
   "................",
   "................",
 ];
 
-const ZOMBIE_FACE = [
+const PIPWING_FACE = [
   "................",
   "................",
   "................",
+  "..WWW......WWW..",
+  "..WKW......WKW..",
+  "..WWW......WWW..",
   "................",
   "................",
-  "................",
-  "....KK....KK....",
-  "....KK....KK....",
-  "................",
-  "................",
-  ".......MM.......",
-  ".....MMMMMM.....",
-  "................",
-  "................",
-  "................",
-  "................",
-];
-
-const CREEPER_FACE = [
-  "................",
-  "................",
-  "................",
-  "................",
-  "..KKKK....KKKK..",
-  "..KKKK....KKKK..",
-  "..KKKK....KKKK..",
-  "..KKKK....KKKK..",
-  "......KKKK......",
-  "......KKKK......",
-  "....KKKKKKKK....",
-  "....KKKKKKKK....",
-  "....KKKKKKKK....",
-  "....KKKKKKKK....",
-  "....KK....KK....",
-  "....KK....KK....",
-];
-
-const STEVE_FACE = [
-  "HHHHHHHHHHHHHHHH",
-  "HHHHHHHHHHHHHHHH",
-  "HHHHHHHHHHHHHHHH",
-  "HHHHHHHHHHHHHHHH",
-  "H..............H",
-  "................",
-  "................",
-  "................",
-  "....WB....BW....",
-  "....WB....BW....",
-  ".......NN.......",
-  ".......NN.......",
-  "................",
-  ".....MMMMMM.....",
-  ".....M....M.....",
-  "................",
-];
-
-const CHICKEN_FACE = [
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "....K......K....",
-  "................",
+  ".....OOOOOO.....",
   "......OOOO......",
-  "......OOOO......",
-  "......OOOO......",
-  ".......RR.......",
-  ".......RR.......",
-  ".......RR.......",
+  ".......OO.......",
+  "................",
+  "...CC......CC...",
+  "..CCCC....CCCC..",
+  "................",
   "................",
 ];
 
-const SKELETON_FACE = [
+const GLOOMKIN_FACE = [
   "................",
   "................",
+  "................",
+  "................",
+  ".AAAA......AAAA.",
+  ".AYYA......AYYA.",
+  ".AYYA......AYYA.",
+  ".AAAA......AAAA.",
+  "................",
+  "................",
+  "................",
+  "..K..K..K..K..K.",
+  "..KKKKKKKKKKKK..",
+  "...K..K..K..K...",
+  "................",
+  "................",
+];
+
+const THORNBACK_FACE = [
+  "................",
+  "Q..............Q",
+  "QQ............QQ",
+  "................",
+  "................",
+  "..RRR......RRR..",
+  "..RKR......RKR..",
+  "................",
+  "................",
+  "................",
+  "....DD....DD....",
+  "................",
+  "..W.W.W..W.W.W..",
+  "..DDDDDDDDDDDD..",
+  "................",
+  "................",
+];
+
+const SPORECAP_FACE = [
   "................",
   "................",
   "................",
   "................",
   "....KK....KK....",
   "....KK....KK....",
+  "....KW....KW....",
   "................",
+  "................",
+  "......DDDD......",
   ".......DD.......",
   "................",
   "................",
-  "....DDDDDDDD....",
   "................",
   "................",
   "................",
+];
+
+const WAYFARER_FACE = [
+  "HHHHHHHHHHHHHHHH",
+  "HHHHHHHHHHHHHHHH",
+  "HHHHHHHHHHHHHHHH",
+  "HHH..........HHH",
+  "HH............HH",
+  "HH.BBB....BBB.HH",
+  "HH............HH",
+  "HH..WG....GW..HH",
+  "HH..WG....GW..HH",
+  "HH............HH",
+  "HH.....NN.....HH",
+  "HH............HH",
+  "HH....MMMM....HH",
+  "HHH..........HHH",
+  "SSSSSSSSSSSSSSSS",
+  "SSSSSSSSSSSSSSSS",
 ];
 
 // --- Painter table ----------------------------------------------------------------------
@@ -841,7 +843,7 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.sun]: (px, py) => (px === 0 || py === 0 || px === 15 || py === 15 ? solid(0xffffe0) : solid(0xfff7c0)),
   [TILE.moon]: (px, py) => ((px === 4 && py === 5) || (px === 5 && py === 5) || (px === 10 && py === 9) || (px === 11 && py === 10) || (px === 7 && py === 12) ? solid(0xb8bec9) : solid(0xd8dde8)),
   [TILE.cloud]: () => solid(0xffffff),
-  [TILE.arm]: (_px, py, noise) => (py < 4 ? speckle(0x4a8ab5, noise, 0.1) : speckle(0xf0b48c, noise, 0.1)),
+  [TILE.arm]: (_px, py, noise) => (py < 4 ? speckle(0xb3542e, noise, 0.1) : speckle(0xb07a52, noise, 0.06)),
 
   // Items
   [ITEM_TILE.stick]: item([
@@ -904,13 +906,26 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     "....DDDDDDDDD...",
     "................",
   ], { B: 0xc48d3f, L: 0xe0b06a, D: 0x8a5f2a }),
-  [ITEM_TILE.porkchop]: item(CHOP, { M: 0xf0a0a0, F: 0xffd0d0, W: 0xf4f0e8 }),
-  [ITEM_TILE.cookedPorkchop]: item(CHOP, { M: 0xd28b5a, F: 0xe8b080, W: 0xf4f0e8 }),
-  [ITEM_TILE.beef]: item(SLAB, { M: 0xc85050, F: 0xf0b0b0 }),
-  [ITEM_TILE.steak]: item(SLAB, { M: 0x7a4a2a, F: 0xa87a55 }),
-  [ITEM_TILE.mutton]: item(CHOP, { M: 0xe07070, F: 0xf8b0b0, W: 0xf4f0e8 }),
-  [ITEM_TILE.cookedMutton]: item(CHOP, { M: 0xa06040, F: 0xc08a60, W: 0xf4f0e8 }),
-  [ITEM_TILE.rottenFlesh]: item(LUMP, { X: 0x6a5a3a, L: 0x8a5a4a }),
+  [ITEM_TILE.rawShank]: item(CHOP, { M: 0xf0a0a0, F: 0xffd0d0, W: 0xf4f0e8 }),
+  [ITEM_TILE.cookedShank]: item(CHOP, { M: 0xd28b5a, F: 0xe8b080, W: 0xf4f0e8 }),
+  [ITEM_TILE.rawHaunch]: item(SLAB, { M: 0xc85050, F: 0xf0b0b0 }),
+  [ITEM_TILE.cookedHaunch]: item(SLAB, { M: 0x7a4a2a, F: 0xa87a55 }),
+  [ITEM_TILE.rawRib]: item(CHOP, { M: 0xe07070, F: 0xf8b0b0, W: 0xf4f0e8 }),
+  [ITEM_TILE.cookedRib]: item(CHOP, { M: 0xa06040, F: 0xc08a60, W: 0xf4f0e8 }),
+  [ITEM_TILE.amberShard]: item([
+    "................",
+    "................",
+    ".......LL.......",
+    "......LXXL......",
+    ".....LXXXX......",
+    ".....XXXXXD.....",
+    "....LXXXXXD.....",
+    "....XXXXXDD.....",
+    "....XXXXDD......",
+    ".....XXDD.......",
+    "......DD........",
+    "................",
+  ], { L: 0xffe08a, X: 0xf2a93a, D: 0xb8701e }),
   [ITEM_TILE.snowball]: item(BALL, { X: 0xeef7f7, L: 0xffffff }),
   [ITEM_TILE.woodenPickaxe]: tool("pickaxe", "wooden"), [ITEM_TILE.woodenAxe]: tool("axe", "wooden"), [ITEM_TILE.woodenShovel]: tool("shovel", "wooden"), [ITEM_TILE.woodenSword]: tool("sword", "wooden"),
   [ITEM_TILE.stonePickaxe]: tool("pickaxe", "stone"), [ITEM_TILE.stoneAxe]: tool("axe", "stone"), [ITEM_TILE.stoneShovel]: tool("shovel", "stone"), [ITEM_TILE.stoneSword]: tool("sword", "stone"),
@@ -983,7 +998,7 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     "..SS............",
     "................",
   ], { W: 0xf2f2f2, S: 0xb0b0b0 }),
-  [ITEM_TILE.leather]: item([
+  [ITEM_TILE.hide]: item([
     "................",
     "................",
     "................",
@@ -996,33 +1011,33 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     ".....LLLLLL.....",
     "................",
   ], { L: 0xa0673e }),
-  [ITEM_TILE.gunpowder]: item([
+  [ITEM_TILE.sporePowder]: item([
     "................",
     "................",
     "................",
+    "......L...L.....",
+    "...L............",
+    "......PP....L...",
+    ".....PPPP.P.....",
+    "....PPLPPPPP....",
+    "...PPPPPPPLPP...",
+    "...PPPPPPPPPPP..",
     "................",
+  ], { P: 0x9a7fc0, L: 0xe6dcf5 }),
+  [ITEM_TILE.quill]: item([
     "................",
-    "......GG........",
-    ".....GGGG.G.....",
-    "....GGGGGGGG....",
-    "...GGGGGGGGGG...",
-    "...GGGGGGGGGGG..",
+    "............QQ..",
+    "...........QQ...",
+    "..........QQ....",
+    ".........QQ.....",
+    "........QQ......",
+    ".......QQ.......",
+    "......QQ........",
+    ".....WW.........",
+    "....WW..........",
+    "...WW...........",
     "................",
-  ], { G: 0x6f6f6f }),
-  [ITEM_TILE.bone]: item([
-    "................",
-    "...........BB...",
-    "..........BBBB..",
-    ".........BBBBB..",
-    "........BBB.....",
-    ".......BBB......",
-    "......BBB.......",
-    ".....BBB........",
-    "..BBBBB.........",
-    "..BBBB..........",
-    "...BB...........",
-    "................",
-  ], { B: 0xe7e2c8 }),
+  ], { Q: 0xc23a7a, W: 0xf2e6d8 }),
   [ITEM_TILE.egg]: item([
     "................",
     "................",
@@ -1035,8 +1050,8 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     ".....XXXX.......",
     "................",
   ], { X: 0xf0e6c8, L: 0xfffbea }),
-  [ITEM_TILE.chicken]: item(DRUMSTICK, { M: 0xf0c8b8, W: 0xf4f0e8 }),
-  [ITEM_TILE.cookedChicken]: item(DRUMSTICK, { M: 0xd09050, W: 0xf4f0e8 }),
+  [ITEM_TILE.rawFowl]: item(DRUMSTICK, { M: 0xf0c8b8, W: 0xf4f0e8 }),
+  [ITEM_TILE.cookedFowl]: item(DRUMSTICK, { M: 0xd09050, W: 0xf4f0e8 }),
   [ITEM_TILE.flint]: item([
     "................",
     "................",
@@ -1093,34 +1108,68 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     "................",
   ], { B: 0x8b6a3e }),
 
-  // Mob skins
-  [MOB_TILE.pigFace]: mobFace((_px, _py, noise) => speckle(0xf0a5a5, noise, 0.1), PIG_FACE, { W: 0xffffff, K: 0x1a1a1a, D: 0xd97f7f, N: 0x7a3a3a }),
-  [MOB_TILE.pigSkin]: (_px, _py, noise) => speckle(0xf0a5a5, noise, 0.1),
-  [MOB_TILE.cowFace]: mobFace((_px, _py, noise) => speckle(0x443626, noise, 0.14), COW_FACE, { W: 0xf0ede6, K: 0x1a1a1a, P: 0xd9a8a0, N: 0x8a5a55 }),
-  [MOB_TILE.cowHide]: (px, py, noise) => (hash2(Math.floor(px / 4), Math.floor(py / 4), 918) < 0.35 ? speckle(0xf0ede6, noise, 0.08) : speckle(0x443626, noise, 0.14)),
-  [MOB_TILE.sheepFace]: mobFace((_px, _py, noise) => speckle(0xf4f4f4, noise, 0.14), SHEEP_FACE, { F: 0xd9b8a8, W: 0xffffff, K: 0x1a1a1a, N: 0xb08a80 }),
-  [MOB_TILE.sheepWool]: (px, py, noise) => speckle(hash2(Math.floor(px / 2), Math.floor(py / 2), 919) < 0.3 ? 0xdedede : 0xf4f4f4, noise, 0.12),
-  [MOB_TILE.sheepSkin]: (_px, _py, noise) => speckle(0xe8c8bc, noise, 0.08),
-  [MOB_TILE.zombieFace]: mobFace((_px, _py, noise) => speckle(0x6f9a5b, noise, 0.12), ZOMBIE_FACE, { K: 0x0a0a0a, M: 0x3a4a30 }),
-  [MOB_TILE.zombieSkin]: (_px, _py, noise) => speckle(0x6f9a5b, noise, 0.14),
-  [MOB_TILE.zombieShirt]: (_px, _py, noise) => speckle(0x2d8a8a, noise, 0.1),
-  [MOB_TILE.zombiePants]: (_px, _py, noise) => speckle(0x3b3b8a, noise, 0.1),
-  [MOB_TILE.creeperFace]: mobFace((px, py, noise) => creeperSkin(px, py, noise), CREEPER_FACE, { K: 0x0a0a0a }),
-  [MOB_TILE.creeperSkin]: creeperSkin,
-  [MOB_TILE.steveFace]: mobFace((_px, _py, noise) => speckle(0xf0b48c, noise, 0.08), STEVE_FACE, { H: 0x3b2a1a, W: 0xffffff, B: 0x3a5fc4, N: 0xc98a68, M: 0x6b4a2b }),
-  [MOB_TILE.steveSkin]: (_px, _py, noise) => speckle(0xf0b48c, noise, 0.08),
-  [MOB_TILE.steveShirt]: (_px, _py, noise) => speckle(0x00afaf, noise, 0.1),
-  [MOB_TILE.stevePants]: (_px, _py, noise) => speckle(0x3c3c9e, noise, 0.1),
-  [MOB_TILE.steveHair]: (_px, _py, noise) => speckle(0x3b2a1a, noise, 0.12),
-  [MOB_TILE.chickenFace]: mobFace((_px, _py, noise) => speckle(0xf6f6f6, noise, 0.08), CHICKEN_FACE, { K: 0x1a1a1a, O: 0xf2a03a, R: 0xd23a2a }),
-  [MOB_TILE.chickenBody]: (_px, _py, noise) => speckle(0xf6f6f6, noise, 0.08),
-  [MOB_TILE.skeletonFace]: mobFace((_px, _py, noise) => speckle(0xd8d8d0, noise, 0.1), SKELETON_FACE, { K: 0x0a0a0a, D: 0x6e6e66 }),
-  [MOB_TILE.skeletonBone]: (px, py, noise) => speckle(py % 5 === 4 || hash2(px, py, 920) < 0.05 ? 0xb8b8b0 : 0xd8d8d0, noise, 0.08),
-  [MOB_TILE.xpOrb]: (px, py) => {
-    const radius = Math.hypot(px - 7.5, py - 7.5);
-    if (radius > 4.6) return CLEAR;
-    if (radius < 2) return [230, 255, 120, 255];
-    return [150, 235, 60, radius > 3.8 ? 140 : 255];
+  // Creature skins
+  [MOB_TILE.mossbackFace]: mobFace((_px, _py, noise) => speckle(0xc9b48a, noise, 0.08), MOSSBACK_FACE, { D: 0xa8946a, K: 0x1c1a16, W: 0xfbf6e6, N: 0x7a6844, M: 0x8a7550 }),
+  [MOB_TILE.mossbackSkin]: (px, py, noise) => speckle((px + py * 3) % 7 === 0 ? 0xb39f76 : 0xc9b48a, noise, 0.08),
+  [MOB_TILE.mossbackShell]: (px, py, noise) => {
+    // Overlapping scale plates with a dark lower rim.
+    const row = Math.floor(py / 5);
+    const along = (px + (row % 2) * 4) % 8;
+    if (py % 5 === 4 || along === 0) return speckle(0x2f5a3c, noise, 0.1);
+    return speckle(along < 3 ? 0x5f9a5a : 0x4a8250, noise, 0.1);
+  },
+  [MOB_TILE.mossbackShellTop]: (px, py, noise) => {
+    const cell = worley(px, py, 61, 3);
+    if (cell.d2 - cell.d1 < 1) return speckle(0x2f5a3c, noise, 0.1);
+    return speckle(hash2(cell.id, 2, 61) < 0.45 ? 0x79b25e : 0x5f9a5a, noise, 0.12);
+  },
+  [MOB_TILE.snufflerFace]: mobFace((_px, _py, noise) => speckle(0xb5653a, noise, 0.08), SNUFFLER_FACE, { S: 0x5a3424, K: 0x1a120e, W: 0xfff4e0, P: 0xe8c9a0, N: 0x5a3424 }),
+  [MOB_TILE.snufflerHide]: (px, _py, noise) => speckle(px % 6 === 1 || px % 6 === 2 ? 0x5a3424 : 0xb5653a, noise, 0.08),
+  [MOB_TILE.snufflerSnout]: (_px, _py, noise) => speckle(0xe8c9a0, noise, 0.08),
+  [MOB_TILE.tuftramFace]: mobFace((_px, _py, noise) => speckle(0x3d4a63, noise, 0.08), TUFTRAM_FACE, { F: 0xe9dcc0, Y: 0xf2c14e, K: 0x15171c, L: 0x56658a, N: 0x1d2433, M: 0x2a3348 }),
+  [MOB_TILE.tuftramFleece]: (px, py, noise) => {
+    // Long hanging locks: wavy vertical strands in two cream tones.
+    const strand = Math.floor((px + Math.sin(py * 0.9 + px) * 0.8) / 2);
+    return speckle(strand % 3 === 0 ? 0xcdbb98 : 0xe9dcc0, noise, 0.08);
+  },
+  [MOB_TILE.tuftramHorn]: (_px, py, noise) => speckle(py % 4 === 0 ? 0x8a7a5e : 0xd9cba8, noise, 0.06),
+  [MOB_TILE.tuftramLeg]: (_px, _py, noise) => speckle(0x3d4a63, noise, 0.08),
+  [MOB_TILE.pipwingFace]: mobFace((_px, _py, noise) => speckle(0x2f9c95, noise, 0.08), PIPWING_FACE, { W: 0xfdf8ec, K: 0x14181a, O: 0xf2a03a, C: 0xf4d06a }),
+  [MOB_TILE.pipwingBody]: (px, py, noise) => speckle((px + py) % 5 === 0 ? 0x237a74 : 0x2f9c95, noise, 0.08),
+  [MOB_TILE.pipwingCrest]: (_px, py, noise) => speckle(py % 3 === 0 ? 0xc9502a : 0xf07c3a, noise, 0.08),
+  [MOB_TILE.pipwingBeak]: (_px, _py, noise) => speckle(0xf2a03a, noise, 0.06),
+  [MOB_TILE.pipwingLeg]: (_px, _py, noise) => speckle(0xd9903a, noise, 0.06),
+  [MOB_TILE.gloomkinFace]: mobFace(gloomHide, GLOOMKIN_FACE, { A: 0x1a1430, Y: 0xffc24a, K: 0x120e22 }),
+  [MOB_TILE.gloomkinHide]: gloomHide,
+  [MOB_TILE.gloomkinBelly]: (px, py, noise) => speckle(py % 4 === 3 ? 0x4a3f78 : 0x6a5fa0, noise, 0.08 + (px % 5 === 0 ? 0.04 : 0)),
+  [MOB_TILE.thornbackFace]: mobFace(thornBark, THORNBACK_FACE, { Q: 0xc23a7a, R: 0xff5a4a, K: 0x1a0c10, D: 0x10302c, W: 0xf2e6d8 }),
+  [MOB_TILE.thornbackBark]: thornBark,
+  [MOB_TILE.thornbackQuill]: (_px, py, noise) => speckle(py < 4 ? 0xf2e6d8 : py % 5 === 0 ? 0x8a2456 : 0xc23a7a, noise, 0.06),
+  [MOB_TILE.sporecapFace]: mobFace((px, _py, noise) => speckle(px % 5 === 0 ? 0xd8cdb4 : 0xefe6d2, noise, 0.06), SPORECAP_FACE, { K: 0x2a1c3a, W: 0xffffff, D: 0x8a7a66 }),
+  [MOB_TILE.sporecapStem]: (px, _py, noise) => speckle(px % 5 === 0 ? 0xd8cdb4 : 0xefe6d2, noise, 0.06),
+  [MOB_TILE.sporecapCap]: (px, py, noise) => {
+    // Round pale spots scattered over a violet cap.
+    const cell = worley(px, py, 67, 3);
+    if (cell.d1 < 1.7) return speckle(0xf4ecd8, noise, 0.05);
+    if (cell.d1 < 2.4) return speckle(0x5a3a8a, noise, 0.08);
+    return speckle(0x7a4fb5, noise, 0.1);
+  },
+  [MOB_TILE.sporecapGill]: (px, _py, noise) => speckle(px % 2 === 0 ? 0xd9c4e8 : 0xa98fc8, noise, 0.06),
+  [MOB_TILE.wayfarerFace]: mobFace((_px, _py, noise) => speckle(0xb07a52, noise, 0.06), WAYFARER_FACE, { H: 0x2f5d62, S: 0xe8a33a, B: 0x3a2618, W: 0xfbf4e8, G: 0x3a7d5a, N: 0x8e5e3c, M: 0x6e4028 }),
+  [MOB_TILE.wayfarerSkin]: (_px, _py, noise) => speckle(0xb07a52, noise, 0.06),
+  [MOB_TILE.wayfarerHood]: (px, py, noise) => speckle((px + py * 2) % 6 === 0 ? 0x254a4e : 0x2f5d62, noise, 0.08),
+  [MOB_TILE.wayfarerTunic]: (px, py, noise) => (py > 11 && py < 14 ? speckle(0x4a2e1c, noise, 0.08) : px === 7 || px === 8 ? speckle(0x8a3c22, noise, 0.08) : speckle(0xb3542e, noise, 0.1)),
+  [MOB_TILE.wayfarerTrousers]: (_px, py, noise) => speckle(py > 11 ? 0x4a2e1c : 0x3a3f4a, noise, 0.08),
+  [MOB_TILE.wayfarerScarf]: (px, _py, noise) => speckle(px % 4 === 0 ? 0xc9852a : 0xe8a33a, noise, 0.08),
+  [MOB_TILE.wayfarerPack]: (px, py, noise) => (py === 5 || py === 6 || px === 3 || px === 12 ? speckle(0x5a4028, noise, 0.08) : speckle(0x8a6a44, noise, 0.1)),
+  [MOB_TILE.mote]: (px, py) => {
+    // A four-pointed spark.
+    const dx = Math.abs(px - 7.5);
+    const dy = Math.abs(py - 7.5);
+    const star = dx * dy;
+    if (dx + dy > 6.5 || star > 3.2) return CLEAR;
+    if (dx + dy < 2.2) return [255, 252, 224, 255];
+    return [255, 196, 92, star > 1.6 ? 150 : 255];
   },
 });
 
@@ -1131,10 +1180,17 @@ function ore(px: number, py: number, noise: number, nugget: number, seed: number
   return stone(px, py, noise);
 }
 
-function creeperSkin(px: number, py: number, noise: number): Pixel {
-  const cell = worley(px, py, 25, 8);
-  const light = hash2(cell.id, 9, 25) < 0.3;
-  return speckle(light ? 0x7dc06a : 0x5aa35a, noise, 0.16);
+/** Gloomkin hide: deep indigo with faint lighter streaks running down the fur. */
+function gloomHide(px: number, py: number, noise: number): Pixel {
+  const streak = hash2(px, Math.floor(py / 5), 25) < 0.22;
+  return speckle(streak ? 0x4a3f78 : 0x362c5c, noise, 0.1);
+}
+
+/** Thornback bark: dark teal plates separated by pale seams. */
+function thornBark(px: number, py: number, noise: number): Pixel {
+  const cell = worley(px, py, 29, 4);
+  if (cell.d2 - cell.d1 < 0.8) return speckle(0x10302c, noise, 0.1);
+  return speckle(hash2(cell.id, 4, 29) < 0.4 ? 0x2f7a6a : 0x226055, noise, 0.1);
 }
 
 /** Tiles painted in grayscale; the mesher multiplies them by the biome grass / foliage tint. */

@@ -113,7 +113,7 @@ export class Container {
 }
 
 /**
- * Minecraft-style click semantics between a cursor stack and a container slot.
+ * Click semantics between a cursor stack and a container slot.
  * Left: pick up all / put down all / merge / swap. Right: pick up half / put down one.
  */
 export function clickSlot(container: Container, index: number, cursor: SlotValue, button: "left" | "right", acceptsInput = true): SlotValue {

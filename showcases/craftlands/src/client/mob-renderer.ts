@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 /**
- * Minecraft-style box models for mobs and the third-person player, textured from the runtime atlas.
+ * Box-built creature models and the third-person wayfarer, textured from the runtime atlas.
  * Each model is a small tree of pivots so legs, arms and heads animate around their joints.
  */
 import * as THREE from "three";
@@ -23,8 +23,8 @@ export interface MobView {
   readonly walkPhase: number;
   readonly hurtTicks: number;
   readonly deadTicks: number;
-  readonly fuse: number;
-  readonly burning: boolean;
+  readonly swell: number;
+  readonly sunstruck: boolean;
   readonly health: number;
 }
 
@@ -48,7 +48,7 @@ export interface MobRenderer {
 type TileUv = (tile: number) => readonly [number, number, number, number];
 /** Tiles per BoxGeometry face in Three.js order: +x, −x, +y, −y, +z, −z. The model faces −z. */
 type FaceTiles = readonly [number, number, number, number, number, number];
-type Role = "upper" | "torso" | "head" | "beak" | "armL" | "armR" | "legL" | "legR" | "legFL" | "legFR" | "legBL" | "legBR" | "body";
+type Role = string;
 
 interface PartSpec {
   readonly role: Role;
@@ -58,11 +58,11 @@ interface PartSpec {
   readonly size: readonly [number, number, number] | null;
   readonly offset: readonly [number, number, number];
   readonly tiles: FaceTiles;
-  /** Initial rotation applied before animation (zombie arms held forward). */
+  /** Initial rotation applied before animation (a hunched back, a raked quill). */
   readonly rest?: readonly [number, number, number];
 }
 
-type ModelKind = MobKind | "player";
+type ModelKind = MobKind | "wayfarer";
 
 const DEATH_TICKS = 20;
 
@@ -74,73 +74,121 @@ function withFront(front: number, other: number, bottom = other, top = other): F
   return [other, other, top, bottom, other, front];
 }
 
-function humanoid(face: number, hair: number, skin: number, shirt: number, pants: number, armsForward: boolean): readonly PartSpec[] {
-  const armRest: readonly [number, number, number] | undefined = armsForward ? [-Math.PI / 2, 0, 0] : undefined;
+function part(role: Role, parent: Role | null, pivot: readonly [number, number, number], size: readonly [number, number, number] | null, offset: readonly [number, number, number], tiles: FaceTiles, rest?: readonly [number, number, number]): PartSpec {
+  return rest === undefined ? { role, parent, pivot, size, offset, tiles } : { role, parent, pivot, size, offset, tiles, rest };
+}
+
+/** Four legs under a body box; role names drive the diagonal walk cycle. */
+function fourLegs(parent: Role | null, x: number, z: number, top: number, width: number, height: number, tile: number): readonly PartSpec[] {
+  const size: readonly [number, number, number] = [width, height, width];
+  const offset: readonly [number, number, number] = [0, -height / 2, 0];
   return [
-    { role: "upper", parent: null, pivot: [0, 0.75, 0], size: null, offset: [0, 0, 0], tiles: uniform(0) },
-    { role: "torso", parent: "upper", pivot: [0, 0, 0], size: [0.5, 0.75, 0.25], offset: [0, 0.375, 0], tiles: uniform(shirt) },
-    { role: "head", parent: "upper", pivot: [0, 0.75, 0], size: [0.5, 0.5, 0.5], offset: [0, 0.25, 0], tiles: withFront(face, hair, skin, hair) },
-    { role: "armL", parent: "upper", pivot: [0.375, 0.625, 0], size: [0.25, 0.75, 0.25], offset: [0, -0.25, 0], tiles: uniform(skin), ...(armRest === undefined ? {} : { rest: armRest }) },
-    { role: "armR", parent: "upper", pivot: [-0.375, 0.625, 0], size: [0.25, 0.75, 0.25], offset: [0, -0.25, 0], tiles: uniform(skin), ...(armRest === undefined ? {} : { rest: armRest }) },
-    { role: "legL", parent: null, pivot: [0.125, 0.75, 0], size: [0.25, 0.75, 0.25], offset: [0, -0.375, 0], tiles: uniform(pants) },
-    { role: "legR", parent: null, pivot: [-0.125, 0.75, 0], size: [0.25, 0.75, 0.25], offset: [0, -0.375, 0], tiles: uniform(pants) },
+    part("legFL", parent, [x, top, -z], size, offset, uniform(tile)),
+    part("legFR", parent, [-x, top, -z], size, offset, uniform(tile)),
+    part("legBL", parent, [x, top, z], size, offset, uniform(tile)),
+    part("legBR", parent, [-x, top, z], size, offset, uniform(tile)),
   ];
 }
 
-interface QuadrupedShape {
-  readonly legHeight: number;
-  readonly legWidth: number;
-  readonly body: readonly [number, number, number];
-  readonly head: readonly [number, number, number];
-  readonly headLift: number;
-  readonly face: number;
-  readonly headSkin: number;
-  readonly bodySkin: number;
-  readonly legSkin: number;
-}
+const T = MOB_TILE;
 
-function quadruped(shape: QuadrupedShape): readonly PartSpec[] {
-  const [bodyWidth, bodyHeight, bodyLength] = shape.body;
-  const [headWidth, headHeight, headDepth] = shape.head;
-  const legX = bodyWidth / 2 - shape.legWidth / 2;
-  const legZ = bodyLength / 2 - shape.legWidth / 2;
-  const legSize: readonly [number, number, number] = [shape.legWidth, shape.legHeight, shape.legWidth];
-  const legOffset: readonly [number, number, number] = [0, -shape.legHeight / 2, 0];
-  return [
-    { role: "body", parent: null, pivot: [0, shape.legHeight, 0], size: [bodyWidth, bodyHeight, bodyLength], offset: [0, bodyHeight / 2, 0], tiles: uniform(shape.bodySkin) },
-    { role: "head", parent: null, pivot: [0, shape.legHeight + bodyHeight * 0.55 + shape.headLift, -bodyLength / 2], size: [headWidth, headHeight, headDepth], offset: [0, headHeight * 0.15, -headDepth / 2 + 0.05], tiles: withFront(shape.face, shape.headSkin) },
-    { role: "legFL", parent: null, pivot: [legX, shape.legHeight, -legZ], size: legSize, offset: legOffset, tiles: uniform(shape.legSkin) },
-    { role: "legFR", parent: null, pivot: [-legX, shape.legHeight, -legZ], size: legSize, offset: legOffset, tiles: uniform(shape.legSkin) },
-    { role: "legBL", parent: null, pivot: [legX, shape.legHeight, legZ], size: legSize, offset: legOffset, tiles: uniform(shape.legSkin) },
-    { role: "legBR", parent: null, pivot: [-legX, shape.legHeight, legZ], size: legSize, offset: legOffset, tiles: uniform(shape.legSkin) },
-  ];
-}
-
+/**
+ * Every creature is a small tree of boxes. Models face −z; roles named leg*, arm* and head are animated,
+ * every other role is a fixed ornament (shell, horns, crest, quills, cap) that gives the silhouette.
+ */
 const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.freeze({
-  pig: quadruped({ legHeight: 0.375, legWidth: 0.25, body: [0.625, 0.5, 1.0], head: [0.5, 0.5, 0.5], headLift: 0, face: MOB_TILE.pigFace, headSkin: MOB_TILE.pigSkin, bodySkin: MOB_TILE.pigSkin, legSkin: MOB_TILE.pigSkin }),
-  cow: quadruped({ legHeight: 0.625, legWidth: 0.25, body: [0.75, 0.625, 1.125], head: [0.5, 0.5, 0.375], headLift: 0.1, face: MOB_TILE.cowFace, headSkin: MOB_TILE.cowHide, bodySkin: MOB_TILE.cowHide, legSkin: MOB_TILE.cowHide }),
-  sheep: quadruped({ legHeight: 0.5, legWidth: 0.25, body: [0.75, 0.75, 1.0], head: [0.5, 0.5, 0.5], headLift: 0.05, face: MOB_TILE.sheepFace, headSkin: MOB_TILE.sheepWool, bodySkin: MOB_TILE.sheepWool, legSkin: MOB_TILE.sheepSkin }),
-  chicken: [
-    ...quadruped({ legHeight: 0.3, legWidth: 0.125, body: [0.375, 0.375, 0.5], head: [0.25, 0.375, 0.2], headLift: 0.1, face: MOB_TILE.chickenFace, headSkin: MOB_TILE.chickenBody, bodySkin: MOB_TILE.chickenBody, legSkin: MOB_TILE.chickenBody }),
-    { role: "beak", parent: "head", pivot: [0, 0.05, -0.2], size: [0.25, 0.125, 0.125], offset: [0, 0, -0.06], tiles: uniform(MOB_TILE.chickenFace) },
+  // Mossback: wide and low, with a two-tier mossy shell and a small head peeking out in front.
+  mossback: [
+    part("body", null, [0, 0.2, 0], [0.7, 0.28, 0.95], [0, 0.14, 0], uniform(T.mossbackSkin)),
+    part("shell", "body", [0, 0.24, 0.03], [0.94, 0.3, 1.12], [0, 0.15, 0], [T.mossbackShell, T.mossbackShell, T.mossbackShellTop, T.mossbackSkin, T.mossbackShell, T.mossbackShell]),
+    part("shellTop", "shell", [0, 0.3, 0.02], [0.62, 0.16, 0.78], [0, 0.08, 0], uniform(T.mossbackShellTop)),
+    part("head", null, [0, 0.38, -0.5], [0.3, 0.28, 0.34], [0, 0, -0.14], withFront(T.mossbackFace, T.mossbackSkin)),
+    part("tail", "body", [0, 0.16, 0.5], [0.1, 0.1, 0.2], [0, 0, 0.08], uniform(T.mossbackSkin), [0.4, 0, 0]),
+    ...fourLegs(null, 0.3, 0.36, 0.22, 0.22, 0.22, T.mossbackSkin),
   ],
-  zombie: humanoid(MOB_TILE.zombieFace, MOB_TILE.zombieSkin, MOB_TILE.zombieSkin, MOB_TILE.zombieShirt, MOB_TILE.zombiePants, true),
-  skeleton: humanoid(MOB_TILE.skeletonFace, MOB_TILE.skeletonBone, MOB_TILE.skeletonBone, MOB_TILE.skeletonBone, MOB_TILE.skeletonBone, false),
-  creeper: [
-    { role: "body", parent: null, pivot: [0, 0.375, 0], size: [0.5, 0.75, 0.25], offset: [0, 0.375, 0], tiles: uniform(MOB_TILE.creeperSkin) },
-    { role: "head", parent: null, pivot: [0, 1.125, 0], size: [0.5, 0.5, 0.5], offset: [0, 0.25, 0], tiles: withFront(MOB_TILE.creeperFace, MOB_TILE.creeperSkin) },
-    { role: "legFL", parent: null, pivot: [0.125, 0.375, -0.25], size: [0.25, 0.375, 0.25], offset: [0, -0.1875, 0], tiles: uniform(MOB_TILE.creeperSkin) },
-    { role: "legFR", parent: null, pivot: [-0.125, 0.375, -0.25], size: [0.25, 0.375, 0.25], offset: [0, -0.1875, 0], tiles: uniform(MOB_TILE.creeperSkin) },
-    { role: "legBL", parent: null, pivot: [0.125, 0.375, 0.25], size: [0.25, 0.375, 0.25], offset: [0, -0.1875, 0], tiles: uniform(MOB_TILE.creeperSkin) },
-    { role: "legBR", parent: null, pivot: [-0.125, 0.375, 0.25], size: [0.25, 0.375, 0.25], offset: [0, -0.1875, 0], tiles: uniform(MOB_TILE.creeperSkin) },
+  // Snuffler: a slim striped body, a long drooping snout, upright ears and a flag tail.
+  snuffler: [
+    part("body", null, [0, 0.3, 0], [0.46, 0.4, 0.9], [0, 0.2, 0], [T.snufflerHide, T.snufflerHide, T.snufflerHide, T.snufflerSnout, T.snufflerHide, T.snufflerHide]),
+    part("head", null, [0, 0.56, -0.45], [0.38, 0.36, 0.36], [0, 0.02, -0.16], withFront(T.snufflerFace, T.snufflerHide)),
+    part("snout", "head", [0, -0.06, -0.34], [0.16, 0.16, 0.3], [0, -0.02, -0.13], uniform(T.snufflerSnout), [0.35, 0, 0]),
+    part("earL", "head", [0.13, 0.2, -0.08], [0.1, 0.2, 0.06], [0, 0.08, 0], uniform(T.snufflerSnout), [0, 0, -0.25]),
+    part("earR", "head", [-0.13, 0.2, -0.08], [0.1, 0.2, 0.06], [0, 0.08, 0], uniform(T.snufflerSnout), [0, 0, 0.25]),
+    part("tail", "body", [0, 0.36, 0.45], [0.08, 0.34, 0.08], [0, 0.15, 0], uniform(T.snufflerSnout), [0.5, 0, 0]),
+    ...fourLegs(null, 0.15, 0.33, 0.3, 0.14, 0.3, T.snufflerSnout),
   ],
-  player: humanoid(MOB_TILE.steveFace, MOB_TILE.steveHair, MOB_TILE.steveSkin, MOB_TILE.steveShirt, MOB_TILE.stevePants, false),
+  // Tuftram: a tall shaggy barrel on dark legs with a hump and two swept-back horns.
+  tuftram: [
+    part("body", null, [0, 0.5, 0], [0.74, 0.7, 1.0], [0, 0.35, 0], uniform(T.tuftramFleece)),
+    part("hump", "body", [0, 0.7, -0.22], [0.58, 0.18, 0.5], [0, 0.08, 0], uniform(T.tuftramFleece)),
+    part("head", null, [0, 0.98, -0.5], [0.4, 0.46, 0.38], [0, 0, -0.17], withFront(T.tuftramFace, T.tuftramLeg, T.tuftramLeg, T.tuftramFleece)),
+    part("hornL", "head", [0.2, 0.2, -0.1], [0.1, 0.1, 0.42], [0.04, 0, 0.16], uniform(T.tuftramHorn), [0.5, 0.35, 0]),
+    part("hornR", "head", [-0.2, 0.2, -0.1], [0.1, 0.1, 0.42], [-0.04, 0, 0.16], uniform(T.tuftramHorn), [0.5, -0.35, 0]),
+    ...fourLegs(null, 0.24, 0.36, 0.5, 0.2, 0.5, T.tuftramLeg),
+  ],
+  // Pipwing: a round body on two stilt legs, a raised neck, a tall crest and a fanned tail.
+  pipwing: [
+    part("body", null, [0, 0.36, 0], [0.34, 0.32, 0.44], [0, 0.16, 0], uniform(T.pipwingBody)),
+    part("wingL", "body", [0.18, 0.2, 0], [0.05, 0.22, 0.34], [0, 0, 0.02], uniform(T.pipwingCrest)),
+    part("wingR", "body", [-0.18, 0.2, 0], [0.05, 0.22, 0.34], [0, 0, 0.02], uniform(T.pipwingCrest)),
+    part("tailFan", "body", [0, 0.26, 0.22], [0.3, 0.05, 0.26], [0, 0, 0.11], uniform(T.pipwingCrest), [0.7, 0, 0]),
+    part("head", null, [0, 0.62, -0.16], [0.2, 0.3, 0.2], [0, 0.1, -0.02], withFront(T.pipwingFace, T.pipwingBody)),
+    part("beak", "head", [0, 0.1, -0.12], [0.08, 0.07, 0.16], [0, 0, -0.07], uniform(T.pipwingBeak)),
+    part("crest", "head", [0, 0.25, 0.0], [0.05, 0.2, 0.2], [0, 0.08, 0.03], uniform(T.pipwingCrest), [-0.3, 0, 0]),
+    part("legL", null, [0.08, 0.36, 0.02], [0.05, 0.36, 0.05], [0, -0.18, 0], uniform(T.pipwingLeg)),
+    part("legR", null, [-0.08, 0.36, 0.02], [0.05, 0.36, 0.05], [0, -0.18, 0], uniform(T.pipwingLeg)),
+  ],
+  // Gloomkin: short legs, a broad back bent forward, a heavy neckless head and arms that reach the ground.
+  gloomkin: [
+    part("upper", null, [0, 0.5, 0], null, [0, 0, 0], uniform(0), [0.38, 0, 0]),
+    part("torso", "upper", [0, 0, 0], [0.66, 0.7, 0.42], [0, 0.35, 0], withFront(T.gloomkinBelly, T.gloomkinHide)),
+    part("ridge", "torso", [0, 0.5, 0.22], [0.2, 0.5, 0.12], [0, 0, 0.05], uniform(T.gloomkinBelly)),
+    part("head", "upper", [0, 0.66, -0.12], [0.62, 0.5, 0.56], [0, 0.2, -0.1], withFront(T.gloomkinFace, T.gloomkinHide)),
+    part("armL", "upper", [0.44, 0.6, 0], [0.2, 1.0, 0.22], [0, -0.42, 0], uniform(T.gloomkinHide), [-0.38, 0, 0]),
+    part("armR", "upper", [-0.44, 0.6, 0], [0.2, 1.0, 0.22], [0, -0.42, 0], uniform(T.gloomkinHide), [-0.38, 0, 0]),
+    part("legL", null, [0.17, 0.5, 0], [0.24, 0.5, 0.26], [0, -0.25, 0], uniform(T.gloomkinHide)),
+    part("legR", null, [-0.17, 0.5, 0], [0.24, 0.5, 0.26], [0, -0.25, 0], uniform(T.gloomkinHide)),
+  ],
+  // Thornback: a low bark-plated beast bristling with raked quills.
+  thornback: [
+    part("body", null, [0, 0.34, 0], [0.72, 0.46, 1.04], [0, 0.23, 0], uniform(T.thornbackBark)),
+    part("head", null, [0, 0.56, -0.52], [0.46, 0.38, 0.4], [0, 0, -0.18], withFront(T.thornbackFace, T.thornbackBark)),
+    part("quillA", "body", [0, 0.46, -0.3], [0.08, 0.5, 0.08], [0, 0.22, 0], uniform(T.thornbackQuill), [0.5, 0, 0]),
+    part("quillB", "body", [0.2, 0.46, -0.05], [0.08, 0.6, 0.08], [0, 0.27, 0], uniform(T.thornbackQuill), [0.55, 0, -0.3]),
+    part("quillC", "body", [-0.2, 0.46, -0.05], [0.08, 0.6, 0.08], [0, 0.27, 0], uniform(T.thornbackQuill), [0.55, 0, 0.3]),
+    part("quillD", "body", [0.12, 0.46, 0.25], [0.08, 0.52, 0.08], [0, 0.24, 0], uniform(T.thornbackQuill), [0.75, 0, -0.18]),
+    part("quillE", "body", [-0.12, 0.46, 0.25], [0.08, 0.52, 0.08], [0, 0.24, 0], uniform(T.thornbackQuill), [0.75, 0, 0.18]),
+    part("quillF", "body", [0, 0.4, 0.5], [0.08, 0.44, 0.08], [0, 0.2, 0], uniform(T.thornbackQuill), [1.1, 0, 0]),
+    ...fourLegs(null, 0.26, 0.38, 0.34, 0.2, 0.34, T.thornbackBark),
+  ],
+  // Sporecap: a pale stem on two stubby feet under a broad two-tier cap.
+  sporecap: [
+    part("body", null, [0, 0.28, 0], [0.42, 0.72, 0.42], [0, 0.36, 0], withFront(T.sporecapFace, T.sporecapStem)),
+    part("cap", "body", [0, 0.7, 0], [1.02, 0.28, 1.02], [0, 0.14, 0], [T.sporecapCap, T.sporecapCap, T.sporecapCap, T.sporecapGill, T.sporecapCap, T.sporecapCap]),
+    part("capTop", "cap", [0, 0.28, 0], [0.68, 0.2, 0.68], [0, 0.1, 0], uniform(T.sporecapCap)),
+    part("legL", null, [0.12, 0.28, 0], [0.18, 0.28, 0.2], [0, -0.14, 0], uniform(T.sporecapStem)),
+    part("legR", null, [-0.12, 0.28, 0], [0.18, 0.28, 0.2], [0, -0.14, 0], uniform(T.sporecapStem)),
+  ],
+  // The wayfarer: hooded head, scarf, tunic and a pack on the back.
+  wayfarer: [
+    part("upper", null, [0, 0.75, 0], null, [0, 0, 0], uniform(0)),
+    part("torso", "upper", [0, 0, 0], [0.5, 0.75, 0.25], [0, 0.375, 0], uniform(T.wayfarerTunic)),
+    part("pack", "torso", [0, 0.4, 0.2], [0.4, 0.46, 0.18], [0, 0, 0.02], uniform(T.wayfarerPack)),
+    part("scarf", "upper", [0, 0.72, 0], [0.56, 0.12, 0.34], [0, 0, 0], uniform(T.wayfarerScarf)),
+    part("head", "upper", [0, 0.75, 0], [0.5, 0.5, 0.5], [0, 0.25, 0], withFront(T.wayfarerFace, T.wayfarerHood, T.wayfarerSkin, T.wayfarerHood)),
+    part("hoodPeak", "head", [0, 0.5, 0.12], [0.3, 0.1, 0.3], [0, 0.04, 0], uniform(T.wayfarerHood)),
+    part("armL", "upper", [0.375, 0.625, 0], [0.25, 0.75, 0.25], [0, -0.25, 0], [T.wayfarerTunic, T.wayfarerTunic, T.wayfarerTunic, T.wayfarerSkin, T.wayfarerTunic, T.wayfarerTunic]),
+    part("armR", "upper", [-0.375, 0.625, 0], [0.25, 0.75, 0.25], [0, -0.25, 0], [T.wayfarerTunic, T.wayfarerTunic, T.wayfarerTunic, T.wayfarerSkin, T.wayfarerTunic, T.wayfarerTunic]),
+    part("legL", null, [0.125, 0.75, 0], [0.25, 0.75, 0.25], [0, -0.375, 0], uniform(T.wayfarerTrousers)),
+    part("legR", null, [-0.125, 0.75, 0], [0.25, 0.75, 0.25], [0, -0.375, 0], uniform(T.wayfarerTrousers)),
+  ],
 });
 
 interface Model {
   readonly kind: ModelKind;
   readonly root: THREE.Group;
   readonly parts: Map<Role, THREE.Group>;
+  /** Rest pitch per role, so animation adds to the authored pose instead of replacing it. */
+  readonly rest: Map<Role, number>;
   readonly material: THREE.MeshBasicMaterial;
 }
 
@@ -191,7 +239,9 @@ class Renderer implements MobRenderer {
     root.rotation.order = "YXZ";
     const material = this.baseMaterial.clone();
     const parts = new Map<Role, THREE.Group>();
+    const rest = new Map<Role, number>();
     for (const spec of MODEL_SPECS[kind]) {
+      rest.set(spec.role, spec.rest?.[0] ?? 0);
       const pivot = new THREE.Group();
       pivot.position.set(spec.pivot[0], spec.pivot[1], spec.pivot[2]);
       if (spec.rest !== undefined) pivot.rotation.set(spec.rest[0], spec.rest[1], spec.rest[2]);
@@ -206,7 +256,7 @@ class Renderer implements MobRenderer {
       parts.set(spec.role, pivot);
     }
     this.scene.add(root);
-    return { kind, root, parts, material };
+    return { kind, root, parts, rest, material };
   }
 
   private drop(model: Model): void {
@@ -214,22 +264,18 @@ class Renderer implements MobRenderer {
     model.material.dispose();
   }
 
-  private animateLimbs(model: Model, walkPhase: number, armsForward: boolean): void {
+  /** Swings legs (and arms, around their rest pose) with the walk phase. `reach` scales the arm swing. */
+  private animateLimbs(model: Model, walkPhase: number, reach: number): void {
     const swing = Math.sin(walkPhase) * 0.6;
-    const rotate = (role: Role, x: number): void => { const part = model.parts.get(role); if (part !== undefined) part.rotation.x = x; };
+    const rotate = (role: Role, x: number): void => { const joint = model.parts.get(role); if (joint !== undefined) joint.rotation.x = (model.rest.get(role) ?? 0) + x; };
     rotate("legFL", swing);
     rotate("legBR", swing);
     rotate("legFR", -swing);
     rotate("legBL", -swing);
     rotate("legL", swing);
     rotate("legR", -swing);
-    if (armsForward) {
-      rotate("armL", -Math.PI / 2 + Math.sin(walkPhase * 0.5) * 0.08);
-      rotate("armR", -Math.PI / 2 - Math.sin(walkPhase * 0.5) * 0.08);
-    } else {
-      rotate("armL", -swing);
-      rotate("armR", swing);
-    }
+    rotate("armL", -swing * reach);
+    rotate("armR", swing * reach);
   }
 
   private animateHead(model: Model, relativeYaw: number, pitch: number): void {
@@ -239,12 +285,12 @@ class Renderer implements MobRenderer {
     head.rotation.x = clamp(pitch, -0.8, 0.8);
   }
 
-  private tint(model: Model, brightness: number, hurt: boolean, burning: boolean, flash: boolean, deadTicks: number): void {
+  private tint(model: Model, brightness: number, hurt: boolean, sunstruck: boolean, flash: boolean, deadTicks: number): void {
     let r = 1;
     let g = 1;
     let b = 1;
     if (hurt) { g = 0.45; b = 0.45; }
-    else if (burning) { g = 0.65; b = 0.35; }
+    else if (sunstruck) { r = 1.25; g = 1.2; b = 1.05; }
     const level = flash ? Math.max(brightness, 1) * 2 : brightness;
     model.material.color.setRGB(r * level, g * level, b * level);
     const dying = deadTicks > 0;
@@ -254,7 +300,6 @@ class Renderer implements MobRenderer {
 
   sync(mobs: readonly MobView[], timeSeconds: number, brightnessAt: (x: number, y: number, z: number) => number): void {
     if (this.disposed) return;
-    void timeSeconds;
     const seen = new Set<number>();
     for (const view of mobs) {
       seen.add(view.id);
@@ -268,11 +313,14 @@ class Renderer implements MobRenderer {
       const tilt = Math.min(1, view.deadTicks / DEATH_TICKS) * (Math.PI / 2);
       model.root.position.set(view.position.x, view.position.y, view.position.z);
       model.root.rotation.set(0, view.yaw, tilt);
-      this.animateLimbs(model, view.deadTicks > 0 ? 0 : view.walkPhase, view.kind === "zombie");
+      this.animateLimbs(model, view.deadTicks > 0 ? 0 : view.walkPhase, view.kind === "gloomkin" ? 0.45 : 1);
       this.animateHead(model, view.headYaw - view.yaw, view.headPitch ?? 0);
-      const flash = view.kind === "creeper" && view.fuse > 0 && Math.floor(view.fuse / 6) % 2 === 0;
+      // A sporecap's cap balloons and pulses pale as it gets ready to burst.
+      const cap = model.parts.get("cap");
+      if (cap !== undefined) { const grow = 1 + Math.min(1, view.swell / 90) * 0.45 + (view.swell > 0 ? Math.sin(timeSeconds * 22) * 0.03 : 0); cap.scale.set(grow, 1 + (grow - 1) * 1.6, grow); }
+      const flash = view.kind === "sporecap" && view.swell > 0 && Math.floor(view.swell / 6) % 2 === 0;
       const brightness = brightnessAt(view.position.x, view.position.y + definition.height * 0.5, view.position.z);
-      this.tint(model, brightness, view.hurtTicks > 0, view.burning, flash, view.deadTicks);
+      this.tint(model, brightness, view.hurtTicks > 0, view.sunstruck, flash, view.deadTicks);
     }
     for (const [id, model] of [...this.models]) {
       if (seen.has(id)) continue;
@@ -287,12 +335,12 @@ class Renderer implements MobRenderer {
       if (this.playerModel !== null) this.playerModel.root.visible = false;
       return;
     }
-    if (this.playerModel === null) this.playerModel = this.build("player");
+    if (this.playerModel === null) this.playerModel = this.build("wayfarer");
     const model = this.playerModel;
     model.root.visible = true;
     model.root.position.set(view.position.x, view.position.y, view.position.z);
     model.root.rotation.set(0, view.yaw, 0);
-    this.animateLimbs(model, view.walkPhase, false);
+    this.animateLimbs(model, view.walkPhase, 1);
     const upper = model.parts.get("upper");
     const head = model.parts.get("head");
     if (upper !== undefined) {
@@ -311,7 +359,7 @@ class Renderer implements MobRenderer {
   inspect(): MobRendererInspection {
     const kinds: Record<string, number> = {};
     for (const model of this.models.values()) kinds[model.kind] = (kinds[model.kind] ?? 0) + 1;
-    if (this.playerModel !== null && this.playerModel.root.visible) kinds["player"] = 1;
+    if (this.playerModel !== null && this.playerModel.root.visible) kinds["wayfarer"] = 1;
     return Object.freeze({ models: this.models.size + (this.playerModel !== null && this.playerModel.root.visible ? 1 : 0), kinds: Object.freeze(kinds) });
   }
 
