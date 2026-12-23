@@ -855,6 +855,61 @@ test("Craftlands armour: worn pieces turn blows aside and wear", async ({ page }
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands honing: a whetstone trades levels and amber for a finer edge", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // Set a whetstone on the basin floor; without levels it only says what the work would take.
+  const refused = await page.evaluate(() => {
+    const select = (key: string) => { const slot = game().snapshot().inventory.findIndex((stack) => stack?.key === key); game().press(`select-${slot + 1}` as never); game().advance(1 / 60); return slot; };
+    const use = () => { game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1); };
+    Object.assign(window, { select, use });
+    game().loadScenario("basin"); game().advance(0.2);
+    game().give("whetstone", 1); game().give("iron_sword", 1); game().give("amber_shard", 3); game().advance(1 / 60);
+    select("whetstone"); game().setLook(0, -0.75); game().advance(1 / 60); use();
+    const placed = game().snapshot().target?.blockKey;
+    const slot = select("iron_sword");
+    use();
+    return { placed, slot, damage: game().snapshot().inventory[slot]?.damage, shards: game().inspectInventory()["amber_shard"], said: game().snapshot().chatLog.at(-1), refused: game().events().some((event) => event.kind === "hone-refused" && event.subject === "cost") };
+  });
+  expect(refused).toMatchObject({ placed: "whetstone", damage: 0, shards: 3, said: "Honing Iron Sword takes 2 levels and 1 amber shard", refused: true });
+
+  // Two grades cost 2 + 4 levels and 1 + 2 shards; the third is out of reach.
+  const honed = await page.evaluate((slot) => {
+    const { use } = window as unknown as { use: () => void };
+    game().command("/xp 7");
+    use(); use(); use();
+    return { damage: game().snapshot().inventory[slot]?.damage, level: game().snapshot().player.level, shards: game().inspectInventory()["amber_shard"] ?? 0, grades: game().events().filter((event) => event.kind === "honed").map((event) => event.value), said: game().snapshot().chatLog.at(-1) };
+  }, refused.slot);
+  expect(honed).toMatchObject({ damage: 2 << 16, level: 1, shards: 0, grades: [1, 2], said: "Honing Iron Sword takes 6 levels and 3 amber shards" });
+  await page.evaluate(() => game().advance(0.1));
+  await expect(page.locator(`#hotbar .slot[data-grade="2"]`)).toHaveCount(1);
+
+  // The keen sword lands two more than a plain one, and wear leaves the grade alone.
+  const struck = await page.evaluate((slot) => {
+    game().setLook(Math.PI, 0); game().advance(1 / 60); game().command("/spawn mossback"); game().advance(0.3);
+    const here = game().snapshot().player.position;
+    const mob = game().snapshot().mobs.filter((candidate) => candidate.kind === "mossback").sort((a, b) => Math.hypot(a.position.x - here.x, a.position.z - here.z) - Math.hypot(b.position.x - here.x, b.position.z - here.z))[0]!;
+    // Step up to within arm's reach of it.
+    const gap = Math.hypot(mob.position.x - here.x, mob.position.z - here.z);
+    game().command(`/tp ${mob.position.x + ((here.x - mob.position.x) / gap) * 1.8} ${here.y} ${mob.position.z + ((here.z - mob.position.z) / gap) * 1.8}`); game().advance(1 / 60);
+    const near = game().snapshot().player.position;
+    const now = game().snapshot().mobs.find((candidate) => candidate.id === mob.id)!;
+    const dx = now.position.x - near.x; const dz = now.position.z - near.z;
+    game().setLook(Math.atan2(-dx, -dz), Math.atan2(now.position.y + 0.45 - (near.y + 1.62), Math.hypot(dx, dz))); game().advance(1 / 60);
+    game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(0.1);
+    const after = game().snapshot().mobs.find((candidate) => candidate.id === mob.id);
+    return { lost: mob.health - (after?.health ?? 0), damage: game().snapshot().inventory[slot]?.damage };
+  }, refused.slot);
+  expect(struck.lost).toBe(8);
+  expect(struck.damage).toBe((2 << 16) + 1);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands streams chunks through meshing workers outside test mode", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];

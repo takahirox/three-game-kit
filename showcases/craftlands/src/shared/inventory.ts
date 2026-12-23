@@ -151,11 +151,23 @@ export function transferStack(from: Container, index: number, to: Container, pre
   return leftover <= 0 ? null : stack(slot.key, leftover, slot.damage);
 }
 
+/**
+ * A stack's `damage` packs two things: wear in its low 16 bits and the honing grade above them. Every path that carries
+ * damage along — the cursor, chests, drops, saves — therefore carries the grade with it.
+ */
+export const MAX_GRADE = 3;
+export function wearOf(damage: number): number { return damage & 0xffff; }
+export function gradeOf(damage: number): number { return Math.min(MAX_GRADE, damage >>> 16); }
+export function withGrade(damage: number, grade: number): number { return (Math.max(0, Math.min(MAX_GRADE, grade)) << 16) | wearOf(damage); }
+/** Levels and amber shards it takes to hone a piece up from `grade`. */
+export function honingCost(grade: number): { readonly levels: number; readonly shards: number } { return { levels: (grade + 1) * 2, shards: grade + 1 }; }
+export const GRADE_NAMES = ["", "Honed", "Keen", "Peerless"] as const;
+
 /** Applies one point of wear to a tool stack; returns null when it breaks. */
 export function wearTool(slot: SlotValue): SlotValue {
   if (slot === null) return null;
   const item = itemByKey(slot.key);
   if (item?.tool === null || item === undefined) return slot;
-  const damage = slot.damage + 1;
-  return damage >= item.tool.durability ? null : stack(slot.key, slot.count, damage);
+  const wear = wearOf(slot.damage) + 1;
+  return wear >= item.tool.durability ? null : stack(slot.key, slot.count, withGrade(wear, gradeOf(slot.damage)));
 }

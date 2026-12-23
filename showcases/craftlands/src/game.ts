@@ -19,8 +19,8 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, STONE_BRICKS, fluidId, type Fluid } from "./shared/blocks.js";
-import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
-import { Container, clickSlot, sameItem, stack, transferStack, wearTool, type SlotValue } from "./shared/inventory.js";
+import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
+import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
@@ -69,6 +69,10 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "iron-pickaxe", title: "Harder Edge", description: "Forge an iron pickaxe", item: "iron_pickaxe" },
   { id: "monster", title: "Night Watch", description: "Drive off a creature of the dusk", item: "*kill", icon: "iron_sword" },
   { id: "diamond", title: "Deep Sparkle", description: "Pry a diamond out of the deep rock", item: "diamond" },
+  { id: "amber", title: "Light in the Basalt", description: "Chip an amber shard out of the deep", item: "amber_shard" },
+  { id: "honed", title: "A Finer Edge", description: "Hone a tool on a whetstone", item: "*honed", icon: "whetstone" },
+  { id: "skiff", title: "Out on the Water", description: "Climb aboard a skiff", item: "*rowed", icon: "skiff" },
+  { id: "catch", title: "First Catch", description: "Land something with an angling rod", item: "*catch", icon: "angling_rod" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 /** Harm that armour cannot meet. */
@@ -639,7 +643,7 @@ class Game implements CraftlandsGame {
   /** Total defence points of the armour being worn. */
   private defence(): number {
     let total = 0;
-    for (const slot of this.armor.slots) total += armorOf(slot?.key)?.defence ?? 0;
+    for (const slot of this.armor.slots) total += slot === null ? 0 : (armorOf(slot.key)?.defence ?? 0) + gradeOf(slot.damage);
     return total;
   }
 
@@ -1153,7 +1157,7 @@ class Game implements CraftlandsGame {
       const mob = this.attackCooldown === 0 ? this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : 3) : null;
       if (mob !== null && this.held.attack) {
         const tool = itemByKey(this.heldStack()?.key ?? "")?.tool;
-        const damage = tool === null || tool === undefined ? 1 : tool.attackDamage;
+        const damage = tool === null || tool === undefined ? 1 : tool.attackDamage + gradeOf(this.heldStack()?.damage ?? 0);
         const killed = damageMob(mob, damage, this.player.position.x, this.player.position.z, this.player.sprinting ? 0.8 : 0.4);
         this.attackCooldown = TUNING.attackCooldownTicks;
         this.swing = 1;
@@ -1185,7 +1189,8 @@ class Game implements CraftlandsGame {
     if (!Number.isFinite(definition.hardness) && this.mode !== "creative") { this.miningProgress = 0; this.miningKey = definition.key; return; }
     if (this.miningKey !== definition.key) { this.miningKey = definition.key; this.miningProgress = 0; }
     const tool = this.heldTool();
-    const seconds = this.mode === "creative" ? 0 : miningSeconds(definition, tool.type, tool.tier);
+    // Each honing grade takes a fifth off the time a tool needs.
+    const seconds = this.mode === "creative" ? 0 : miningSeconds(definition, tool.type, tool.tier) / (1 + (tool.type === "none" ? 0 : gradeOf(this.heldStack()?.damage ?? 0)) * 0.2);
     this.miningProgress = seconds <= 0 ? 1 : Math.min(1, this.miningProgress + DT / seconds);
     if (tick % 15 === 7 && this.mode !== "creative" && this.miningProgress < 1) this.emit("mining-hit", definition.sound);
     if (tick % 8 === 0 && this.mode !== "creative") this.renderer?.emitDebris(vec3(target.x + 0.5 + target.normal.x * 0.5, target.y + 0.5 + target.normal.y * 0.5, target.z + 0.5 + target.normal.z * 0.5), definition.color, 2, tick);
@@ -1252,7 +1257,7 @@ class Game implements CraftlandsGame {
     // A skiff under the crosshair is boarded; one in hand is set down on the water.
     if (pressedUse && this.riding === null) {
       const found = this.skiffUnderCrosshair(4);
-      if (found !== null) { this.riding = found.skiff.id; this.drawTicks = 0; this.swing = 1; this.emit("skiff-boarded", PLAYER_ID); return; }
+      if (found !== null) { this.riding = found.skiff.id; this.drawTicks = 0; this.swing = 1; this.pendingObtained.add("*rowed"); this.emit("skiff-boarded", PLAYER_ID); return; }
     }
     if (pressedUse && item?.key === "skiff" && this.launchSkiff()) return;
     // A gentle creature under the crosshair is offered whatever is in hand before anything else.
@@ -1281,6 +1286,7 @@ class Game implements CraftlandsGame {
       const blockId = blockByKey(target.blockKey)?.id;
       if (!this.player.sneaking) {
         if (blockId === CRAFTING_TABLE) { this.openScreen("crafting"); this.emit("use", "crafting_table"); return; }
+        if (blockId === WHETSTONE) { this.hone(target, tick); return; }
         if (blockId === BED) { this.trySleep(target); return; }
         const targeted = blockByKey(target.blockKey);
         if (targeted?.shape === "door") { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
@@ -1640,12 +1646,13 @@ class Game implements CraftlandsGame {
     const target = this.target;
     if (target === null || this.player.sneaking) return false;
     const definition = blockByKey(target.blockKey);
-    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || definition.shape === "door");
+    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.id === FURNACE || definition.id === FURNACE_LIT || definition.shape === "door");
   }
 
   /** Looses the drawn quill: the longer the draw, the faster and harder it flies. */
   private loose(): void {
     const charge = Math.max(0.15, Math.min(1, this.drawTicks / TUNING.bowDrawTicks));
+    const grade = gradeOf(this.heldStack()?.damage ?? 0);
     this.drawTicks = 0;
     if (this.mode === "survival") {
       const slot = this.inventory.slots.findIndex((value) => value !== null && value.key === "quill");
@@ -1656,12 +1663,41 @@ class Game implements CraftlandsGame {
     const eye = this.eyePosition();
     const direction = this.viewDirection();
     const speed = TUNING.bowSlackSpeed + (TUNING.bowFullSpeed - TUNING.bowSlackSpeed) * charge;
-    this.quills.push({ id: this.nextEntityId++, position: vec3(eye.x + direction.x * 0.4, eye.y - 0.12 + direction.y * 0.4, eye.z + direction.z * 0.4), velocity: vec3(direction.x * speed, direction.y * speed, direction.z * speed), age: 0, stuck: false, mine: true, damage: Math.round(2 + 7 * charge) });
+    this.quills.push({ id: this.nextEntityId++, position: vec3(eye.x + direction.x * 0.4, eye.y - 0.12 + direction.y * 0.4, eye.z + direction.z * 0.4), velocity: vec3(direction.x * speed, direction.y * speed, direction.z * speed), age: 0, stuck: false, mine: true, damage: Math.round(2 + 7 * charge) + grade });
     if (this.quills.length > 64) this.quills.shift();
     this.swing = 1;
     this.addExhaustion(0.05);
     this.dirtySinceSave = true;
     this.emit("bow-shot", "quill", Math.round(charge * 100));
+  }
+
+  // --- Honing ------------------------------------------------------------------------
+
+  /** Works the held tool or armour piece on a whetstone: levels and amber shards buy it the next grade. */
+  private hone(target: TargetSnapshot, tick: number): void {
+    const slot = this.heldStack();
+    const item = itemByKey(slot?.key ?? "");
+    this.swing = 1;
+    if (slot === null || item === undefined || item.tool === null) { this.chat("Hold a tool or a piece of armour to hone it"); this.emit("hone-refused", "nothing"); return; }
+    const grade = gradeOf(slot.damage);
+    if (grade >= MAX_GRADE) { this.chat(`${item.name} will take no finer edge`); this.emit("hone-refused", "peerless"); return; }
+    const cost = honingCost(grade);
+    if (this.mode === "survival") {
+      if (this.player.level < cost.levels || this.inventory.count("amber_shard") < cost.shards) {
+        this.chat(`Honing ${item.name} takes ${cost.levels} levels and ${cost.shards} amber shard${cost.shards === 1 ? "" : "s"}`);
+        this.emit("hone-refused", "cost");
+        return;
+      }
+      this.player.level -= cost.levels;
+      this.player.xp = Math.min(this.player.xp, xpForLevel(this.player.level) - 1);
+      this.inventory.remove("amber_shard", cost.shards);
+    }
+    this.inventory.set(this.selectedSlot, stack(slot.key, slot.count, withGrade(slot.damage, grade + 1)));
+    this.renderer?.emitDebris(vec3(target.x + 0.5, target.y + 1.05, target.z + 0.5), 0xf6bd55, 16, tick);
+    this.dirtySinceSave = true;
+    this.chat(`${item.name} is now ${GRADE_NAMES[grade + 1]!.toLowerCase()}`);
+    this.pendingObtained.add("*honed");
+    this.emit("honed", slot.key, grade + 1);
   }
 
   // --- Angling -----------------------------------------------------------------------
@@ -1692,6 +1728,7 @@ class Game implements CraftlandsGame {
     if (this.mode === "survival") this.inventory.set(this.selectedSlot, wearTool(this.heldStack()));
     this.renderer?.emitDebris(bobber.position, 0xbfe6f2, 10, tick);
     this.dirtySinceSave = true;
+    this.pendingObtained.add("*catch");
     this.emit("rod-catch", key, count);
   }
 
@@ -1713,7 +1750,8 @@ class Game implements CraftlandsGame {
       if (blockById(world.get(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))).fluid === "water" && world.submerged(next.x, next.y, next.z)) {
         bobber.state = "floating";
         bobber.velocity = vec3(0, 0, 0);
-        bobber.wait = 150 + Math.floor(hash3(tick, Math.floor(next.x), Math.floor(next.z), this.world.seed + 23) * 420);
+        // A honed rod draws a bite sooner.
+        bobber.wait = Math.floor((150 + Math.floor(hash3(tick, Math.floor(next.x), Math.floor(next.z), this.world.seed + 23) * 420)) * (1 - gradeOf(this.heldStack()?.damage ?? 0) * 0.15));
         this.renderer?.emitDebris(next, 0xbfe6f2, 8, tick);
         this.emit("rod-splash", PLAYER_ID);
       }
@@ -2335,6 +2373,7 @@ class Game implements CraftlandsGame {
         if (Number.isFinite(fraction)) { this.setTimeOfDay(fraction); this.chat(`Set the time to ${formatClock(this.timeTicks / DAY_TICKS)}`); } else this.chat("Usage: /time set <day|noon|night|midnight|0-24000>");
         break;
       }
+      case "xp": { const levels = Math.max(0, Math.min(100, Math.floor(Number(args[0] ?? 1)) || 0)); this.player.level += levels; this.chat(`Gave ${levels} level${levels === 1 ? "" : "s"}`); break; }
       case "gamemode": { const mode = args[0] === "creative" || args[0] === "1" || args[0] === "c" ? "creative" : "survival"; this.setMode(mode); this.chat(`Set own game mode to ${mode}`); break; }
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
       case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }

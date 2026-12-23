@@ -96,6 +96,11 @@ body:has(.screen.title:not([hidden])) #status { opacity: 0; }
 .slot span { position: absolute; right: 4px; bottom: 1px; font-size: 13px; font-weight: 700; color: var(--cream); text-shadow: 0 1px 0 #000, 0 0 3px #000; }
 .slot .durability { position: absolute; left: 6px; right: 6px; bottom: 4px; height: 3px; border-radius: 2px; background: #0009; overflow: hidden; }
 .slot .durability i { display: block; height: 100%; background: var(--moss); }
+/* Honed pieces carry one amber pip per grade in the corner of their slot. */
+.slot[data-grade]::after { content: ""; position: absolute; left: 4px; top: 4px; width: 4px; height: 4px; border-radius: 1px; background: #f6bd55; box-shadow: 0 0 4px #f6bd55aa; }
+.slot[data-grade="2"]::after { box-shadow: 6px 0 0 #f6bd55, 0 0 4px #f6bd55aa; }
+.slot[data-grade="3"]::after { box-shadow: 6px 0 0 #f6bd55, 12px 0 0 #f6bd55, 0 0 4px #f6bd55aa; }
+#tooltip small.edge { color: #f6bd55; }
 .saved { position: absolute; right: 14px; bottom: 14px; padding: 4px 10px; border-radius: 10px; background: #12252ab8; font-size: 12px; color: var(--muted); }
 .toast { position: absolute; right: 14px; top: 14px; display: flex; align-items: center; gap: 10px; width: 300px; padding: 10px 14px; border-radius: 14px; background: #12252aee; border-left: 5px solid var(--amber); box-shadow: 0 6px 20px #0006; animation: toast-in .45s cubic-bezier(.2, .9, .3, 1.2); }
 .toast[hidden] { display: none; }

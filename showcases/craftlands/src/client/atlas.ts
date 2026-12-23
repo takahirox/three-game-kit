@@ -1246,6 +1246,21 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   },
   [TILE.basalt]: basalt,
   [TILE.basaltBricks]: (px, py, noise) => dressed(px, py, noise, 0x4d5361),
+  // Whetstone: a basalt block banded in amber, its top a grey grinding face worn into rings round an amber boss.
+  [TILE.whetstoneSide]: (px, py, noise) => {
+    if (px === 0 || px === 15 || py === 15) return solid(0x4d5361, 0.62 + noise * 0.05);
+    if (py <= 2) return speckle(py === 2 ? 0x6f7884 : 0x8d97a3, noise, 0.06);
+    if (py === 6 || py === 7) return speckle(py === 6 ? 0xf6bd55 : 0xd48a22, noise, 0.08);
+    return speckle(0x4d5361, noise, 0.09);
+  },
+  [TILE.whetstoneTop]: (px, py, noise) => {
+    const r = Math.hypot(px - 7.5, py - 7.5);
+    if (px === 0 || px === 15 || py === 0 || py === 15) return solid(0x4d5361, 0.7 + noise * 0.05);
+    if (r < 1.6) return speckle(0xf6bd55, noise, 0.08);
+    if (r < 2.6) return speckle(0xb9741c, noise, 0.06);
+    if (r > 7.2) return speckle(0x5d6672, noise, 0.07);
+    return speckle(Math.floor(r) % 2 === 0 ? 0x9aa4b0 : 0x858f9b, noise, 0.06);
+  },
   [TILE.amberOre]: (px, py, noise) => ore(px, py, noise, 0xf2a23a, 29, "gem", basalt, 0x1c1f26),
   [TILE.embercap]: EMBERCAP,
   [TILE.glowstone]: lumen,

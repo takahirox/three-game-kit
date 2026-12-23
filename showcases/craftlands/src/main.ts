@@ -10,7 +10,7 @@ import { detectTouchDevice, installTouchControls, type TouchControls } from "./c
 import { blockByKey } from "./shared/blocks.js";
 import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRendererInspection } from "./client/renderer.js";
 import { MILESTONES, createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
-import type { SlotValue } from "./shared/inventory.js";
+import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { ARMOR_SLOT_NAMES, CREATIVE_ITEMS, armorOf, itemByKey } from "./shared/items.js";
 import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
@@ -115,7 +115,7 @@ function slotElement(container: SlotContainer, index: number, extraClass = ""): 
 function paintSlot(element: HTMLElement, value: SlotValue): void {
   let count = element.querySelector("span");
   if (count === null) { count = document.createElement("span"); element.append(count); }
-  if (value === null || icons === null) { element.style.backgroundImage = ""; count.textContent = ""; element.querySelector(".durability")?.remove(); element.dataset["key"] = ""; return; }
+  if (value === null || icons === null) { element.style.backgroundImage = ""; count.textContent = ""; element.querySelector(".durability")?.remove(); element.dataset["key"] = ""; delete element.dataset["grade"]; return; }
   const url = icons.icon(value.key);
   const image = `url("${url}")`;
   if (element.style.backgroundImage !== image) element.style.backgroundImage = image;
@@ -123,9 +123,11 @@ function paintSlot(element: HTMLElement, value: SlotValue): void {
   element.dataset["key"] = value.key;
   const tool = itemByKey(value.key)?.tool ?? null;
   let bar = element.querySelector<HTMLElement>(".durability");
-  if (tool !== null && value.damage > 0) {
+  const grade = tool === null ? 0 : gradeOf(value.damage);
+  if (grade > 0) element.dataset["grade"] = String(grade); else delete element.dataset["grade"];
+  if (tool !== null && wearOf(value.damage) > 0) {
     if (bar === null) { bar = document.createElement("div"); bar.className = "durability"; bar.append(document.createElement("i")); element.append(bar); }
-    const fraction = 1 - value.damage / tool.durability;
+    const fraction = 1 - wearOf(value.damage) / tool.durability;
     const fill = bar.querySelector<HTMLElement>("i")!;
     fill.style.width = `${Math.round(fraction * 100)}%`;
     fill.style.background = fraction > 0.5 ? "#9bd05a" : fraction > 0.25 ? "#e8a33a" : "#ec6a52";
@@ -505,6 +507,12 @@ listen(document, "mousemove", ((event: MouseEvent) => {
       const worn = armorOf(item.key);
       const kind = worn !== null ? `${ARMOR_SLOT_NAMES[worn.slot]} armour · +${worn.defence} defence · ${item.tool?.durability ?? 0} blows` : item.tool !== null ? `${item.tool.type} · ${item.tool.durability} uses` : item.food !== null ? `Food · restores ${item.food.hunger * 5}%` : item.block !== null ? "Block" : "Material";
       const small = document.createElement("small"); small.textContent = kind; tooltip.append(small);
+      const grade = Number(slot?.dataset["grade"] ?? 0);
+      if (grade > 0 && item.tool !== null) {
+        const edge = document.createElement("small"); edge.className = "edge";
+        const gain = worn !== null ? `+${grade} defence` : item.tool.type === "bow" ? `+${grade} to each quill` : item.tool.type === "rod" ? `bites ${grade * 15}% sooner` : `${grade * 20}% quicker · +${grade} to each blow`;
+        edge.textContent = `${GRADE_NAMES[grade] ?? "Honed"} · ${gain}`; tooltip.append(edge);
+      }
       tooltip.style.left = `${mouseX + 14}px`; tooltip.style.top = `${mouseY - 10}px`;
     } else tooltip.hidden = true;
   }
@@ -682,6 +690,8 @@ function wireSounds(target: CraftlandsGame): void {
       case "rod-catch": playSound("splash", 0.5, 1.3); playSound("pop", 0.6, 1.1); break;
       case "rod-reeled": playSound("dig.cloth", 0.35, 1.5); break;
       case "rod-snagged": playSound("hit.wood", 0.4, 1.6); break;
+      case "honed": playSound("hit.stone", 0.6, 1.9); playSound("pop", 0.5, 1.6 + (event.value ?? 1) * 0.15); break;
+      case "hone-refused": playSound("hit.stone", 0.35, 0.8); break;
       case "skiff-launched": playSound(event.subject === "water" ? "splash" : "hit.wood", 0.6, 0.9); break;
       case "skiff-boarded": playSound("hit.wood", 0.5, 0.8); break;
       case "skiff-left": playSound("hit.wood", 0.4, 1.1); break;
