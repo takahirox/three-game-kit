@@ -130,6 +130,19 @@ export interface CraftlandsSnapshot {
   readonly toast: Readonly<{ readonly title: string; readonly description: string; readonly item: string; readonly label: string }> | null;
   /** Landmarks the wayfarer has come across so far. */
   readonly discovered: number;
+  /** Places worth walking back to, for the compass ribbon: camp, where the wayfarer last fell, and nearby discoveries. */
+  readonly waymarks: readonly Waymark[];
+}
+
+export interface Waymark {
+  readonly id: string;
+  /** "camp", "fall", or a landmark kind. */
+  readonly kind: string;
+  readonly name: string;
+  /** Item key for the mark's icon; empty for the fall mark, which is drawn plainly. */
+  readonly icon: string;
+  readonly x: number;
+  readonly z: number;
 }
 
 export type CraftlandsEvent = Readonly<{ readonly kind: string; readonly tick: number; readonly subject?: string; readonly value?: number }>;

@@ -29,7 +29,7 @@ import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./s
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
 import {
   AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, formatClock, xpForLevel,
-  type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type WeatherKind,
+  type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
 } from "./shared/state.js";
 import { BIOME, BIOME_NAMES, CHUNK, HEIGHT, SEA_LEVEL, stampTree, treeKindFor } from "./shared/terrain.js";
 import { World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
@@ -193,6 +193,7 @@ type SaveShape = Readonly<{
   readonly timeTicks: number;
   readonly weather?: SaveValue;
   readonly armor?: SaveValue;
+  readonly lastFall?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -279,6 +280,10 @@ class Game implements CraftlandsGame {
   private toast: Readonly<{ title: string; description: string; item: string; label: string; until: number }> | null = null;
   /** Structure cells whose landmark the wayfarer has already come across. */
   private readonly discovered = new Set<string>();
+  /** Where the wayfarer last fell in survival, until they walk back to it. */
+  private lastFall: Vec3 | null = null;
+  private waymarks: readonly Waymark[] = Object.freeze([]);
+  private waymarkTick = -1;
   private hasSave = false;
   private lastSaveTick: number | null = null;
   private dirtySinceSave = false;
@@ -410,6 +415,7 @@ class Game implements CraftlandsGame {
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
+      lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       timeTicks: this.timeTicks,
       weather: { kind: this.weatherKind, timer: this.weatherTimer, index: this.weatherIndex },
       playTicks: this.playTicks,
@@ -463,6 +469,9 @@ class Game implements CraftlandsGame {
     if (Array.isArray(data.unlocked)) for (const id of data.unlocked) if (typeof id === "string") this.unlocked.add(id);
     this.discovered.clear();
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
+    const fall = data.lastFall;
+    this.lastFall = Array.isArray(fall) && fall.length === 3 && fall.every((value) => typeof value === "number" && Number.isFinite(value)) ? vec3(fall[0] as number, fall[1] as number, fall[2] as number) : null;
+    this.waymarkTick = -1;
     this.timeTicks = data.timeTicks;
     const weather = (typeof data.weather === "object" && data.weather !== null && !Array.isArray(data.weather) ? data.weather : {}) as Record<string, unknown>;
     this.weatherKind = weather["kind"] === "rain" ? "rain" : "clear";
@@ -506,6 +515,8 @@ class Game implements CraftlandsGame {
     this.stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} };
     this.unlocked.clear();
     this.discovered.clear();
+    this.lastFall = null;
+    this.waymarkTick = -1;
     this.toast = null;
     this.timeTicks = Math.round(START_TIME * DAY_TICKS);
     this.weatherKind = "clear"; this.weatherTimer = 0; this.weatherIndex = 0; this.rain = 0;
@@ -553,6 +564,8 @@ class Game implements CraftlandsGame {
     this.screen = "none";
     // Survival death scatters the inventory as item entities.
     if (this.mode === "survival") {
+      this.lastFall = this.player.position;
+      this.waymarkTick = -1;
       this.inventory.slots.forEach((slot, index) => { if (slot !== null) { this.spawnItem(slot.key, slot.count, slot.damage, vec3(this.player.position.x, this.player.position.y + 0.8, this.player.position.z), hash3(index, this.tick, 1, 3) * Math.PI * 2, 2.5); } });
       this.inventory.clear();
       this.armor.slots.forEach((slot, index) => { if (slot !== null) this.spawnItem(slot.key, slot.count, slot.damage, vec3(this.player.position.x, this.player.position.y + 0.8, this.player.position.z), hash3(index + 40, this.tick, 1, 3) * Math.PI * 2, 2.5); });
@@ -1214,6 +1227,7 @@ class Game implements CraftlandsGame {
     const timeOfDay = this.timeTicks / DAY_TICKS;
     const night = timeOfDay > 0.72 || timeOfDay < 0.22;
     this.spawn = vec3(target.x + 0.5, target.y + 1, target.z + 0.5);
+    this.waymarkTick = -1;
     this.dirtySinceSave = true;
     if (!night) { this.chat("You can only sleep at night"); this.emit("bed", "respawn-set"); return; }
     const hostileNear = this.mobs.some((mob) => MOB_DEFINITIONS[mob.kind].hostile && mob.deadTicks === 0 && Math.hypot(mob.position.x - this.player.position.x, mob.position.z - this.player.position.z) < 8);
@@ -1609,6 +1623,31 @@ class Game implements CraftlandsGame {
   }
 
   /** Coming within sight of a landmark for the first time names it and pays a little lore. */
+  /**
+   * The compass ribbon's marks, refreshed a few times a second: camp, the place of the last fall (until
+   * the wayfarer returns to it), and the five nearest landmarks already discovered.
+   */
+  private currentWaymarks(): readonly Waymark[] {
+    if (this.waymarkTick >= 0 && this.tick - this.waymarkTick < 20) return this.waymarks;
+    this.waymarkTick = this.tick;
+    const position = this.player.position;
+    const marks: Waymark[] = [{ id: "camp", kind: "camp", name: "Camp", icon: "bed", x: this.spawn.x, z: this.spawn.z }];
+    if (this.lastFall !== null && this.phase === "playing" && Math.hypot(this.lastFall.x - position.x, this.lastFall.z - position.z) < 3 && Math.abs(this.lastFall.y - position.y) < 6) { this.lastFall = null; this.dirtySinceSave = true; }
+    if (this.lastFall !== null) marks.push({ id: "fall", kind: "fall", name: "Where you fell", icon: "", x: this.lastFall.x, z: this.lastFall.z });
+    const found: { mark: Waymark; distance: number }[] = [];
+    for (const key of this.discovered) {
+      const [cellX, cellZ] = key.split(",").map(Number);
+      const structure = Number.isSafeInteger(cellX) && Number.isSafeInteger(cellZ) ? this.world.generator.structureInCell(cellX!, cellZ!) : null;
+      if (structure === null) continue;
+      const distance = Math.hypot(structure.x + 0.5 - position.x, structure.z + 0.5 - position.z);
+      if (distance < 640) found.push({ mark: { id: key, kind: structure.kind, name: structure.name, icon: LANDMARK_ICON[structure.kind], x: structure.x + 0.5, z: structure.z + 0.5 }, distance });
+    }
+    found.sort((a, b) => a.distance - b.distance);
+    for (const entry of found.slice(0, 5)) marks.push(entry.mark);
+    this.waymarks = Object.freeze(marks.map((mark) => Object.freeze(mark)));
+    return this.waymarks;
+  }
+
   private stepDiscovery(): void {
     const position = this.player.position;
     const structure = this.world.structureAt(position.x, position.z);
@@ -1618,6 +1657,7 @@ class Game implements CraftlandsGame {
     const reach = structure.radius + 6;
     if (Math.abs(position.x - structure.x - 0.5) > reach || Math.abs(position.z - structure.z - 0.5) > reach || Math.abs(position.y - structure.y) > 12) return;
     this.discovered.add(key);
+    this.waymarkTick = -1;
     this.dirtySinceSave = true;
     this.toastQueue.push(Object.freeze({ title: structure.name, description: "", item: LANDMARK_ICON[structure.kind], label: "Discovered" }));
     if (this.mode === "survival") this.addXp(6);
@@ -2220,6 +2260,7 @@ class Game implements CraftlandsGame {
       milestones: Object.freeze([...this.unlocked]),
       toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item, label: this.toast.label }),
       discovered: this.discovered.size,
+      waymarks: this.currentWaymarks(),
     });
   }
 

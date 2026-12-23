@@ -157,6 +157,55 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const panelHotbar = requireElement<HTMLElement>("#panel-hotbar");
   const cursorItem = requireElement<HTMLElement>("#cursor-item");
   const tooltip = requireElement<HTMLElement>("#tooltip");
+  const compass = requireElement<HTMLElement>("#compass");
+  const compassRibbon = requireElement<HTMLElement>("#compass-ribbon");
+  const compassCaption = requireElement<HTMLElement>("#compass-caption");
+  // Eight bearings as yaw: yaw grows turning left, so west sits a quarter turn on from north.
+  const bearings = (["N", "NW", "W", "SW", "S", "SE", "E", "NE"] as const).map((label, index) => { const element = document.createElement("b"); element.textContent = label; if (label.length > 1) element.className = "minor"; compassRibbon.append(element); return { element, yaw: index * Math.PI / 4 }; });
+  const compassMarks = new Map<string, HTMLElement>();
+  let compassKey = "";
+  const COMPASS_PIXELS_PER_RADIAN = 2.3 * 180 / Math.PI;
+  /** Slides a ribbon element to where `yaw` lies relative to the view; returns how far off centre it sits, in radians. */
+  const slide = (element: HTMLElement, yaw: number, view: number): number => {
+    let delta = (yaw - view) % (Math.PI * 2);
+    if (delta > Math.PI) delta -= Math.PI * 2; else if (delta < -Math.PI) delta += Math.PI * 2;
+    const visible = Math.abs(delta) < 1.5;
+    if (element.hidden === visible) element.hidden = !visible;
+    if (visible) element.style.transform = `translateX(${(-delta * COMPASS_PIXELS_PER_RADIAN).toFixed(1)}px)`;
+    return delta;
+  };
+  const updateCompass = (snapshot: CraftlandsSnapshot): void => {
+    const playing = snapshot.phase === "playing";
+    if (compass.hidden === playing) compass.hidden = !playing;
+    if (!playing || icons === null) return;
+    const { position, yaw } = snapshot.player;
+    const key = `${yaw.toFixed(3)}|${position.x.toFixed(1)}|${position.z.toFixed(1)}|${snapshot.waymarks.map((mark) => mark.id).join(";")}`;
+    if (key === compassKey) return;
+    compassKey = key;
+    for (const bearing of bearings) slide(bearing.element, bearing.yaw, yaw);
+    const live = new Set<string>();
+    let caption = "";
+    let nearest = 0.09;
+    for (const mark of snapshot.waymarks) {
+      live.add(mark.id);
+      let element = compassMarks.get(mark.id);
+      if (element === undefined) {
+        element = document.createElement("i");
+        if (mark.icon === "") element.className = "fall"; else element.style.backgroundImage = `url("${icons.icon(mark.icon)}")`;
+        compassRibbon.append(element);
+        compassMarks.set(mark.id, element);
+      }
+      const dx = mark.x - position.x; const dz = mark.z - position.z;
+      const distance = Math.hypot(dx, dz);
+      // Standing on a mark it has no bearing: tuck it away.
+      if (distance < 2) { element.hidden = true; continue; }
+      const off = Math.abs(slide(element, Math.atan2(-dx, -dz), yaw));
+      // The mark nearest the notch is named below the ribbon with its distance.
+      if (off < nearest) { nearest = off; caption = `${mark.name} · ${Math.round(distance)} m`; }
+    }
+    for (const [id, element] of compassMarks) if (!live.has(id)) { element.remove(); compassMarks.delete(id); }
+    if (compassCaption.textContent !== caption) compassCaption.textContent = caption;
+  };
   const goal = requireElement<HTMLElement>("#goal");
   const goalTitle = requireElement<HTMLElement>("#goal b");
   const goalText = requireElement<HTMLElement>("#goal span");
@@ -301,6 +350,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       root.classList.toggle("is-low-health", snapshot.mode !== "creative" && snapshot.player.health <= 4);
       root.classList.toggle("hud-hidden", snapshot.hudHidden);
       saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
+      updateCompass(snapshot);
       // Next goal: the first milestone still open, as a quiet nudge for new wayfarers.
       const next = snapshot.mode === "creative" || snapshot.phase !== "playing" ? undefined : MILESTONES.find((milestone) => !snapshot.milestones.includes(milestone.id));
       if (goal.hidden === (next !== undefined)) goal.hidden = next === undefined;

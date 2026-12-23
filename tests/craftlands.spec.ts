@@ -377,6 +377,23 @@ test("Craftlands landmarks and weather: discovery, caches, the next-goal card an
   await expect(page.locator("#toast small")).toHaveText("Discovered");
   await expect(page.locator("#toast b")).toHaveText("Old Watchtower");
 
+  // --- The compass ribbon keeps camp and the discovery in view, and names whichever sits under the notch ---
+  const marks = await page.evaluate(() => game().snapshot().waymarks.map((mark) => `${mark.kind}:${mark.name}`));
+  expect(marks).toEqual(["camp:Camp", "tower:Old Watchtower"]);
+  await expect(page.locator("#compass")).toBeVisible();
+  await expect(page.locator("#compass-ribbon i")).toHaveCount(2);
+  const faced = await page.evaluate(() => {
+    const snapshot = game().snapshot();
+    const camp = snapshot.waymarks[0]!;
+    const dx = camp.x - snapshot.player.position.x; const dz = camp.z - snapshot.player.position.z;
+    game().setLook(Math.atan2(-dx, -dz), 0); game().advance(0.1);
+    return Math.round(Math.hypot(dx, dz));
+  });
+  await expect(page.locator("#compass-caption")).toHaveText(`Camp · ${faced} m`);
+  // North sits dead centre when the wayfarer looks north.
+  await page.evaluate(() => { game().setLook(0, 0); game().advance(0.1); });
+  expect(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#compass-ribbon b")].find((label) => label.textContent === "N")!.style.transform)).toBe("translateX(0px)");
+
   // --- Its chest holds a cache rolled from the seed, handed out once ---
   const open = () => page.evaluate(([x, y, z]) => {
     // Stand in the middle of the tower and look at the chest in the north-west corner.

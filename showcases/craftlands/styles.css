@@ -39,6 +39,16 @@ body:has(.screen.title:not([hidden])) #status { opacity: 0; }
 .debug { position: absolute; left: 10px; top: 10px; margin: 0; padding: 0; font: 600 13px/18px ui-monospace, "SF Mono", Menlo, monospace; color: var(--cream); white-space: pre; }
 .debug span { display: inline-block; background: #12252acc; padding: 0 6px; margin-bottom: 1px; border-radius: 4px; }
 /* Next goal: a quiet card in the top-left corner. */
+.compass { position: absolute; left: 50%; top: 10px; width: min(340px, 34vw); transform: translateX(-50%); text-align: center; pointer-events: none; }
+.compass[hidden], #hud.hud-hidden > .compass, #hud:has(> .debug:not([hidden])) > .compass, #hud:has(> .panel-screen:not([hidden])) > .compass, #hud:has(> .screen:not([hidden])) > .compass { display: none; }
+.compass .ribbon { position: relative; height: 38px; overflow: hidden; border-radius: 10px; background: #12252a80; -webkit-mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent); }
+.compass .ribbon::after { content: ""; position: absolute; left: 50%; top: 0; margin-left: -4px; border: 4px solid transparent; border-top-color: var(--amber); }
+.compass .ribbon > * { position: absolute; left: 50%; top: 0; will-change: transform; }
+.compass .ribbon b { top: 5px; width: 30px; margin-left: -15px; line-height: 14px; font-size: 12px; font-weight: 800; letter-spacing: .06em; color: var(--cream); }
+.compass .ribbon b.minor { font-size: 9px; font-weight: 700; color: var(--muted); }
+.compass .ribbon i { top: 18px; width: 18px; height: 18px; margin-left: -9px; background: center / 16px 16px no-repeat; image-rendering: pixelated; filter: drop-shadow(0 1px 0 #000a); }
+.compass .ribbon i.fall { top: 23px; width: 8px; height: 8px; margin-left: -4px; background: var(--coral); border-radius: 2px; rotate: 45deg; box-shadow: 0 0 0 2px #12252acc; }
+.compass small { display: block; margin-top: 3px; min-height: 14px; font-size: 11px; font-weight: 700; color: var(--cream); text-shadow: 0 1px 0 #000, 0 0 4px #000; white-space: nowrap; }
 .goal { position: absolute; left: 12px; top: 12px; display: flex; align-items: center; gap: 8px; max-width: 300px; padding: 6px 12px 6px 8px; border-radius: 12px; background: #12252a99; }
 .goal[hidden], #hud.hud-hidden > .goal, #hud:has(> .debug:not([hidden])) > .goal, #hud:has(> .panel-screen:not([hidden])) > .goal { display: none; }
 .goal .slot { flex: none; width: 28px; height: 28px; background-size: 24px 24px; pointer-events: none; }
