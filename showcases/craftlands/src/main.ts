@@ -1101,6 +1101,8 @@ function wireSounds(target: CraftlandsGame): void {
       case "trundle-bump": playSound("hit.wood", Math.min(1, 0.35 + (event.value ?? 0) / 80), 0.75); break;
       case "armor-donned": playSound("dig.cloth", 0.7, 0.8); break;
       case "armor-broke": playSound("hit.wood", 0.7, 0.6); break;
+      case "blow-turned": playSound("hit.wood", 0.9, 0.75); playSound("slam", 0.35, 1.5); break;
+      case "buckler-broke": playSound("hit.wood", 0.8, 0.5); playSound("dig.wood", 0.7, 0.7); break;
       case "bow-draw": playSound("dig.cloth", 0.35, 1.7); break;
       case "bow-shot": playSound("pop", 0.6, 0.55 + (event.value ?? 50) / 250); playSound("dig.cloth", 0.5, 2.2); break;
       case "bow-empty": playSound("click", 0.4, 0.7); break;

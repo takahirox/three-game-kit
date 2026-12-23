@@ -10,7 +10,7 @@ export const ITEM_TILE = Object.freeze({
   glowpear: 314, driftSilk: 318, driftwing: 319, ribbonCrisp: 326, jar: 334,
   hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268, trundle: 297,
   /** Skyflares: eight tiles from here, in the order of `DYES`. */
-  skyflare: 340,
+  skyflare: 340, buckler: 348,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -55,6 +55,7 @@ const TOOL_DAMAGE: Readonly<Record<Exclude<ToolType, "none">, readonly number[]>
   rod: [0, 1, 1, 1, 1],
   shears: [0, 1, 1, 1, 1],
   armor: [0, 1, 1, 1, 1],
+  buckler: [0, 1, 1, 1, 1],
 });
 
 /** Where a piece of armour is worn: 0 head, 1 body, 2 legs, 3 feet. */
@@ -155,6 +156,8 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("chart", "Wayfinder's Chart", ITEM_TILE.chart, 0xe6d3a3, { maxStack: 1 }),
   material("skiff", "Skiff", ITEM_TILE.skiff, 0xc79a5a, { maxStack: 1, fuel: 20 }),
   material("trundle", "Trundle", ITEM_TILE.trundle, 0xc8955a, { maxStack: 1 }),
+  // A buckler: boards round an iron boss. Held up (use, held down), it turns what comes from in front, and wears for it.
+  Object.freeze({ key: "buckler", name: "Buckler", kind: "tool", maxStack: 1, block: null, tool: Object.freeze({ type: "buckler", tier: 2, durability: 160, attackDamage: 1 }), food: null, tile: ITEM_TILE.buckler, color: 0x9a6f3c, fuel: 0 }) as ItemDefinition,
   ...DYES.map((dye, index) => material(`${dye.key}_skyflare`, `${dye.name} Skyflare`, ITEM_TILE.skyflare + index, dye.color, { maxStack: 16 })),
   material("bowl", "Bowl", ITEM_TILE.bowl, 0x9a7b4f, { fuel: 5 }),
   material("jar", "Jar", ITEM_TILE.jar, 0xbfe3d0, { maxStack: 16 }),

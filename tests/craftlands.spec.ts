@@ -5863,3 +5863,73 @@ test("Craftlands skyflares: dye, spore powder and a stick make two; one climbs f
   expect(seen.held).toBe(1);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands buckler: boards round an iron boss; held up it slows its holder, turns blows from in front and wears for them, and is no help from behind", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  const recipe = await page.evaluate(async () => {
+    const { RECIPES } = await import("/showcases/craftlands/src/shared/recipes.ts");
+    const { itemByKey } = await import("/showcases/craftlands/src/shared/items.ts");
+    return { made: RECIPES.filter((entry: { result: { key: string } }) => entry.result.key === "buckler").length, durability: itemByKey("buckler")?.tool?.durability ?? 0, stack: itemByKey("buckler")?.maxStack };
+  });
+  expect(recipe).toEqual({ made: 1, durability: 160, stack: 1 });
+
+  await page.evaluate(() => {
+    // By day, so that nothing else comes out of the dark to join in.
+    game().loadScenario("basin"); game().command("/weather clear"); game().command("/time set noon"); game().advance(0.3);
+    game().give("buckler", 1);
+    game().press(`select-${game().snapshot().hotbar.findIndex((entry) => entry?.key === "buckler") + 1}` as never);
+    game().setLook(0, 0); game().advance(0.1);
+  });
+  // In hand it is offered; held up it is said no more, and its holder walks at about half pace.
+  expect(await page.evaluate(() => game().snapshot().prompt?.text)).toBe("Hold to raise the buckler");
+  const walked = await page.evaluate(() => {
+    const walk = (): number => { const from = game().snapshot().player.position.z; game().setMove(0, -1); for (let i = 0; i < 4; i += 1) game().advance(0.25); game().setMove(0, 0); game().advance(0.3); return from - game().snapshot().player.position.z; };
+    const free = walk();
+    game().setHeld({ use: true }); game().advance(0.1);
+    const up = game().snapshot().guarding; const prompt = game().snapshot().prompt?.text ?? null;
+    const guarded = walk();
+    return { free, guarded, up, prompt };
+  });
+  expect(walked.up).toBe(true);
+  expect(walked.prompt).toBeNull();
+  expect(walked.guarded).toBeGreaterThan(walked.free * 0.4);
+  expect(walked.guarded).toBeLessThan(walked.free * 0.65);
+
+  // A gloomkin comes on: with the buckler toward it, its blows are turned, health holds, and the boards wear.
+  const met = await page.evaluate(() => {
+    game().command("/spawn gloomkin");
+    const face = (behind: boolean): void => {
+      const me = game().snapshot().player.position;
+      const foe = game().snapshot().mobs.find((mob) => mob.kind === "gloomkin");
+      if (foe === undefined) return;
+      game().setLook(Math.atan2(-(foe.position.x - me.x), -(foe.position.z - me.z)) + (behind ? Math.PI : 0), 0);
+    };
+    const count = (kind: string): number => game().events().filter((event) => event.kind === kind).length;
+    const before = game().snapshot().player.health;
+    for (let step = 0; step < 300 && count("blow-turned") < 2; step += 1) { face(false); game().advance(0.1); }
+    const front = { turned: count("blow-turned"), hurt: count("player-damaged"), health: game().snapshot().player.health, wear: game().snapshot().hotbar.find((entry) => entry?.key === "buckler")?.damage ?? -1, milestone: game().snapshot().milestones.includes("buckler") };
+    // Turned away from it, the buckler covers nothing.
+    for (let step = 0; step < 300 && count("player-damaged") === 0; step += 1) { face(true); game().advance(0.1); }
+    const back = { turned: count("blow-turned"), hurt: count("player-damaged"), health: game().snapshot().player.health };
+    game().setHeld({ use: false }); game().advance(0.1);
+    return { before, front, back, down: game().snapshot().guarding };
+  });
+  expect(met.front.turned).toBe(2);
+  expect(met.front.hurt).toBe(0);
+  expect(met.front.health).toBe(met.before);
+  // A three-point blow costs two points of wear.
+  expect(met.front.wear).toBe(4);
+  expect(met.front.milestone).toBe(true);
+  expect(met.back.hurt).toBe(1);
+  expect(met.back.turned).toBe(2);
+  expect(met.back.health).toBeLessThan(met.before);
+  expect(met.down).toBe(false);
+  expect(pageErrors).toEqual([]);
+});

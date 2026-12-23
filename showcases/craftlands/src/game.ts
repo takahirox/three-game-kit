@@ -111,6 +111,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
   { id: "skyflare", title: "Colour Overhead", description: "Send a skyflare up", item: "*skyflare", icon: "red_skyflare" },
+  { id: "buckler", title: "Turned Aside", description: "Meet a blow with a raised buckler", item: "*turned", icon: "buckler" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 /** Harm that armour cannot meet. */
@@ -259,6 +260,11 @@ const GLOAM_DAYLIGHT = 0.5;
 const LEAF_REACH = 5;
 /** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
 const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "dead_bush"].map((key) => blockByKey(key)?.id ?? -1).filter((id) => id >= 0)]);
+/** How fast a wayfarer walks behind a raised buckler (blocks a second), and how far round to either side it covers (the cosine of 75 degrees). */
+const GUARD_PACE = 2.2;
+const GUARD_ARC = 0.26;
+/** How fast whatever struck a raised buckler is thrown back off it (blocks a second). */
+const GUARD_THROW = 5.5;
 /** A skyflare in flight: where it is, how it is moving, how many ticks of climb it has left, and the colour it will burst in. */
 interface Flare { x: number; y: number; z: number; vx: number; vy: number; vz: number; ticks: number; readonly colour: number; readonly seed: number }
 /** How fast a skyflare leaves the hand (blocks a second), how quickly its climb slackens, and how long it climbs before it bursts. */
@@ -1019,6 +1025,31 @@ class Game implements CraftlandsGame {
     this.health.requestDamage(PLAYER_ID, amount, { sourceId: source, invulnerabilityTicks });
   }
 
+  /** Whether a buckler is up: in hand, with use held down, and nothing else open. */
+  private get guarding(): boolean {
+    return this.phase === "playing" && this.screen === "none" && this.held.use && this.heldStack()?.key === "buckler";
+  }
+
+  /**
+   * Meets harm coming from a place with the buckler, if it is up and that place lies within the arc in front of
+   * its holder. The buckler wears for it (the harder the blow, the more), and breaks in the end. Returns whether
+   * the blow was turned; what that spares the wayfarer is the caller's to say.
+   */
+  private turnBlow(fromX: number, fromZ: number, amount: number, source: string): boolean {
+    if (!this.guarding || this.mode === "creative" || amount <= 0) return false;
+    const dx = fromX - this.player.position.x; const dz = fromZ - this.player.position.z;
+    const away = Math.hypot(dx, dz);
+    if (away > 1e-6 && (-Math.sin(this.player.yaw) * dx - Math.cos(this.player.yaw) * dz) / away < GUARD_ARC) return false;
+    let buckler = this.heldStack();
+    for (let wear = Math.max(1, Math.ceil(amount / 2)); wear > 0 && buckler !== null; wear -= 1) buckler = wearTool(buckler);
+    this.inventory.set(this.selectedSlot, buckler);
+    this.dirtySinceSave = true;
+    this.pendingObtained.add("*turned");
+    this.emit("blow-turned", source, amount);
+    if (buckler === null) this.emit("buckler-broke", "buckler");
+    return true;
+  }
+
   /** Every worn piece takes a point of wear from a blow that landed; a spent piece falls apart. */
   private wearArmor(): void {
     for (let slot = 0; slot < 4; slot += 1) {
@@ -1653,7 +1684,7 @@ class Game implements CraftlandsGame {
     if (this.mode !== "creative") player.flying = false;
     const wantsSprint = (this.held.sprint || player.sprinting) && move.z < -0.1 && !sneaking && !uiOpen && (this.mode === "creative" || player.hunger > 6);
     player.sprinting = wantsSprint && !inWater;
-    const speed = player.flying ? TUNING.flySpeed * (player.sprinting ? 2 : 1) : inWater ? TUNING.waterSpeed * (this.effects.has("deepbreath") ? DEEPBREATH_PACE : 1) : (sneaking ? TUNING.sneakSpeed : player.sprinting ? TUNING.sprintSpeed : TUNING.walkSpeed) * (this.effects.has("fleet") ? FLEET_PACE : 1);
+    const speed = player.flying ? TUNING.flySpeed * (player.sprinting ? 2 : 1) : inWater ? TUNING.waterSpeed * (this.effects.has("deepbreath") ? DEEPBREATH_PACE : 1) : (sneaking ? TUNING.sneakSpeed : this.guarding ? GUARD_PACE : player.sprinting ? TUNING.sprintSpeed : TUNING.walkSpeed) * (this.effects.has("fleet") ? FLEET_PACE : 1);
     const forwardX = -Math.sin(player.yaw);
     const forwardZ = -Math.cos(player.yaw);
     const rightX = Math.cos(player.yaw);
@@ -3031,8 +3062,15 @@ class Game implements CraftlandsGame {
     }
     for (const event of events) {
       if (event.kind === "attack-player") {
-        this.hurt(event.damage, `mob:${event.mobId}`, 20);
-        const shove = 6 * (event.shove ?? 1);
+        const turned = this.turnBlow(this.player.position.x - event.knockbackX, this.player.position.z - event.knockbackZ, event.damage, `mob:${event.mobId}`);
+        if (!turned) this.hurt(event.damage, `mob:${event.mobId}`, 20);
+        else {
+          // What struck the boards is thrown back off them, which wins its holder room; a stonewake is too heavy to notice.
+          const attacker = this.mobs.find((mob) => mob.id === event.mobId);
+          if (attacker !== undefined && attacker.kind !== "stonewake") attacker.velocity = vec3(-event.knockbackX * GUARD_THROW, 3.2, -event.knockbackZ * GUARD_THROW);
+        }
+        // A blow met on the buckler still drives its holder back, though not far.
+        const shove = 6 * (event.shove ?? 1) * (turned ? 0.35 : 1);
         this.player.velocity = vec3(this.player.velocity.x + event.knockbackX * shove, Math.max(this.player.velocity.y, 4), this.player.velocity.z + event.knockbackZ * shove);
         this.player.grounded = false;
         this.emit("mob-attack", String(event.mobId), event.damage);
@@ -3160,6 +3198,7 @@ class Game implements CraftlandsGame {
     if (item?.key === "trundle" && this.target !== null && isTrack(this.world.get(this.target.x, this.target.y, this.target.z))) return say("Set the trundle on the track");
     if (item?.key === "jar" && this.firefliesOut()) return say("Sweep the jar through the fireflies");
     if (item !== undefined && SKYFLARE_COLOURS.has(item.key) && !this.targetAnswersUse()) return say(this.player.eyeInWater ? "The fuse is wet" : "Send the skyflare up");
+    if (item?.key === "buckler" && !this.guarding && !this.targetAnswersUse()) return say("Hold to raise the buckler");
     if (this.mounted === null && this.riding === null && this.aboard === null && this.mobUnderCrosshair(3.5, (mob) => mob.kind === "paddleback") !== null) return say(item?.key === "ribbonweed" ? "Offer the ribbonweed and take hold" : "It would tow you for ribbonweed");
     const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
     if (peddler !== null) return say(`Barter with ${peddlerName(peddler.home?.x ?? peddler.position.x, peddler.home?.z ?? peddler.position.z, this.world.seed)}`);
@@ -3373,6 +3412,8 @@ class Game implements CraftlandsGame {
       let dealt = 0;
       if (this.phase === "playing" && this.mode !== "creative" && (struck || gap < 2.2)) {
         dealt = struck ? 7 : 4;
+        // A buckler takes the worst of a thrown stone, not all of it.
+        if (this.turnBlow(player.position.x - boulder.velocity.x, player.position.z - boulder.velocity.z, dealt, "boulder")) dealt = Math.ceil(dealt * 0.3);
         this.hurt(dealt, "boulder", 20);
         const push = Math.max(0.1, Math.hypot(boulder.velocity.x, boulder.velocity.z));
         player.velocity = vec3(player.velocity.x + boulder.velocity.x / push * 5, Math.max(player.velocity.y, 4.5), player.velocity.z + boulder.velocity.z / push * 5);
@@ -3565,6 +3606,7 @@ class Game implements CraftlandsGame {
       if (this.world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) { quill.stuck = true; quill.velocity = vec3(0, 0, 0); this.emit("quill-hit", "block"); survivors.push(quill); continue; }
       const hitsPlayer = this.phase === "playing" && this.mode !== "creative" && next.x > player.position.x - TUNING.halfWidth && next.x < player.position.x + TUNING.halfWidth && next.y > player.position.y && next.y < player.position.y + TUNING.height && next.z > player.position.z - TUNING.halfWidth && next.z < player.position.z + TUNING.halfWidth;
       if (hitsPlayer) {
+        if (this.turnBlow(player.position.x - quill.velocity.x, player.position.z - quill.velocity.z, 2, "quill")) { this.emit("quill-hit", "buckler"); continue; }
         this.hurt(2, "quill", 20);
         const push = Math.max(0.1, Math.hypot(quill.velocity.x, quill.velocity.z));
         player.velocity = vec3(player.velocity.x + quill.velocity.x / push * 4, Math.max(player.velocity.y, 3), player.velocity.z + quill.velocity.z / push * 4);
@@ -3598,7 +3640,7 @@ class Game implements CraftlandsGame {
     }
     const dx = this.player.position.x - x; const dy = this.player.position.y + 0.9 - y; const dz = this.player.position.z - z;
     const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (distance < radius * 2) { const damage = Math.round((1 - distance / (radius * 2)) * 24); this.hurt(damage, "explosion", 10); const push = 10 * (1 - distance / (radius * 2)); this.player.velocity = vec3(this.player.velocity.x + dx / Math.max(0.1, distance) * push, this.player.velocity.y + 5, this.player.velocity.z + dz / Math.max(0.1, distance) * push); }
+    if (distance < radius * 2) { const blast = Math.round((1 - distance / (radius * 2)) * 24); const damage = blast > 0 && this.turnBlow(x, z, blast, "explosion") ? Math.ceil(blast * 0.4) : blast; this.hurt(damage, "explosion", 10); const push = 10 * (1 - distance / (radius * 2)); this.player.velocity = vec3(this.player.velocity.x + dx / Math.max(0.1, distance) * push, this.player.velocity.y + 5, this.player.velocity.z + dz / Math.max(0.1, distance) * push); }
     for (const mob of this.mobs) { const mdx = mob.position.x - x; const mdz = mob.position.z - z; if (Math.hypot(mdx, mob.position.y - y, mdz) < radius * 2) damageMob(mob, 12, x, z, 1); }
     this.explosions.push(vec3(x, y, z));
     this.renderer?.emitDebris(vec3(x, y, z), 0x777777, 80, tick);
@@ -4806,6 +4848,7 @@ class Game implements CraftlandsGame {
       hudHidden: this.hudHidden,
       timeOfDay: this.timeTicks / DAY_TICKS,
       bowDraw: Math.min(1, this.drawTicks / TUNING.bowDrawTicks),
+      guarding: this.guarding,
       weather: this.weatherSnapshot(),
       daylight: this.daylight(),
       day: Math.floor(this.playTicks / DAY_TICKS) + 1,

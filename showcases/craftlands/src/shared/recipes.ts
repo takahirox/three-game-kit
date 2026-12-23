@@ -102,6 +102,7 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "bowl", count: 4 }, ["P P", " P "], { P: ["planks"] }),
   shapeless({ key: "ember_stew", count: 1 }, [["bowl"], ["embercap"], ["embercap"]]),
   shaped({ key: "shears", count: 1 }, [" I", "I "], { I: ["iron_ingot"] }),
+  shaped({ key: "buckler", count: 1 }, [" P ", "PIP", " P "], { P, I: ["iron_ingot"] }),
   shaped({ key: "riding_pad", count: 1 }, ["HWH", "H H"], { H: ["hide"], W: ["white_wool"] }),
   shaped({ key: "cookfire", count: 1 }, [" S ", "SLS", "CCC"], { S, L: ["oak_log", "birch_log", "pine_log"], C }),
   // Ribbonweed, split and twisted: two lengths of string from three fronds.

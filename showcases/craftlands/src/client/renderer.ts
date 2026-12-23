@@ -290,6 +290,8 @@ class Renderer implements CraftlandsRenderer {
   private cloudShadows = false;
   private skeins: Skeins | null = null;
   private smoking = 0;
+  private guard = 0;
+  private readonly guardPose = new THREE.Vector3(0.16, -0.5, -0.95);
   private sparksEmitted = 0;
   private burstFresh = false;
   private burstAt = -1;
@@ -1948,6 +1950,15 @@ class Renderer implements CraftlandsRenderer {
       this.handItem.rotation.set(-0.25 - swingAngle * 1.2 + draw * 0.2, -0.45 - swingAngle * 0.5 + draw * 0.3, 0.35 - draw * 0.5);
       this.handArm.position.set(0.72 + bobX, -0.78 + bobY - swingAngle * 0.35, -0.8 - swingAngle * 0.2);
       this.handArm.rotation.set(-0.75 - swingAngle * 1.1, -0.2 - swingAngle * 0.4, 0.35);
+      // A raised buckler comes across in front of the body, face on, and fills the low middle of the view.
+      this.guard = this.testMode ? (snapshot.guarding ? 1 : 0) : this.guard + ((snapshot.guarding ? 1 : 0) - this.guard) * 0.3;
+      if (this.guard > 0.001) {
+        const g = this.guard;
+        this.handItem.position.lerp(this.guardPose, g);
+        this.handItem.rotation.set(this.handItem.rotation.x * (1 - g) - 0.08 * g, this.handItem.rotation.y * (1 - g) + 0.18 * g, this.handItem.rotation.z * (1 - g));
+        this.handArm.position.x -= g * 0.3;
+        this.handArm.position.y += g * 0.12;
+      }
       // A spread driftwing is held overhead: the item swings up across the top of the view and the arm follows it.
       this.glide = this.testMode ? (snapshot.gliding ? 1 : 0) : this.glide + ((snapshot.gliding ? 1 : 0) - this.glide) * 0.18;
       if (this.glide > 0.001) {
@@ -1957,7 +1968,7 @@ class Renderer implements CraftlandsRenderer {
         this.handItem.scale.setScalar(1 + g * 1.7);
         this.handArm.position.y += g * 0.5;
         this.handArm.rotation.x += g * 1.3;
-      } else this.handItem.scale.setScalar(1);
+      } else this.handItem.scale.setScalar(1 + this.guard * 0.3);
       this.poseLine(snapshot);
       // The hand is put down while squinting: at that narrowness it would fill the view.
       this.handVisible = snapshot.phase === "playing" && !snapshot.thirdPerson && !snapshot.hudHidden && this.fov > this.baseFov * 0.7;

@@ -155,6 +155,8 @@ export interface CraftlandsSnapshot {
   readonly hudHidden: boolean;
   /** How far the thornbow is drawn, 0 (slack) to 1 (full). */
   readonly bowDraw: number;
+  /** Whether a buckler is held up. */
+  readonly guarding: boolean;
   readonly timeOfDay: number;
   /** `rain` eases 0…1 as a shower rolls in; `exposed` is whether the eye is under open sky; frozen biomes snow and dunes stay dry. */
   readonly weather: Readonly<{ readonly kind: WeatherKind; readonly rain: number; readonly exposed: boolean; readonly snowing: boolean; readonly dry: boolean; /** True while this shower is a storm: darker, with lightning. */ readonly storm: boolean }>;
