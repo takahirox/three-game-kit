@@ -25,7 +25,7 @@ import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
-import { GLASS, SAND } from "./shared/blocks.js";
+import { GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
 import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
@@ -376,6 +376,11 @@ function isSaveShape(data: SaveValue): data is SaveShape {
     && Array.isArray(record["inventory"]) && typeof record["stats"] === "object" && record["stats"] !== null && typeof record["timeTicks"] === "number" && typeof record["playTicks"] === "number"
     && typeof record["selectedSlot"] === "number" && (record["mode"] === "survival" || record["mode"] === "creative") && typeof record["spawn"] === "object" && record["spawn"] !== null;
 }
+
+/** Block light at or over this clears settled snow and opens ice. */
+const FROST_THAW_LIGHT = 11;
+/** How much of the usual footing ice gives. */
+const ICE_GRIP = 0.09;
 
 class Game implements CraftlandsGame {
   readonly world: World;
@@ -1614,7 +1619,9 @@ class Game implements CraftlandsGame {
     let vy = player.velocity.y;
     let vz = player.velocity.z;
     const onLadder = !player.flying && this.world.definition(Math.floor(player.position.x), Math.floor(player.position.y + 0.2), Math.floor(player.position.z)).shape === "ladder";
-    const control = player.grounded || inWater || player.flying || onLadder ? 1 : TUNING.airControl;
+    // Ice gives the feet almost nothing to push against: slow to get going, and slower to stop.
+    const onIce = player.grounded && !inWater && !player.flying && !onLadder && this.world.get(Math.floor(player.position.x), Math.floor(player.position.y - 0.05), Math.floor(player.position.z)) === ICE;
+    const control = onIce ? ICE_GRIP : player.grounded || inWater || player.flying || onLadder ? 1 : TUNING.airControl;
     vx += (wishX - vx) * Math.min(1, control * 0.5);
     vz += (wishZ - vz) * Math.min(1, control * 0.5);
     const jump = this.pressed.has("jump") && !uiOpen;
@@ -3729,6 +3736,7 @@ class Game implements CraftlandsGame {
       const ry = this.world.heightAt(rx, rz);
       if (ry < 0) continue;
       const id = this.world.get(rx, ry, rz);
+      this.frostAt(rx, ry, rz, tick, sample);
       // Growing things further down the column (under a roof, behind a fence) tick too.
       for (let y = ry; y >= Math.max(1, ry - 24); y -= 1) this.growAt(rx, y, rz, tick, sample);
       if (id === blockByKey("sapling")!.id && hash3(tick, rx, rz, this.world.seed + 9) < 0.35) this.growTree(rx, ry, rz, tick);
@@ -3736,6 +3744,40 @@ class Game implements CraftlandsGame {
         // Dirt next to grass grows grass.
         for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (this.world.get(rx + dx, ry, rz + dz) === blockByKey("grass_block")!.id || this.world.get(rx + dx, ry + 1, rz + dz) === blockByKey("grass_block")!.id || this.world.get(rx + dx, ry - 1, rz + dz) === blockByKey("grass_block")!.id) { this.world.set(rx, ry, rz, blockByKey("grass_block")!.id); break; }
       }
+    }
+  }
+
+  /**
+   * Weather leaves its mark on the column a random tick lands on. While it snows on the Frostfield, snow settles on open ground,
+   * roofs and crowns, and still water skins over within two blocks of a bank. A strong light close by clears snow and opens ice
+   * again, and so, for ice lying on open water, does a clear day's sun.
+   */
+  private frostAt(x: number, y: number, z: number, tick: number, sample: number): void {
+    const id = this.world.get(x, y, z);
+    const roll = hash3(tick, x * 31 + z, sample, this.world.seed + 77);
+    if (id === SNOW_LAYER) {
+      if (this.world.blockLight(x, y, z) >= FROST_THAW_LIGHT && roll < 0.6) { this.world.set(x, y, z, AIR); this.dirtySinceSave = true; this.emit("thawed", "snow"); }
+      return;
+    }
+    if (id === ICE) {
+      const lamp = Math.max(this.world.blockLight(x, y, z), this.world.blockLight(x, y + 1, z)) >= FROST_THAW_LIGHT;
+      const wet = this.world.get(x, y - 1, z) === WATER || this.world.get(x + 1, y, z) === WATER || this.world.get(x - 1, y, z) === WATER || this.world.get(x, y, z + 1) === WATER || this.world.get(x, y, z - 1) === WATER;
+      const sun = wet && this.rain < 0.1 && this.daylight() > 0.8 && this.world.skyLight(x, y + 1, z) >= 15 && realmAt(z) !== "gloam";
+      if ((lamp && roll < 0.6) || (sun && roll < 0.15)) { this.world.set(x, y, z, WATER); this.dirtySinceSave = true; this.emit("thawed", "ice"); }
+      return;
+    }
+    if (this.rain < 0.5 || this.world.biomeAt(x, z) !== BIOME.snowy || this.world.skyLight(x, y + 1, z) < 15) return;
+    if (this.world.get(x, y + 1, z) !== AIR || this.world.blockLight(x, y + 1, z) >= FROST_THAW_LIGHT - 1) return;
+    if (id === WATER) {
+      // Ice starts from the bank and creeps out no further than two blocks from it.
+      let bank = false;
+      for (let dz = -2; dz <= 2 && !bank; dz += 1) for (let dx = -2; dx <= 2; dx += 1) { const side = this.world.definition(x + dx, y, z + dz); if (side.solid && side.id !== ICE && side.shape === "cube") { bank = true; break; } }
+      if (bank && roll < 0.4) { this.world.set(x, y, z, ICE); this.dirtySinceSave = true; this.emit("froze", "ice"); }
+      return;
+    }
+    const definition = blockById(id);
+    if (definition.solid && definition.shape === "cube" && definition.light === 0 && roll < 0.5) {
+      this.world.set(x, y + 1, z, SNOW_LAYER); this.dirtySinceSave = true; this.emit("snow-settled", "snow");
     }
   }
 

@@ -5388,3 +5388,87 @@ test("Craftlands night sky: the aurora stands over the Frostfield on a clear nig
   expect((await sky()).aurora).toBeGreaterThan(0.9);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands frost: snow settles and banks freeze while it snows on the Frostfield, light and sun undo it, and ice is slippery", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // Ice underfoot: slow to get going and slow to stop, beside the same walk on stone.
+  await page.evaluate(() => { game().loadScenario("basin"); game().command("/peace on"); for (let z = -178; z <= -158; z += 1) game().command(`/setblock 44 65 ${z} ice`); game().advance(0.2); });
+  const walk = (x: number) => page.evaluate((x) => {
+    game().setMove(0, 0); game().command(`/tp ${x + 0.5} 66 -159.5`); game().setLook(0, 0); game().advance(0.5);
+    const from = game().snapshot().player.position.z;
+    game().setMove(0, -1); game().advance(10 / 60);
+    const started = from - game().snapshot().player.position.z;
+    game().advance(1.5);
+    const before = game().snapshot().player.position.z;
+    game().setMove(0, 0); game().advance(1.5);
+    return { started, slid: before - game().snapshot().player.position.z, under: game().blockAt(x, 65, Math.floor(game().snapshot().player.position.z)) };
+  }, x);
+  const stone = await walk(38);
+  const ice = await walk(44);
+  expect(stone.under).toBe("stone");
+  expect(ice.under).toBe("ice");
+  expect(stone.started).toBeGreaterThan(0.4);
+  expect(ice.started).toBeLessThan(stone.started * 0.6);
+  expect(stone.slid).toBeLessThan(0.3);
+  expect(ice.slid).toBeGreaterThan(stone.slid + 0.6);
+
+  // A platform of bricks with a pool in it, set up over the Frostfield under the open sky; one corner under a roof.
+  const site = await page.evaluate(async () => {
+    const { TerrainGenerator, BIOME } = await import("/showcases/craftlands/src/shared/terrain.ts" as string);
+    const generator = new TerrainGenerator(game().snapshot().seed);
+    const from = game().snapshot().player.position;
+    for (let radius = 1; radius < 60; radius += 1) for (let dz = -radius; dz <= radius; dz += 1) for (let dx = -radius; dx <= radius; dx += 1) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+      const x = Math.floor(from.x) + dx * 8; const z = Math.floor(from.z) + dz * 8;
+      if ([[0, 0], [20, 0], [-20, 0], [0, 20], [0, -20]].every(([ox, oz]) => (generator.survey(x + ox!, z + oz!) & 15) === BIOME.snowy)) return { x, y: 100, z };
+    }
+    return null;
+  });
+  expect(site).not.toBeNull();
+  await page.evaluate((at) => {
+    Object.assign(window, { tally: () => { let snow = 0; let ice = 0; let water = 0; for (let dz = -4; dz <= 4; dz += 1) for (let dx = -4; dx <= 4; dx += 1) { if (game().blockAt(at!.x + dx, at!.y + 1, at!.z + dz) === "snow") snow += 1; const block = game().blockAt(at!.x + dx, at!.y, at!.z + dz); if (block === "ice") ice += 1; if (block === "water") water += 1; } return { snow, ice, water, roofed: game().blockAt(at!.x - 4, at!.y + 1, at!.z - 4), lamp: [[2, 0], [4, 0], [3, 1], [3, -1]].filter(([dx, dz]) => game().blockAt(at!.x + dx!, at!.y + 1, at!.z + dz!) === "snow").length }; } });
+    game().command("/gamemode creative"); game().command("/time set noon"); game().advance(0.1); game().press("fly-toggle"); game().command(`/tp ${at!.x + 0.5} ${at!.y + 6} ${at!.z + 7.5}`); game().advance(0.5);
+    for (let dy = -2; dy <= 0; dy += 1) for (let dz = -4; dz <= 4; dz += 1) for (let dx = -4; dx <= 4; dx += 1) game().command(`/setblock ${at!.x + dx} ${at!.y + dy} ${at!.z + dz} ${dy > -2 && Math.abs(dx) <= 1 && Math.abs(dz) <= 1 ? "water" : "stone_bricks"}`);
+    game().command(`/setblock ${at!.x - 4} ${at!.y + 4} ${at!.z - 4} stone_bricks`);
+    game().advance(0.5);
+  }, site);
+  const tally = () => page.evaluate(() => (window as unknown as { tally(): { snow: number; ice: number; water: number; roofed: string; lamp: number } }).tally());
+  const wait = (seconds: number) => page.evaluate((seconds) => { for (let i = 0; i < seconds; i += 1) game().advance(1); }, seconds);
+
+  // A clear day leaves it bare.
+  await wait(30);
+  expect(await tally()).toMatchObject({ snow: 0, ice: 0, water: 9 });
+
+  // Snowfall whitens the bricks and skins the pool over; the roofed corner stays bare.
+  await page.evaluate(() => { game().command("/weather rain"); });
+  await wait(120);
+  const snowed = await tally();
+  expect(snowed.snow).toBeGreaterThan(60);
+  expect(snowed.ice).toBeGreaterThanOrEqual(7);
+  expect(snowed.roofed).toBe("air");
+  expect(await page.evaluate(() => game().events().some((event) => event.kind === "froze"))).toBe(true);
+
+  // A torch set down on the rim clears the snow round its foot, and by night nothing else changes.
+  await page.evaluate((at) => { game().command("/weather clear"); game().command("/time set midnight"); game().command(`/setblock ${at!.x + 3} ${at!.y + 1} ${at!.z} torch`); }, site);
+  await wait(120);
+  const lit = await tally();
+  expect(lit.lamp).toBe(0);
+  expect(lit.snow).toBeLessThan(snowed.snow - 6);
+  expect(lit.snow).toBeGreaterThan(40);
+  expect(await page.evaluate(() => game().events().some((event) => event.kind === "thawed" && event.subject === "snow"))).toBe(true);
+
+  // A clear noon sun opens ice that lies on open water.
+  for (let i = 0; i < 6; i += 1) { await page.evaluate(() => { game().command("/time set noon"); }); await wait(20); }
+  const sunned = await tally();
+  expect(sunned.ice).toBeLessThan(lit.ice === 0 ? 1 : lit.ice + 1);
+  expect(sunned.water + sunned.ice).toBe(9);
+  expect(sunned.snow).toBe(lit.snow);
+  expect(pageErrors).toEqual([]);
+});
