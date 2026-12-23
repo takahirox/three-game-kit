@@ -3325,3 +3325,158 @@ test("Craftlands chutes: a chute passes things from store to store, feeds and em
   expect(kept.spilled).toBe(2);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands gloam: amber stills ringed water into a pool that leads to a realm of drifting isles and back, and falling out of that realm is waking with a start", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        const prompt = game.snapshot().prompt?.text ?? null;
+        game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false }); game.advance(0.2);
+        return prompt;
+      },
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = key === "" ? game.snapshot().hotbar.findIndex((entry) => entry === null) : game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return [
+      matchRecipe(["stone_bricks", "amber_shard", "stone_bricks", "amber_shard", null, "amber_shard", "stone_bricks", "amber_shard", "stone_bricks"], 3)?.result ?? null,
+      matchRecipe(["duskstone", "duskstone", null, "duskstone", "duskstone", null, null, null, null], 3)?.result ?? null,
+      matchRecipe(["glowbough_log", null, null, null, null, null, null, null, null], 3)?.result ?? null,
+    ];
+  });
+  expect(made).toEqual([{ key: "wellstone", count: 8 }, { key: "dusk_bricks", count: 4 }, { key: "glowbough_planks", count: 4 }]);
+
+  // Eight wellstones set into the floor round water. Amber does nothing for a broken ring; a whole one it stills.
+  const stilled = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) game().command(`/setblock ${40 + dx} 65 ${-172 + dz} ${dx === 0 && dz === 0 ? "water" : dx === 1 && dz === -1 ? "cobblestone" : "wellstone"}`);
+    game().give("amber_shard", 3); game().advance(0.1);
+    hold("amber_shard");
+    const broken = useAt([40.5, 66, -169.5], [40.5, 66, -170.5]);
+    const still = game().blockAt(40, 65, -172);
+    game().command("/setblock 41 65 -173 wellstone"); game().advance(0.1);
+    const whole = useAt([40.5, 66, -169.5], [40.5, 66, -170.5]);
+    const pool = game().blockAt(40, 65, -172);
+    const after = useAt([40.5, 66, -169.5], [40.5, 66, -170.5]);
+    return { broken, still, whole, pool, after, shards: game().inspectInventory()["amber_shard"], milestone: game().snapshot().milestones.includes("stilled") };
+  });
+  expect(stilled.broken).toBe("Ring water with eight wellstones");
+  expect(stilled.still).toBe("water");
+  expect(stilled.whole).toBe("Still the water");
+  expect(stilled.pool).toBe("stillpool");
+  expect(stilled.after).toBeNull();
+  expect(stilled.shards).toBe(2);
+  expect(stilled.milestone).toBe(true);
+
+  // The pool lasts only while its ring is whole.
+  const drained = await page.evaluate(() => {
+    game().command("/setblock 39 65 -173 air"); game().advance(0.2);
+    const gone = game().blockAt(40, 65, -172);
+    game().command("/setblock 39 65 -173 wellstone"); game().command("/setblock 40 65 -172 water"); game().advance(0.1);
+    useAt([40.5, 66, -169.5], [40.5, 66, -170.5]);
+    return { gone, drained: game().events().some((event) => event.kind === "pool-drained" && event.subject === "40,65,-172"), again: game().blockAt(40, 65, -172) };
+  });
+  expect(drained.gone).toBe("air");
+  expect(drained.drained).toBe(true);
+  expect(drained.again).toBe("stillpool");
+
+  // Standing in it, the water closes overhead; a little over a second later it opens on the Gloam, by a pool of its own on an isle raised for it.
+  const crossed = await page.evaluate(() => {
+    game().command("/tp 40.5 66.2 -171.5"); game().advance(0.6);
+    const sinking = game().snapshot().sinking;
+    const before = game().snapshot().realm;
+    game().advance(1);
+    const snapshot = game().snapshot();
+    const at = snapshot.player.position;
+    const y = Math.floor(at.y) - 1;
+    const ring: string[] = [];
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) ring.push(game().blockAt(40 + dx, y, 131072 - 172 + dz));
+    game().command("/time set 18000"); game().command("/weather rain"); game().advance(0.2);
+    const night = game().snapshot();
+    return { sinking, before, realm: snapshot.realm, biome: snapshot.biome, at: [at.x, at.y, at.z - 131072], ring, under: game().blockAt(40, y - 1, 131072 - 172), marks: snapshot.waymarks.map((mark) => mark.name), daylight: [snapshot.daylight, night.daylight], rain: night.weather.rain, events: game().events().filter((event) => event.kind === "pool-entered" || event.kind === "crossed").map((event) => [event.kind, event.subject]), milestone: snapshot.milestones.includes("crossed") };
+  });
+  expect(crossed.sinking).toBeGreaterThan(0.3);
+  expect(crossed.sinking).toBeLessThan(1);
+  expect(crossed.before).toBe("waking");
+  expect(crossed.realm).toBe("gloam");
+  expect(crossed.biome).toBe("The Gloam");
+  expect(crossed.at).toEqual([40.5, 65, -170.5]);
+  expect(crossed.ring).toEqual(["wellstone", "wellstone", "wellstone", "wellstone", "stillpool", "wellstone", "wellstone", "wellstone", "wellstone"]);
+  expect(crossed.under).toBe("duskstone");
+  expect(crossed.marks).toEqual(["Stillpool"]);
+  // The Gloam keeps one hour and has no weather, whatever the waking world is doing.
+  expect(crossed.daylight).toEqual([0.5, 0.5]);
+  expect(crossed.rain).toBe(0);
+  expect(crossed.events).toEqual([["pool-entered", "waking"], ["crossed", "gloam"]]);
+  expect(crossed.milestone).toBe(true);
+
+  // Being there is saved like being anywhere else.
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const kept = await page.evaluate(() => {
+    game().advance(0.3);
+    const snapshot = game().snapshot();
+    return { realm: snapshot.realm, pool: game().blockAt(40, 64, 131072 - 172), marks: snapshot.waymarks.map((mark) => mark.name) };
+  });
+  expect(kept).toEqual({ realm: "gloam", pool: "stillpool", marks: ["Stillpool"] });
+
+  // Off the edge there is only mist. Falling through it is waking with a start in the place that answers, sore but alive.
+  const fell = await page.evaluate(() => {
+    const health = game().snapshot().player.health;
+    const at = game().snapshot().player.position;
+    game().command(`/tp ${at.x + 12} ${at.y + 2} ${at.z}`);
+    for (let second = 0; second < 10 && game().snapshot().realm === "gloam"; second += 1) game().advance(1);
+    const snapshot = game().snapshot();
+    return { realm: snapshot.realm, phase: snapshot.phase, lost: health - snapshot.player.health, x: Math.floor(snapshot.player.position.x), z: Math.floor(snapshot.player.position.z), fell: game().events().some((event) => event.kind === "fell-out"), marks: snapshot.waymarks.map((mark) => mark.name) };
+  });
+  expect(fell).toEqual({ realm: "waking", phase: "playing", lost: 6, x: 52, z: -171, fell: true, marks: ["Camp"] });
+
+  // The pool still leads back, and the pool on the far side leads home again.
+  const returned = await page.evaluate(() => {
+    game().command("/tp 40.5 66.2 -171.5"); game().advance(1.6);
+    const there = game().snapshot().realm;
+    game().command(`/tp 40.5 64.2 ${131072 - 171.5}`); game().advance(1.6);
+    const snapshot = game().snapshot();
+    return { there, realm: snapshot.realm, at: [snapshot.player.position.x, snapshot.player.position.y, snapshot.player.position.z], crossings: game().events().filter((event) => event.kind === "crossed").map((event) => event.subject) };
+  });
+  expect(returned.there).toBe("gloam");
+  expect(returned.realm).toBe("waking");
+  expect(returned.at).toEqual([40.5, 66, -170.5]);
+  expect(returned.crossings.slice(-2)).toEqual(["gloam", "waking"]);
+
+  // The isles themselves come from the seed: turf underfoot, glowboughs in sight, and no landmark of the waking world.
+  const isles = await page.evaluate(() => {
+    game().loadScenario("gloam"); game().advance(0.5);
+    const snapshot = game().snapshot();
+    const at = snapshot.player.position;
+    const x = Math.floor(at.x); const y = Math.floor(at.y); const z = Math.floor(at.z);
+    const seen = new Set<string>();
+    for (let dx = -24; dx <= 24; dx += 1) for (let dz = -24; dz <= 24; dz += 1) for (let dy = -6; dy <= 12; dy += 1) seen.add(game().blockAt(x + dx, y + dy, z + dz));
+    return { realm: snapshot.realm, under: game().blockAt(x, y - 1, z), seen: ["duskstone", "gloam_turf", "glowbough_log", "glowbough_leaves", "wispgrass", "starbloom"].filter((key) => seen.has(key)), stray: ["stone", "grass_block", "water", "oak_log"].filter((key) => seen.has(key)), landmark: game().nearestLandmark() };
+  });
+  expect(isles.realm).toBe("gloam");
+  expect(isles.under).toBe("gloam_turf");
+  expect(isles.seen).toEqual(["duskstone", "gloam_turf", "glowbough_log", "glowbough_leaves", "wispgrass", "starbloom"]);
+  expect(isles.stray).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

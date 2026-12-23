@@ -1331,6 +1331,92 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     if (reach < 3.6) return solid(0x86582f, 0.95 + noise * 0.1);
     return planks(px, py, noise);
   },
+  // The Gloam. Duskstone: slate with the violet of the sky it hangs in.
+  [TILE.duskstone]: (px, py, noise) => rock(px, py, noise, 0x5c5876, 31),
+  // Gloam turf: a deep sea-green moss with pale tufts and a mote of light here and there.
+  [TILE.gloamTurfTop]: (px, py, noise) => {
+    const fleck = hash2(px, py, 951);
+    if (fleck > 0.985) return solid(0xd8fff0, 1);
+    if (fleck < 0.1) return wash(0x6fc7b8, px, py, noise, 952, 0.06);
+    if (hash2(px, (py + 15) % 16, 951) < 0.1) return wash(0x2c6f70, px, py, noise, 952, 0.06);
+    return wash(0x3f8f8a, px, py, noise, 952, 0.1);
+  },
+  [TILE.gloamTurfSide]: (px, py, noise) => {
+    const edge = turfEdge(px);
+    if (py < edge) return wash(py === 0 ? 0x57aaa0 : 0x3f8f8a, px, py, noise, 952, 0.08);
+    if (py === edge) return wash(0x2a5f62, px, py, noise, 952, 0.04);
+    return rock(px, py, noise, 0x5c5876, 31);
+  },
+  // Glowbough: silver bark with threads of light in its grooves, a pale heart, and leaves that shine of themselves.
+  [TILE.glowboughLog]: (px, py, noise) => hash2(px, py >> 1, 955) < 0.05 ? solid(0x7fe8d0, 0.95 + noise * 0.1) : bark(px, py, noise, 0xaeb9c6, 0x6f7a8c, true),
+  [TILE.glowboughLogTop]: (px, py, noise) => endGrain(px, py, noise, 0xd6e2e6, 0xa9bcc6, 0x8f9aaa),
+  [TILE.glowboughLeaves]: (px, py, noise) => {
+    const leaf = foliage(px, py, noise, 921);
+    if (leaf[3] === 0) return CLEAR;
+    if (hash2(px, py, 956) < 0.07) return solid(0xe8fff6, 1);
+    return solid(0x5fe0c8, 0.35 + leaf[0] / 255 * 0.7);
+  },
+  // Wellstone: dressed stone with a course of amber studs; from above, one stud in the middle of each.
+  [TILE.wellstone]: (px, py, noise) => (py === 7 || py === 8) && px % 4 < 2 ? solid(py === 7 ? 0xf2bd5a : 0xc9862a, 0.95 + noise * 0.1) : dressed(px, py, noise, 0x6f7f95),
+  [TILE.wellstoneTop]: (px, py, noise) => {
+    const reach = Math.hypot(px - 7.5, py - 7.5);
+    if (reach < 1.6) return solid(0xf2bd5a, 0.95 + noise * 0.1);
+    if (reach < 2.7) return solid(0x4a5568, 0.9 + noise * 0.1);
+    return dressed(px, py, noise, 0x6f7f95);
+  },
+  // A stillpool: water gone dark and quiet, holding another sky's stars.
+  [TILE.stillpool]: (px, py, noise) => {
+    const star = hash2(px, py, 957);
+    if (star > 0.988) return solid(0xffffff, 1);
+    if (star > 0.95) return solid(0x9fc8ff, 0.8 + noise * 0.2);
+    const drift = smooth(px, py, 958, 3);
+    return drift > 0.62 ? solid(0x2a4a7a, 0.8 + noise * 0.1) : solid(0x1a1f4a, 0.85 + drift * 0.4 + noise * 0.06);
+  },
+  // Wispgrass: thin pale blades whose tips catch the light.
+  [TILE.wispgrass]: (px, py) => {
+    const blade = blades(px, py);
+    if (blade[3] === 0) return CLEAR;
+    return blade[0] > 225 ? solid(0xe8fff6, 1) : solid(0x9fd8d0, 0.4 + blade[0] / 255 * 0.65);
+  },
+  // Starbloom: five pale petals round a bright heart, on a thin stem.
+  [TILE.starbloom]: sprite([
+    "................",
+    "................",
+    "................",
+    ".......P........",
+    "......PPP.......",
+    "...PP.PWP.PP....",
+    "...PPPWHWPPP....",
+    "....PPWHWPP.....",
+    ".....PPWPP......",
+    "....PP.G.PP.....",
+    "....P..G..P.....",
+    ".......G........",
+    "....LL.G.LL.....",
+    ".....LLGLL......",
+    ".......G........",
+    ".......G........",
+  ], { P: 0xcfe0ff, W: 0xf4f8ff, H: 0xfff2a8, G: 0x4f9a94, L: 0x6fc7b8 }, { shade: 0.04 }),
+  [TILE.duskBricks]: (px, py, noise) => bricks(px, py, noise, 0x5c5876, 0x38354c),
+  [TILE.glowboughPlanks]: (px, py, noise) => planks(px, py, noise, 0xc9d6dc, 0x8f9fae),
+  [ITEM_TILE.glowpear]: item([
+    "................",
+    "................",
+    "........S.......",
+    ".......SL.......",
+    "......GGGG......",
+    ".....GGWGGG.....",
+    ".....GWGGGG.....",
+    "....GGGGGGGG....",
+    "...GGWGGGGGGG...",
+    "...GGGGGGGGGG...",
+    "...GGGGGGGGGG...",
+    "....GGGGGGGG....",
+    ".....GGGGGG.....",
+    "................",
+    "................",
+    "................",
+  ], { S: 0x8f9aaa, L: 0x5fe0c8, G: 0x7fe8d0, W: 0xe8fff6 }),
   // A chute from above: a plank rim round an iron bowl that falls away to a dark throat.
   [TILE.chuteTop]: (px, py, noise) => {
     const edge = Math.min(px, py, 15 - px, 15 - py);

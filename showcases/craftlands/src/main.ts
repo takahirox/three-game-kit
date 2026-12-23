@@ -9,6 +9,7 @@ import { synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
 import { type GamepadControls, installGamepadControls } from "./client/gamepad.js";
 import { EFFECTS, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { SIGN_LINES, SIGN_LINE_LENGTH } from "./shared/signs.js";
+import { GLOAM_Z } from "./shared/terrain.js";
 import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
@@ -115,7 +116,8 @@ function statusLine(snapshot: CraftlandsSnapshot): string {
   if (snapshot.phase === "dead") return "The wilds claimed you";
   const p = snapshot.player.position;
   const sky = snapshot.weather.rain < 0.5 || snapshot.weather.dry ? "" : snapshot.weather.snowing ? " · snow" : " · rain";
-  return `${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)} · ${snapshot.target?.blockName ?? "—"} · ${snapshot.biome} · day ${snapshot.day}${sky}`;
+  // In the Gloam the count runs from the place that answers to the waking world's middle, so the two realms read alike.
+  return `${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z) - (snapshot.realm === "gloam" ? GLOAM_Z : 0)} · ${snapshot.target?.blockName ?? "—"} · ${snapshot.biome} · day ${snapshot.day}${sky}`;
 }
 
 // --- HUD adapter ----------------------------------------------------------------------
@@ -169,6 +171,8 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const chatForm = requireElement<HTMLFormElement>("#chat-form");
   const chatInput = requireElement<HTMLInputElement>("#chat-input");
   const saved = requireElement<HTMLElement>("#saved");
+  const veil = requireElement<HTMLElement>("#veil");
+  let veilLevel = 0;
   const continueButton = requireElement<HTMLButtonElement>('[data-hud-action="continue"]');
   const panel = requireElement<HTMLElement>("#panel");
   const panelTitle = requireElement<HTMLElement>("#panel-title");
@@ -456,6 +460,10 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       root.classList.toggle("is-low-health", snapshot.mode !== "creative" && snapshot.player.health <= 4);
       root.classList.toggle("hud-hidden", snapshot.hudHidden);
       saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
+      // The veil closes as a stillpool draws the wayfarer under, and lifts again over a moment on the far side.
+      veilLevel = snapshot.phase !== "playing" ? 0 : mode === "test" ? Math.min(1, snapshot.sinking * 1.15) : Math.max(Math.min(1, snapshot.sinking * 1.15), veilLevel - 0.04);
+      veil.hidden = veilLevel <= 0.01;
+      if (!veil.hidden) veil.style.opacity = veilLevel.toFixed(3);
       updateCompass(snapshot);
       updateChart(snapshot);
       // Tonics at work: a pill each, draining as the effect runs out.

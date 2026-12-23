@@ -7,6 +7,7 @@ export const ITEM_TILE = Object.freeze({
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
   woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124, emberStew: 125, rawFinlet: 126, cookedFinlet: 127,
+  glowpear: 314,
   hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268, trundle: 297,
 });
 
@@ -166,6 +167,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   planter("sungrain_seeds", "Sungrain Seeds", ITEM_TILE.seeds, 0xb8c46a, "sungrain_crop"),
   material("mulch", "Mulch", ITEM_TILE.mulch, 0x5b4a2e),
   food("dewberries", "Dewberries", ITEM_TILE.dewberries, 0x5a6ee0, 2, 1.6),
+  food("glowpear", "Glowpear", ITEM_TILE.glowpear, 0x7fe8d0, 3, 3.6),
   food("ember_stew", "Ember Stew", ITEM_TILE.emberStew, 0xd9822e, 7, 8.4),
   food("berry_tart", "Berry Tart", ITEM_TILE.berryTart, 0xb85a8a, 8, 9.6),
   food("apple", "Apple", ITEM_TILE.apple, 0xe23b2f, 4, 2.4),

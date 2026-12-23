@@ -119,6 +119,17 @@ export const SHUNT_ARM = 200;
 export const RELAY = 206;
 /** Contraries: eight ids laid out like relays. A contrary gives a signal exactly when it is not being given one. */
 export const CONTRARY = 214;
+/** The Gloam: the rock and turf of its drifting isles, its lit trees and flowers, and the stones and still water of the way there. */
+export const DUSKSTONE = 234;
+export const GLOAM_TURF = 235;
+export const GLOWBOUGH_LOG = 236;
+export const GLOWBOUGH_LEAVES = 237;
+export const WELLSTONE = 238;
+export const STILLPOOL = 239;
+export const WISPGRASS = 240;
+export const STARBLOOM = 241;
+export const DUSK_BRICKS = 242;
+export const GLOWBOUGH_PLANKS = 243;
 /** Chutes: five ids — one that empties straight down, then one for each side it can empty out of. */
 export const CHUTE = 229;
 /** Which way a chute empties, as a step to the next cell; null for anything else. */
@@ -162,6 +173,7 @@ export const TILE = Object.freeze({
   relay: 277, contrary: 285,
   // Track is drawn running north and south, and its bend joining north to east; the mesher turns them to suit.
   trackStraight: 293, trackBend: 294, driveTrack: 295, driveTrackLit: 296, shelfIcon: 298, chuteTop: 299, chuteSide: 300,
+  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -392,6 +404,16 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(CHIME, "chime", "Chime", { hardness: 0.8, tool: "axe", top: TILE.chimeTop, side: TILE.chimeSide, bottom: TILE.planks, color: 0xc8955a, sound: "wood" }),
   ...([[RELAY, "relay", "Relay", TILE.relay], [CONTRARY, "contrary", "Contrary", TILE.contrary]] as const).flatMap(([id, key, name, tile]) => FACING_NAME.flatMap((facing, index) => [false, true].map((lit) => block(id + index * 2 + (lit ? 1 : 0), `${key}${index === 0 ? "" : `_${facing}`}${lit ? "_lit" : ""}`, name, { solid: false, opaque: false, shape: "slab", slabHeight: 2 / 16, lightFilter: 0, hardness: 0.4, light: lit ? 4 : 0, top: tile + index * 2 + (lit ? 1 : 0), side: TILE.stone, color: 0x8f959c, item: key, facing: index as Facing, amber: "relay", lit })))),
   ...FACING_NAME.map((facing, index) => block(SHELF + index, index === 0 ? "shelf" : `shelf_${facing}`, "Shelf", { solid: false, opaque: false, shape: "shelf", lightFilter: 0, hardness: 0.6, tool: "axe", top: TILE.planks, icon: TILE.shelfIcon, color: 0xc8955a, sound: "wood", item: "shelf", facing: index as Facing })),
+  block(DUSKSTONE, "duskstone", "Duskstone", { hardness: 1.5, tool: "pickaxe", tier: 1, top: TILE.duskstone, color: 0x5c5876 }),
+  block(GLOAM_TURF, "gloam_turf", "Gloam Turf", { hardness: 0.7, tool: "shovel", top: TILE.gloamTurfTop, side: TILE.gloamTurfSide, bottom: TILE.duskstone, color: 0x4f9a94, sound: "grass" }),
+  block(GLOWBOUGH_LOG, "glowbough_log", "Glowbough Log", { hardness: 2, tool: "axe", top: TILE.glowboughLogTop, side: TILE.glowboughLog, color: 0xb9c4cf, sound: "wood" }),
+  block(GLOWBOUGH_LEAVES, "glowbough_leaves", "Glowbough Leaves", { opaque: false, hardness: 0.2, drop: null, bonus: { key: "glowpear", chance: 0.1 }, lightFilter: 1, light: 9, top: TILE.glowboughLeaves, color: 0x5fe0c8, sound: "grass" }),
+  block(WELLSTONE, "wellstone", "Wellstone", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.wellstoneTop, side: TILE.wellstone, bottom: TILE.wellstone, color: 0x6f7f95 }),
+  block(STILLPOOL, "stillpool", "Stillpool", { solid: false, opaque: false, shape: "slab", slabHeight: 14 / 16, lightFilter: 0, light: 9, hardness: 0.3, drop: null, top: TILE.stillpool, color: 0x2a2f5a, sound: "glass" }),
+  block(WISPGRASS, "wispgrass", "Wispgrass", { solid: false, opaque: false, shape: "cross", hardness: 0, drop: null, top: TILE.wispgrass, color: 0x9fd8d0, replaceable: true, sound: "grass" }),
+  block(STARBLOOM, "starbloom", "Starbloom", { solid: false, opaque: false, shape: "cross", hardness: 0, light: 8, top: TILE.starbloom, color: 0xf4f0c0, sound: "grass" }),
+  block(DUSK_BRICKS, "dusk_bricks", "Dusk Bricks", { hardness: 1.5, tool: "pickaxe", tier: 1, top: TILE.duskBricks, color: 0x5c5876 }),
+  block(GLOWBOUGH_PLANKS, "glowbough_planks", "Glowbough Planks", { hardness: 2, tool: "axe", top: TILE.glowboughPlanks, color: 0xc9d6dc, sound: "wood" }),
   block(CHUTE, "chute", "Chute", { opaque: false, shape: "chute", lightFilter: 0, hardness: 3, tool: "pickaxe", top: TILE.chuteTop, side: TILE.chuteSide, color: 0x6a707a }),
   ...FACING_NAME.map((facing, index) => block(CHUTE + 1 + index, `chute_${facing}`, "Chute", { opaque: false, shape: "chute", lightFilter: 0, hardness: 3, tool: "pickaxe", top: TILE.chuteTop, side: TILE.chuteSide, color: 0x6a707a, item: "chute", facing: index as Facing })),
   block(TRACK, "track", "Track", { solid: false, opaque: false, shape: "track", lightFilter: 0, hardness: 0.7, tool: "pickaxe", top: TILE.trackStraight, side: TILE.trackBend, color: 0x8b6a3e, sound: "wood" }),

@@ -92,6 +92,12 @@ const PALETTE = Object.freeze({
   underwater: new THREE.Color(0x0e5a78), torch: new THREE.Color(1.08, 0.82, 0.52),
 });
 
+/** The Gloam's one hour: indigo overhead, sea-green mist at the horizon, and a cool moon for a lamp. */
+const GLOAM = Object.freeze({
+  zenith: new THREE.Color(0x1a1a4c), horizon: new THREE.Color(0x4d8794), glow: new THREE.Color(0.1, 0.24, 0.26),
+  moon: new THREE.Color(0.26, 0.34, 0.46), ambient: new THREE.Color(0.36, 0.42, 0.56),
+});
+
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
@@ -1213,7 +1219,9 @@ class Renderer implements CraftlandsRenderer {
     this.renderer.info.reset();
     const snapshot = this.snapshot;
     if (snapshot !== null) {
-      const theta = (snapshot.timeOfDay - 0.25) * Math.PI * 2;
+      // The Gloam has no sun: its sky holds one unchanging hour, a moon well up over a horizon of mist.
+      const gloam = snapshot.realm === "gloam";
+      const theta = gloam ? -Math.PI * 0.82 : (snapshot.timeOfDay - 0.25) * Math.PI * 2;
       const sunHeight = Math.sin(theta);
       // The sun's path leans south so east, west, north and south faces all shade differently through the day.
       this.sunPosition.set(Math.cos(theta), sunHeight, 0.36).normalize();
@@ -1246,8 +1254,17 @@ class Renderer implements CraftlandsRenderer {
       this.shadowFade = smoothstep(0.04, 0.2, Math.abs(sunHeight)) * (sunHeight >= 0 ? 1 : 0.6);
       light.ambientColor.value.copy(PALETTE.ambientNight).lerp(PALETTE.ambientDay, day);
       light.ambientColor.value.r += dusk * day * 0.06;
+      if (gloam) {
+        sky.zenithColor.value.copy(GLOAM.zenith);
+        sky.horizonColor.value.copy(GLOAM.horizon);
+        sky.glowColor.value.copy(GLOAM.glow);
+        light.sunColor.value.copy(GLOAM.moon);
+        light.ambientColor.value.copy(GLOAM.ambient);
+        // The moon is too soft a lamp to throw shadows worth drawing.
+        this.shadowFade = 0;
+      }
       // A shower greys the sky, hides the sun and pulls the fog in; over the dunes it only clouds over.
-      const overcast = snapshot.weather.rain * (snapshot.weather.dry ? 0.4 : 1);
+      const overcast = gloam ? 0 : snapshot.weather.rain * (snapshot.weather.dry ? 0.4 : 1);
       this.overcast = overcast;
       if (overcast > 0) {
         const storm = this.storm.copy(PALETTE.stormNight).lerp(PALETTE.stormDay, day);
@@ -1259,7 +1276,7 @@ class Renderer implements CraftlandsRenderer {
         light.ambientColor.value.multiplyScalar(1 + 0.3 * overcast);
         this.shadowFade *= 1 - overcast;
       }
-      light.fogNear.value = underwater ? 1 : this.renderDistance * CHUNK * (0.62 - 0.4 * overcast);
+      light.fogNear.value = underwater ? 1 : this.renderDistance * CHUNK * (gloam ? 0.4 : 0.62 - 0.4 * overcast);
       light.fogFar.value = underwater ? 18 : this.renderDistance * CHUNK * (1.0 - 0.2 * overcast);
       light.fogDarken.value = caveDark;
       light.time.value = snapshot.time % 1000;
@@ -1269,13 +1286,15 @@ class Renderer implements CraftlandsRenderer {
       (this.skyMaterial.uniforms["moonDir"]!.value as THREE.Vector3).copy(this.sunPosition).negate();
       (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).setRGB(1, 0.72 + 0.25 * smoothstep(0, 0.4, sunHeight), 0.42 + 0.43 * smoothstep(0, 0.4, sunHeight));
       (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).lerp(sky.zenithColor.value, overcast);
-      this.starOpacity = (1 - day) * 0.95 * (1 - overcast);
+      // With nothing under the Gloam's isles to hide it, the set sun would show through the mist below.
+      if (gloam) (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).setRGB(0, 0, 0);
+      this.starOpacity = gloam ? 0.95 : (1 - day) * 0.95 * (1 - overcast);
       this.skyMaterial.uniforms["starOpacity"]!.value = underwater ? 0 : this.starOpacity;
       this.skyMaterial.uniforms["skyDarken"]!.value = caveDark;
       (this.scene.background as THREE.Color).copy(sky.horizonColor.value).multiplyScalar(caveDark);
       this.skyDome.position.set(eye.x, eye.y, eye.z);
 
-      this.clouds.visible = caveDark > 0.3 && !underwater;
+      this.clouds.visible = caveDark > 0.3 && !underwater && !gloam;
       this.clouds.position.set(eye.x, CLOUD_HEIGHT, eye.z);
       (this.cloudMaterial.uniforms["cloudLight"]!.value as THREE.Color).copy(PALETTE.cloudNight).lerp(PALETTE.cloudDay, day).lerp(PALETTE.cloudDusk, dusk * day * 0.8);
       (this.cloudMaterial.uniforms["cloudShade"]!.value as THREE.Color).copy(PALETTE.cloudShadeNight).lerp(PALETTE.cloudShadeDay, day).lerp(PALETTE.cloudShadeDusk, dusk * day * 0.7);

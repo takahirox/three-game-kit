@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { CHIME, CHUTE, CONTRARY, COOKFIRE, GLOWLAMP_LIT, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
+import { CHIME, CHUTE, CONTRARY, COOKFIRE, DUSKSTONE, GLOAM_TURF, GLOWLAMP_LIT, STILLPOOL, WELLSTONE, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
@@ -38,7 +38,7 @@ import {
   AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, formatClock, xpForLevel,
   type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
 } from "./shared/state.js";
-import { BIOME, BIOME_NAMES, CHUNK, HEIGHT, SEA_LEVEL, stampTree, treeKindFor } from "./shared/terrain.js";
+import { BIOME, BIOME_NAMES, CHUNK, GLOAM_Z, HEIGHT, SEA_LEVEL, realmAt, stampTree, treeKindFor, type Realm } from "./shared/terrain.js";
 import { World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { HAMLET_SIGN } from "./shared/structures.js";
@@ -94,6 +94,8 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
+  { id: "stilled", title: "Still Water", description: "Ring water with eight wellstones and quiet it with amber", item: "*stilled", icon: "wellstone" },
+  { id: "crossed", title: "The Other Shore", description: "Sink through a stillpool into the Gloam", item: "*crossed", icon: "gloam_turf" },
   { id: "chute", title: "Hands Free", description: "Let a chute carry something into a chest or a furnace", item: "*chute", icon: "chute" },
   { id: "shelf", title: "Pride of Place", description: "Stand something on a shelf", item: "*shelved", icon: "shelf" },
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
@@ -205,8 +207,11 @@ export const RELAY_WAITS: readonly number[] = Object.freeze([12, 24, 48, 96]);
 /** Doors, gates and hatches all swing open and shut, by hand or on an amber signal. */
 const swings = (definition: BlockDefinition): boolean => definition.shape === "door" || definition.shape === "gate" || definition.shape === "hatch";
 /** Trunks hold leaves up: foliage further than this many steps through other foliage from any log withers. */
-const LOGS: ReadonlySet<number> = new Set(["oak_log", "birch_log", "pine_log"].map((key) => blockByKey(key)!.id));
-const FOLIAGE: ReadonlySet<number> = new Set(["oak_leaves", "birch_leaves", "pine_leaves"].map((key) => blockByKey(key)!.id));
+const LOGS: ReadonlySet<number> = new Set(["oak_log", "birch_log", "pine_log", "glowbough_log"].map((key) => blockByKey(key)!.id));
+const FOLIAGE: ReadonlySet<number> = new Set(["oak_leaves", "birch_leaves", "pine_leaves", "glowbough_leaves"].map((key) => blockByKey(key)!.id));
+/** How long a stillpool takes to draw the wayfarer under, in ticks, and how bright the Gloam's unending dusk counts as daylight. */
+const STILLPOOL_TICKS = 70;
+const GLOAM_DAYLIGHT = 0.5;
 const LEAF_REACH = 5;
 /** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
 const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "dead_bush"].map((key) => blockByKey(key)?.id ?? -1).filter((id) => id >= 0)]);
@@ -299,6 +304,7 @@ type SaveShape = Readonly<{
   readonly weather?: SaveValue;
   readonly armor?: SaveValue;
   readonly lastFall?: SaveValue;
+  readonly wayBack?: SaveValue;
   readonly skiffs?: SaveValue;
   readonly trundles?: SaveValue;
   readonly kegs?: SaveValue;
@@ -436,6 +442,8 @@ class Game implements CraftlandsGame {
   private readonly discovered = new Set<string>();
   /** Where the wayfarer last fell in survival, until they walk back to it. */
   private lastFall: Vec3 | null = null;
+  /** The stillpool in the Gloam the wayfarer last came or went by: the way home from there. */
+  private wayBack: Vec3 | null = null;
   private waymarks: readonly Waymark[] = Object.freeze([]);
   private waymarkTick = -1;
   private hasSave = false;
@@ -587,6 +595,7 @@ class Game implements CraftlandsGame {
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
+      wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
       timeTicks: this.timeTicks,
       weather: { kind: this.weatherKind, timer: this.weatherTimer, index: this.weatherIndex },
       playTicks: this.playTicks,
@@ -726,6 +735,8 @@ class Game implements CraftlandsGame {
     if (Array.isArray(data.unlocked)) for (const id of data.unlocked) if (typeof id === "string") this.unlocked.add(id);
     this.discovered.clear();
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
+    const back = data.wayBack;
+    this.wayBack = Array.isArray(back) && back.length === 3 && back.every((value) => typeof value === "number" && Number.isFinite(value)) ? vec3(back[0] as number, back[1] as number, back[2] as number) : null;
     const fall = data.lastFall;
     this.lastFall = Array.isArray(fall) && fall.length === 3 && fall.every((value) => typeof value === "number" && Number.isFinite(value)) ? vec3(fall[0] as number, fall[1] as number, fall[2] as number) : null;
     this.waymarkTick = -1;
@@ -792,6 +803,8 @@ class Game implements CraftlandsGame {
     this.unlocked.clear();
     this.discovered.clear();
     this.lastFall = null;
+    this.wayBack = null;
+    this.poolTicks = 0;
     this.waymarkTick = -1;
     this.toast = null;
     this.timeTicks = Math.round(START_TIME * DAY_TICKS);
@@ -1031,6 +1044,7 @@ class Game implements CraftlandsGame {
     this.stepOrbs();
     this.stepFurnaces();
     this.stepChutes(tick);
+    this.stepStillpool();
     this.stepPlates(tick);
     this.stepRelays(tick);
     this.stepBlocks(tick);
@@ -1492,7 +1506,9 @@ class Game implements CraftlandsGame {
     }
     if (player.grounded || onLadder) player.fallStart = player.position.y;
     player.velocity = vec3(vx, vy, vz);
-    if (player.position.y < -12) this.hurt(100, "void", 0);
+    // Under the Gloam's lowest rock there is only mist: whoever falls that far falls out of it.
+    if (realmAt(player.position.z) === "gloam") { if (player.position.y < 2.5 && this.phase === "playing") this.fallOut(); }
+    else if (player.position.y < -12) this.hurt(100, "void", 0);
     // Cactus contact.
     const hx = Math.floor(player.position.x);
     const hz = Math.floor(player.position.z);
@@ -1863,6 +1879,8 @@ class Game implements CraftlandsGame {
     this.player.hunger = Math.min(TUNING.maximumHunger, this.player.hunger + item.food.hunger);
     this.player.saturation = Math.min(this.player.hunger, this.player.saturation + item.food.saturation);
     this.stats.eaten += 1;
+    // A glowpear lends its light to the eyes for a little while.
+    if (item.key === "glowpear") this.effects.set("brightsight", Math.max(this.effects.get("brightsight") ?? 0, 1200));
     this.emit("ate", item.key, item.food.hunger);
     this.renderer?.emitDebris(vec3(this.player.position.x, this.player.position.y + 1.3, this.player.position.z), item.color, 10, this.tick);
   }
@@ -2078,6 +2096,7 @@ class Game implements CraftlandsGame {
         if (blockId === CRAFTING_TABLE) { this.openScreen("crafting"); this.emit("use", "crafting_table"); return; }
         if (blockId === WHETSTONE) { this.hone(target, tick); return; }
         if (blockId === WAKE_IDOL && item?.key === "amber_shard") { this.rouse(target.x, target.y, target.z, tick); return; }
+        if (blockId === WELLSTONE && item?.key === "amber_shard" && this.stillWater(target.x, target.y, target.z, tick)) return;
         // A spark from flint, or a torch's flame, lights a sporekeg's fuse.
         if (blockId === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) { this.swing = 1; this.prime(target.x, target.y, target.z, KEG_FUSE_TICKS); return; }
         if (blockId === BED) { this.trySleep(target); return; }
@@ -2218,12 +2237,14 @@ class Game implements CraftlandsGame {
   private rainsOn(x: number, y: number, z: number): boolean {
     if (this.rain < 0.5) return false;
     const biome = this.world.biomeAt(x, z);
-    return biome !== BIOME.desert && biome !== BIOME.snowy && this.world.skyLight(x, y + 1, z) >= 15;
+    return biome !== BIOME.desert && biome !== BIOME.snowy && biome !== BIOME.gloam && this.world.skyLight(x, y + 1, z) >= 15;
   }
 
   private trySleep(target: TargetSnapshot): void {
     const timeOfDay = this.timeTicks / DAY_TICKS;
     const night = timeOfDay > 0.72 || timeOfDay < 0.22;
+    // There is no night to sleep through in the Gloam, and no waking there after a fall.
+    if (realmAt(target.z) === "gloam") { this.chat("There is no rest to be had in the Gloam"); this.emit("bed", "gloam"); return; }
     this.spawn = vec3(target.x + 0.5, target.y + 1, target.z + 0.5);
     this.waymarkTick = -1;
     this.dirtySinceSave = true;
@@ -2241,6 +2262,8 @@ class Game implements CraftlandsGame {
     const eye = this.eyePosition();
     const x = Math.floor(eye.x); const y = Math.floor(eye.y); const z = Math.floor(eye.z);
     const biome = this.world.biomeAt(x, z);
+    // No rain falls in the Gloam.
+    if (biome === BIOME.gloam) return Object.freeze({ kind: "clear" as const, rain: 0, exposed: this.world.skyLight(x, y, z) >= 12, snowing: false, dry: true });
     return Object.freeze({ kind: this.weatherKind, rain: this.rain, exposed: this.world.skyLight(x, y, z) >= 12, snowing: biome === BIOME.snowy, dry: biome === BIOME.desert });
   }
 
@@ -2746,6 +2769,13 @@ class Game implements CraftlandsGame {
       }
       if (item?.key === "mulch" && (block.shape === "crop" && block.stage < 3 || block.id === DEWBERRY_BUSH || block.key === "sapling" || block.id === GRASS && this.world.get(target!.x, target!.y + 1, target!.z) === AIR)) return say("Spread mulch");
       if (block.id === WAKE_IDOL) return say(item?.key === "amber_shard" ? "Feed it amber" : "It hungers for amber");
+      if (block.id === WELLSTONE && item?.key === "amber_shard") {
+        if (this.wellMiddle(target!.x, target!.y, target!.z) !== null) return say("Still the water");
+        // A stone already ringing a stillpool has nothing more to ask for.
+        let stilled = false;
+        for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) if (this.world.get(target!.x + dx, target!.y, target!.z + dz) === STILLPOOL) stilled = true;
+        if (!stilled) return say("Ring water with eight wellstones");
+      }
       if (block.id === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) return say("Light the fuse");
       if (block.id === WHETSTONE) {
         if (item === undefined || item.tool === null || slot === null) return say("Hold a tool or armour to hone it");
@@ -3073,6 +3103,8 @@ class Game implements CraftlandsGame {
   }
 
   private daylight(): number {
+    // The Gloam keeps its own unending dusk, whatever the hour in the waking world.
+    if (realmAt(this.player.position.z) === "gloam") return GLOAM_DAYLIGHT;
     const theta = (this.timeTicks / DAY_TICKS - 0.25) * Math.PI * 2;
     const sunHeight = Math.sin(theta);
     const t = Math.max(0, Math.min(1, (sunHeight + 0.14) / 0.38));
@@ -3116,11 +3148,13 @@ class Game implements CraftlandsGame {
     if (this.waymarkTick >= 0 && this.tick - this.waymarkTick < 20) return this.waymarks;
     this.waymarkTick = this.tick;
     const position = this.player.position;
-    const marks: Waymark[] = [{ id: "camp", kind: "camp", name: "Camp", icon: "bed", x: this.spawn.x, z: this.spawn.z }];
+    // Each realm shows its own marks: in the Gloam, camp gives way to the pool that leads home.
+    const gloam = realmAt(position.z) === "gloam";
+    const marks: Waymark[] = !gloam ? [{ id: "camp", kind: "camp", name: "Camp", icon: "bed", x: this.spawn.x, z: this.spawn.z }] : this.wayBack === null ? [] : [{ id: "pool", kind: "camp", name: "Stillpool", icon: "wellstone", x: this.wayBack.x + 0.5, z: this.wayBack.z + 0.5 }];
     if (this.lastFall !== null && this.phase === "playing" && Math.hypot(this.lastFall.x - position.x, this.lastFall.z - position.z) < 3 && Math.abs(this.lastFall.y - position.y) < 6) { this.lastFall = null; this.dirtySinceSave = true; }
-    if (this.lastFall !== null) marks.push({ id: "fall", kind: "fall", name: "Where you fell", icon: "", x: this.lastFall.x, z: this.lastFall.z });
+    if (this.lastFall !== null && (realmAt(this.lastFall.z) === "gloam") === gloam) marks.push({ id: "fall", kind: "fall", name: "Where you fell", icon: "", x: this.lastFall.x, z: this.lastFall.z });
     const found: { mark: Waymark; distance: number }[] = [];
-    for (const key of this.discovered) {
+    for (const key of gloam ? [] : this.discovered) {
       const [cellX, cellZ] = key.split(",").map(Number);
       const structure = Number.isSafeInteger(cellX) && Number.isSafeInteger(cellZ) ? this.world.generator.structureInCell(cellX!, cellZ!) : null;
       if (structure === null) continue;
@@ -3285,6 +3319,8 @@ class Game implements CraftlandsGame {
       // A change touching amberwork leaves its network to settle; so does one where a thread could step up or down to it.
       if (!amber) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (this.world.definition(ox + dx, oy + 1, oz + dz).amber === "thread" || this.world.definition(ox + dx, oy - 1, oz + dz).amber === "thread") { amber = true; break; }
       if (amber) this.amberDirty.set(`${ox},${oy},${oz}`, [ox, oy, oz]);
+      // A stillpool lasts only as long as its ring is whole.
+      for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) if (this.world.get(ox + dx, oy, oz + dz) === STILLPOOL && !this.ringed(ox + dx, oy, oz + dz)) { this.world.set(ox + dx, oy, oz + dz, AIR); this.emit("pool-drained", `${ox + dx},${oy},${oz + dz}`); }
     }
     // Random ticks: a few loaded columns near the player each tick.
     for (let sample = 0; sample < 3; sample += 1) {
@@ -3423,6 +3459,124 @@ class Game implements CraftlandsGame {
       if (lit && blockId === FURNACE) { this.world.set(x, y, z, FURNACE_LIT); this.world.blockEntities.set(key, state); }
       else if (!lit && blockId === FURNACE_LIT) { this.world.set(x, y, z, FURNACE); this.world.blockEntities.set(key, state); }
     }
+  }
+
+  // --- The Gloam: stillpools, and the way between the realms ---------------------------------------------
+
+  /** How long the wayfarer has stood in a stillpool. */
+  private poolTicks = 0;
+
+  /** Whether eight wellstones ring a cell. */
+  private ringed(x: number, y: number, z: number): boolean {
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) if ((dx !== 0 || dz !== 0) && this.world.get(x + dx, y, z + dz) !== WELLSTONE) return false;
+    return true;
+  }
+
+  /** The water a wellstone helps to ring, if the ring round it is whole. */
+  private wellMiddle(x: number, y: number, z: number): { readonly x: number; readonly z: number } | null {
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) {
+      if (dx === 0 && dz === 0) continue;
+      const middle = this.world.definition(x + dx, y, z + dz);
+      if (middle.fluid === "water" && middle.level === 0 && this.ringed(x + dx, y, z + dz)) return { x: x + dx, z: z + dz };
+    }
+    return null;
+  }
+
+  /** Amber touched to a whole ring quiets the water in it into a stillpool. */
+  private stillWater(x: number, y: number, z: number, tick: number): boolean {
+    const middle = this.wellMiddle(x, y, z);
+    if (middle === null) return false;
+    this.world.set(middle.x, y, middle.z, STILLPOOL);
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.swing = 1; this.dirtySinceSave = true;
+    this.pendingObtained.add("*stilled");
+    this.renderer?.emitDebris(vec3(middle.x + 0.5, y + 1, middle.z + 0.5), 0x8fd6ff, 24, tick);
+    this.emit("pool-stilled", `${middle.x},${y},${middle.z}`);
+    return true;
+  }
+
+  /** Standing in a stillpool, the wayfarer is drawn under and comes up in the other realm. */
+  private stepStillpool(): void {
+    const at = this.player.position;
+    const x = Math.floor(at.x); const y = Math.floor(at.y + 0.2); const z = Math.floor(at.z);
+    if (this.phase !== "playing" || this.world.get(x, y, z) !== STILLPOOL) { this.poolTicks = 0; return; }
+    this.poolTicks += 1;
+    if (this.poolTicks === 1) this.emit("pool-entered", realmAt(z));
+    if (this.poolTicks < STILLPOOL_TICKS) return;
+    this.poolTicks = 0;
+    const to: Realm = realmAt(z) === "waking" ? "gloam" : "waking";
+    const tz = z + (to === "gloam" ? GLOAM_Z : -GLOAM_Z);
+    const pool = this.poolNear(x, tz) ?? this.raisePool(x, tz, to);
+    // Come up standing on the ring, on whichever stone has room overhead.
+    const spots = [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const;
+    const [sx, sz] = spots.find(([dx, dz]) => !this.world.definition(pool.x + dx, pool.y + 1, pool.z + dz).solid && !this.world.definition(pool.x + dx, pool.y + 2, pool.z + dz).solid) ?? spots[0];
+    this.land(vec3(pool.x + sx + 0.5, pool.y + 1, pool.z + sz + 0.5));
+    this.wayBack = to === "gloam" ? vec3(pool.x, pool.y, pool.z) : vec3(x, y, z);
+    this.pendingObtained.add("*crossed");
+    this.chat(to === "gloam" ? "Still water closes over you, and opens on the Gloam" : "The water lets you up into the waking world");
+    this.emit("crossed", to);
+  }
+
+  /** Sets the wayfarer down somewhere else, on their own feet and at rest. */
+  private land(position: Vec3): void {
+    this.riding = null; this.mounted = null; this.aboard = null;
+    this.bobber = null;
+    this.player.position = position;
+    this.player.velocity = vec3(0, 0, 0);
+    this.player.fallStart = position.y;
+    this.waymarkTick = -1;
+    this.dirtySinceSave = true;
+  }
+
+  /** The stillpool nearest a column, within a few blocks of it; loads the ground there first. */
+  private poolNear(x: number, z: number): { readonly x: number; readonly y: number; readonly z: number } | null {
+    this.loadChunksAround(vec3(x + 0.5, 64, z + 0.5), Math.min(3, this.simulationDistance), Number.POSITIVE_INFINITY);
+    let best: { x: number; y: number; z: number } | null = null;
+    let nearest = Infinity;
+    for (let dx = -8; dx <= 8; dx += 1) for (let dz = -8; dz <= 8; dz += 1) {
+      const reach = dx * dx + dz * dz;
+      if (reach >= nearest) continue;
+      for (let y = this.world.heightAt(x + dx, z + dz); y > 0; y -= 1) if (this.world.get(x + dx, y, z + dz) === STILLPOOL) { best = { x: x + dx, y, z: z + dz }; nearest = reach; break; }
+    }
+    return best;
+  }
+
+  /** Where no pool answers the one just entered, the crossing makes one: a ring set into the ground there, or into a small isle of its own over open air. */
+  private raisePool(x: number, z: number, realm: Realm): { readonly x: number; readonly y: number; readonly z: number } {
+    let y = -1;
+    // The ground, not the canopy over it.
+    for (let top = HEIGHT - 6; top > 0; top -= 1) { const definition = this.world.definition(x, top, z); if (definition.solid && !LOGS.has(definition.id) && !FOLIAGE.has(definition.id)) { y = top; break; } }
+    // Over open water the ring floats at the surface.
+    while (y >= 0 && y < HEIGHT - 6 && this.world.definition(x, y + 1, z).fluid !== null) y += 1;
+    const rock = realm === "gloam" ? DUSKSTONE : STONE;
+    if (y < 6) {
+      y = 64;
+      for (let dx = -3; dx <= 3; dx += 1) for (let dz = -3; dz <= 3; dz += 1) {
+        const reach = dx * dx + dz * dz;
+        if (reach > 10) continue;
+        for (let fill = y - (reach <= 2 ? 3 : reach <= 5 ? 2 : 1); fill <= y; fill += 1) this.world.set(x + dx, fill, z + dz, fill === y && realm === "gloam" ? GLOAM_TURF : rock);
+      }
+    }
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) {
+      if (!this.world.definition(x + dx, y - 1, z + dz).solid) this.world.set(x + dx, y - 1, z + dz, rock);
+      for (let up = 1; up <= 3; up += 1) if (this.world.get(x + dx, y + up, z + dz) !== AIR) this.world.set(x + dx, y + up, z + dz, AIR);
+      if (dx !== 0 || dz !== 0) this.world.set(x + dx, y, z + dz, WELLSTONE);
+    }
+    this.world.set(x, y, z, STILLPOOL);
+    return { x, y, z };
+  }
+
+  /** Falling out of the bottom of the Gloam is waking with a start: back in the waking world at the place that answers, and sore. */
+  private fallOut(): void {
+    const x = Math.floor(this.player.position.x);
+    const z = Math.floor(this.player.position.z) - GLOAM_Z;
+    const pool = this.poolNear(x, z);
+    let y = pool === null ? this.world.topSolid(x, z) + 1 : pool.y + 1;
+    while (pool === null && y < HEIGHT - 2 && this.world.definition(x, y, z).fluid !== null) y += 1;
+    this.land(pool === null ? vec3(x + 0.5, y, z + 0.5) : vec3(pool.x + 0.5, y, pool.z + 1.5));
+    this.chat("You fall out of the Gloam, and wake with a start");
+    this.emit("fell-out", "gloam");
+    this.hurt(6, "fall");
   }
 
   // --- Chutes: one thing every beat, out of whatever stands above and into whatever the spout meets ------
@@ -4043,6 +4197,8 @@ class Game implements CraftlandsGame {
       stats: Object.freeze({ mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, minedByKey: Object.freeze({ ...this.stats.minedByKey }) }),
       chatLog: Object.freeze([...this.chatLog]),
       biome: BIOME_NAMES[this.world.biomeAt(Math.floor(player.position.x), Math.floor(player.position.z))] ?? "Meadow",
+      realm: realmAt(player.position.z),
+      sinking: this.poolTicks / STILLPOOL_TICKS,
       explosions: Object.freeze([...this.explosions]),
       milestones: Object.freeze([...this.unlocked]),
       toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item, label: this.toast.label }),
@@ -4217,6 +4373,23 @@ class Game implements CraftlandsGame {
         player.position = vec3(ox + 0.5, ground + 1, oz + 0.5);
         player.yaw = 0; player.pitch = 0;
         this.give("bucket", 1); this.give("water_bucket", 1); this.give("lava_bucket", 1);
+        break;
+      }
+      case "gloam": {
+        // Stand on the isle of the Gloam nearest the place that answers to spawn, a few steps in from its rim.
+        const ox = Math.floor(this.spawn.x); const oz = Math.floor(this.spawn.z) + GLOAM_Z;
+        const firm = (x: number, z: number): boolean => [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]].every(([dx, dz]) => this.world.generator.column(x + dx!, z + dz!).height >= 0);
+        let found: readonly [number, number] = [ox, oz];
+        search: for (let ring = 0; ring <= 80; ring += 1) for (let dx = -ring; dx <= ring; dx += 1) for (let dz = -ring; dz <= ring; dz += 1) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring || !firm(ox + dx * 4, oz + dz * 4)) continue;
+          found = [ox + dx * 4, oz + dz * 4];
+          break search;
+        }
+        this.loadChunksAround(vec3(found[0] + 0.5, 64, found[1] + 0.5), this.simulationDistance, Number.POSITIVE_INFINITY);
+        // Open turf, not the crown of a glowbough.
+        let [x, z] = found;
+        for (let step = 0; step < 12 && this.world.topSolid(x, z) !== this.world.generator.column(x, z).height; step += 1) x += 1;
+        player.position = vec3(x + 0.5, this.world.topSolid(x, z) + 1, z + 0.5);
         break;
       }
       case "landmark": case "tower": case "camp": case "shrine": case "hut": case "stones": case "plot": case "hamlet": case "delving": {

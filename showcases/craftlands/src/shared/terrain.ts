@@ -3,7 +3,7 @@
  * (seed, x, z) so any runtime — browser or a future authoritative server — generates identical chunks.
  */
 import {
-  AIR, AMBER_ORE, BASALT, RUSHES, RUSH_STALK, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
+  AIR, AMBER_ORE, BASALT, DUSKSTONE, GLOAM_TURF, GLOWBOUGH_LEAVES, GLOWBOUGH_LOG, STARBLOOM, WISPGRASS, RUSHES, RUSH_STALK, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
 } from "./blocks.js";
 import { fbm2, hash2, hash3, valueNoise3 } from "./noise.js";
 import { STRUCTURE_CELL, planStructure, stampStructure, structureCovers, structureLoot, type LootStack, type Structure, type StructureKind } from "./structures.js";
@@ -14,15 +14,47 @@ export const SEA_LEVEL = 62;
 export const LAVA_LEVEL = 10;
 export const CHUNK_VOLUME = CHUNK * HEIGHT * CHUNK;
 
-export const BIOME = Object.freeze({ ocean: 0, beach: 1, plains: 2, forest: 3, birchForest: 4, desert: 5, snowy: 6, mountains: 7, river: 8 });
+export const BIOME = Object.freeze({ ocean: 0, beach: 1, plains: 2, forest: 3, birchForest: 4, desert: 5, snowy: 6, mountains: 7, river: 8, gloam: 9 });
 export type BiomeId = (typeof BIOME)[keyof typeof BIOME];
-export const BIOME_NAMES: readonly string[] = Object.freeze(["Ocean", "Shore", "Meadow", "Deepwood", "Amber Grove", "Dunes", "Frostfield", "Highlands", "River"]);
+export const BIOME_NAMES: readonly string[] = Object.freeze(["Ocean", "Shore", "Meadow", "Deepwood", "Amber Grove", "Dunes", "Frostfield", "Highlands", "River", "The Gloam"]);
 
 /** Grass / foliage tint per biome as packed RGB. */
-export const BIOME_GRASS: readonly number[] = Object.freeze([0x74c78a, 0x9bd06a, 0x9bd05a, 0x4aa871, 0xc4c45a, 0xd0c268, 0xa9dcc4, 0x7fbf95, 0x74c78a]);
-export const BIOME_FOLIAGE: readonly number[] = Object.freeze([0x5cb879, 0x7cc05a, 0x6fc04a, 0x2f9468, 0x9ab84a, 0xb9b04a, 0x7fc4ae, 0x5fae84, 0x5cb879]);
+export const BIOME_GRASS: readonly number[] = Object.freeze([0x74c78a, 0x9bd06a, 0x9bd05a, 0x4aa871, 0xc4c45a, 0xd0c268, 0xa9dcc4, 0x7fbf95, 0x74c78a, 0x8fd6c8]);
+export const BIOME_FOLIAGE: readonly number[] = Object.freeze([0x5cb879, 0x7cc05a, 0x6fc04a, 0x2f9468, 0x9ab84a, 0xb9b04a, 0x7fc4ae, 0x5fae84, 0x5cb879, 0x5fe0c8]);
 
-export type TreeKind = "oak" | "birch" | "pine";
+export type TreeKind = "oak" | "birch" | "pine" | "glow";
+
+/**
+ * The Gloam is a second realm laid in the same world, far to the south: the column that answers to a
+ * column of the waking world is `GLOAM_Z` further along z. Nothing joins the two but stillpools.
+ */
+export const GLOAM_Z = 131072;
+/** How far north of that line the Gloam's own sky still reaches. */
+const GLOAM_REACH = 32768;
+export type Realm = "waking" | "gloam";
+export function realmAt(z: number): Realm { return z >= GLOAM_Z - GLOAM_REACH ? "gloam" : "waking"; }
+
+interface Isle { readonly top: number; readonly bottom: number; readonly inland: number; }
+
+/**
+ * One of the Gloam's two decks of drifting isles at a column: where its turf lies, how far down its rock
+ * hangs, and how far in from the rim the column stands (0 at the edge, 1 well inland). Null over open air.
+ */
+function gloamIsle(seed: number, x: number, z: number, deck: 0 | 1): Isle | null {
+  const salt = seed + 700 + deck * 37;
+  const scale = deck === 0 ? 0.0105 : 0.015;
+  const mask = fbm2(x * scale + 310 * deck, z * scale - 170 * deck, salt, 4);
+  const shore = deck === 0 ? 0.555 : 0.6;
+  if (mask <= shore) return null;
+  const inland = Math.min(1, (mask - shore) * 11);
+  const lift = (fbm2(x * 0.0045 + 9, z * 0.0045 - 9, salt + 1, 2) - 0.5) * 22;
+  const rise = (fbm2(x * 0.035, z * 0.035, salt + 2, 3) - 0.5) * 12 * inland;
+  const top = Math.round((deck === 0 ? 56 : 88) + lift + rise);
+  // The underside tapers from a thin rim to a deep keel, with a spur of rock hanging here and there.
+  const spur = hash2(x, z, salt + 4) < 0.05 ? 2 + hash2(x, z, salt + 5) * 5 : 0;
+  const hang = 2 + Math.pow(inland, 0.65) * (9 + fbm2(x * 0.06, z * 0.06, salt + 3, 2) * 24) + spur * inland;
+  return { top, bottom: Math.max(3, top - Math.round(hang)), inland };
+}
 
 function treeDensity(biome: BiomeId): number {
   return biome === BIOME.forest ? 0.055 : biome === BIOME.birchForest ? 0.05 : biome === BIOME.plains ? 0.004 : biome === BIOME.snowy ? 0.022 : biome === BIOME.mountains ? 0.012 : 0;
@@ -40,8 +72,8 @@ export function treeKindFor(biome: BiomeId, roll: number): TreeKind {
  * air. Broadleaf trees carry a rounded crown; frostpines taper in alternating skirts to a single tip.
  */
 export function stampTree(kind: TreeKind, trunk: number, salt: number, x: number, ground: number, z: number, put: (x: number, y: number, z: number, id: number, onlyAir: boolean) => unknown): void {
-  const log = kind === "birch" ? BIRCH_LOG : kind === "pine" ? PINE_LOG : LOG;
-  const leaves = kind === "birch" ? BIRCH_LEAVES : kind === "pine" ? PINE_LEAVES : LEAVES;
+  const log = kind === "birch" ? BIRCH_LOG : kind === "pine" ? PINE_LOG : kind === "glow" ? GLOWBOUGH_LOG : LOG;
+  const leaves = kind === "birch" ? BIRCH_LEAVES : kind === "pine" ? PINE_LEAVES : kind === "glow" ? GLOWBOUGH_LEAVES : LEAVES;
   for (let y = 1; y <= trunk; y += 1) put(x, ground + y, z, log, false);
   if (kind === "pine") {
     for (let dy = 3; dy <= trunk; dy += 1) {
@@ -69,6 +101,13 @@ export function stampTree(kind: TreeKind, trunk: number, salt: number, x: number
     }
   }
   put(x, ground + trunk + 1, z, leaves, true);
+  // A glowbough weeps: strands of leaf hang from the rim of its crown.
+  if (kind === "glow") for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) {
+    if (Math.max(Math.abs(dx), Math.abs(dz)) !== 2 || Math.abs(dx) === Math.abs(dz)) continue;
+    const roll = hash3(x + dx, 77, z + dz, salt);
+    if (roll >= 0.45) continue;
+    for (let drop = 1; drop <= 1 + Math.floor(roll * 5); drop += 1) put(x + dx, ground + trunk - 2 - drop, z + dz, leaves, true);
+  }
 }
 
 export interface ColumnInfo { readonly height: number; readonly biome: BiomeId; }
@@ -93,6 +132,8 @@ export class TerrainGenerator {
     const key = `${cellX},${cellZ}`;
     const cached = this.structures.get(key);
     if (cached !== undefined) return cached;
+    // The waking world's landmarks stay in the waking world.
+    if (realmAt((cellZ + 0.5) * STRUCTURE_CELL) === "gloam") { this.structures.set(key, null); return null; }
     const structure = planStructure(this.seed, cellX, cellZ, (x, z) => this.column(x, z), SEA_LEVEL, HEIGHT);
     this.structures.set(key, structure);
     return structure;
@@ -132,6 +173,13 @@ export class TerrainGenerator {
     if (cached !== undefined) return cached;
     if (this.columns.size > 200_000) this.columns.clear();
     const seed = this.seed;
+    if (realmAt(z) === "gloam") {
+      // The height of a Gloam column is its topmost turf; over open air there is none.
+      const isle = gloamIsle(seed, x, z, 1) ?? gloamIsle(seed, x, z, 0);
+      const gloam = Object.freeze({ height: isle?.top ?? -1, biome: BIOME.gloam as BiomeId });
+      this.columns.set(key, gloam);
+      return gloam;
+    }
     const continental = fbm2(x * 0.0035 + 1000, z * 0.0035 + 1000, seed, 4);          // 0 ocean … 1 inland
     const erosion = fbm2(x * 0.006 + 500, z * 0.006 - 500, seed + 11, 3);              // flat … rugged
     const ridges = fbm2(x * 0.02, z * 0.02, seed + 23, 4);
@@ -165,6 +213,7 @@ export class TerrainGenerator {
     const seed = this.seed;
     const x0 = cx * CHUNK;
     const z0 = cz * CHUNK;
+    if (realmAt(z0) === "gloam") { this.generateGloam(cx, cz, blocks, biomes); return; }
     for (let lz = 0; lz < CHUNK; lz += 1) for (let lx = 0; lx < CHUNK; lx += 1) {
       const x = x0 + lx;
       const z = z0 + lz;
@@ -201,6 +250,52 @@ export class TerrainGenerator {
     this.placeOres(cx, cz, blocks);
     this.growEmbercaps(cx, cz, blocks, biomes);
     this.decorate(cx, cz, blocks);
+  }
+
+  /** A chunk of the Gloam: two decks of duskstone isles turfed where they meet the air, glowboughs, wispgrass and starbloom. */
+  private generateGloam(cx: number, cz: number, blocks: Uint8Array, biomes: Uint8Array): void {
+    const seed = this.seed;
+    const x0 = cx * CHUNK;
+    const z0 = cz * CHUNK;
+    for (let lz = 0; lz < CHUNK; lz += 1) for (let lx = 0; lx < CHUNK; lx += 1) {
+      const x = x0 + lx;
+      const z = z0 + lz;
+      biomes[lz * CHUNK + lx] = BIOME.gloam;
+      const isles = [gloamIsle(seed, x, z, 0), gloamIsle(seed, x, z, 1)];
+      for (const isle of isles) if (isle !== null) for (let y = isle.bottom; y <= isle.top; y += 1) blocks[chunkIndex(lx, y, lz)] = DUSKSTONE;
+      for (const isle of isles) {
+        if (isle === null || blocks[chunkIndex(lx, isle.top + 1, lz)] !== AIR) continue;
+        blocks[chunkIndex(lx, isle.top, lz)] = GLOAM_TURF;
+        const roll = hash2(x, z, seed + 741 + isle.top);
+        if (roll < 0.15) blocks[chunkIndex(lx, isle.top + 1, lz)] = WISPGRASS;
+        else if (roll < 0.158 || (roll < 0.3 && fbm2(x * 0.09, z * 0.09, seed + 742, 2) > 0.66)) blocks[chunkIndex(lx, isle.top + 1, lz)] = STARBLOOM;
+      }
+    }
+    const put = (x: number, y: number, z: number, id: number, onlyAir: boolean): void => {
+      const lx = x - x0;
+      const lz = z - z0;
+      if (lx < 0 || lz < 0 || lx >= CHUNK || lz >= CHUNK || y < 0 || y >= HEIGHT) return;
+      const index = chunkIndex(lx, y, lz);
+      if (onlyAir ? blocks[index] !== AIR : blocks[index] === DUSKSTONE || blocks[index] === GLOAM_TURF) return;
+      blocks[index] = id;
+    };
+    for (let z = z0 - 3; z < z0 + CHUNK + 3; z += 1) for (let x = x0 - 3; x < x0 + CHUNK + 3; x += 1) {
+      const trunk = this.glowboughAt(x, z);
+      if (trunk > 0) stampTree("glow", trunk, seed + 733, x, this.column(x, z).height, z, (px, py, pz, id, onlyAir) => { put(px, py, pz, id, onlyAir); return true; });
+    }
+  }
+
+  /** The trunk height of the glowbough rooted on a Gloam column, or 0 where none stands. */
+  private glowboughAt(x: number, z: number): number {
+    const sown = (tx: number, tz: number): boolean => hash2(tx, tz, this.seed + 731) < 0.014 && this.column(tx, tz).height >= 0;
+    if (!sown(x, z)) return 0;
+    const { height } = this.column(x, z);
+    if (height + 12 >= HEIGHT) return 0;
+    const isle = gloamIsle(this.seed, x, z, 1) ?? gloamIsle(this.seed, x, z, 0);
+    if (isle === null || isle.inland < 0.35) return 0;
+    // Keep crowns apart: the first of two close neighbours stands, the other gives way.
+    for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 0; dz += 1) if ((dz < 0 || dx < 0) && sown(x + dx, z + dz)) return 0;
+    return 5 + Math.floor(hash2(x, z, this.seed + 732) * 3);
   }
 
   /** Embercaps: small glowing mushrooms that gather in patches on the floors of deep caves. */

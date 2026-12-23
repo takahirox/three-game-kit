@@ -11,7 +11,7 @@ export type Action =
   | "select-1" | "select-2" | "select-3" | "select-4" | "select-5" | "select-6" | "select-7" | "select-8" | "select-9"
   | "next-slot" | "previous-slot" | "drop" | "inventory" | "escape" | "start" | "continue" | "respawn" | "save" | "quit" | "toggle-perspective" | "toggle-debug" | "toggle-hud" | "chat" | "fly-toggle";
 export type WeatherKind = "clear" | "rain";
-export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs" | "homestead" | "basin" | "landmark" | "tower" | "camp" | "shrine" | "hut" | "hamlet" | "delving" | "stones" | "plot";
+export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs" | "homestead" | "basin" | "landmark" | "tower" | "camp" | "shrine" | "hut" | "hamlet" | "delving" | "gloam" | "stones" | "plot";
 
 export interface HeldInput { readonly attack: boolean; readonly use: boolean; readonly sprint: boolean; readonly sneak: boolean; readonly jump: boolean; }
 export interface MoveInput { readonly x: number; readonly z: number; }
@@ -163,6 +163,9 @@ export interface CraftlandsSnapshot {
   readonly stats: Readonly<{ readonly mined: number; readonly placed: number; readonly crafted: number; readonly kills: number; readonly minedByKey: Readonly<Record<string, number>> }>;
   readonly chatLog: readonly string[];
   readonly biome: string;
+  /** Which realm the wayfarer is in, and how far a stillpool has drawn them under (0 to 1) on the way to the other. */
+  readonly realm: "waking" | "gloam";
+  readonly sinking: number;
   readonly explosions: readonly Vec3[];
   readonly milestones: readonly string[];
   readonly toast: Readonly<{ readonly title: string; readonly description: string; readonly item: string; readonly label: string }> | null;
