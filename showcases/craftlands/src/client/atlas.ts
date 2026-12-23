@@ -35,12 +35,6 @@ function speckle(base: number, noise: number, amount: number, alpha = 255): Pixe
   return solid(base, 1 - amount / 2 + noise * amount, alpha);
 }
 
-/** Grayscale luminance tile for biome tinting in the mesher. */
-function gray(luminance: number, noise: number, amount: number, alpha = 255): Pixel {
-  const value = Math.max(0, Math.min(255, luminance * (1 - amount / 2 + noise * amount) * 255));
-  return [value, value, value, alpha];
-}
-
 /** Tileable Worley cells: nearest / second-nearest jittered centre distances and the winning cell id. */
 function worley(px: number, py: number, seed: number, cells: number): Readonly<{ d1: number; d2: number; id: number }> {
   const size = TILE_SIZE / cells;
@@ -60,97 +54,258 @@ function worley(px: number, py: number, seed: number, cells: number): Readonly<{
   return { d1, d2, id };
 }
 
-// --- Procedural block surfaces ------------------------------------------------------------
+// --- Painted block surfaces ------------------------------------------------------------------
+//
+// Craftlands tiles are painted, not speckled: each surface is a flat colour washed with a soft
+// low-frequency blotch, then finished with a few deliberate marks (a lit edge, a seam, a ripple).
 
-function stone(px: number, py: number, noise: number, base = 0x7d7d7d): Pixel {
-  const crack = hash2(px, py, 901) < 0.07 ? 0.78 : 1;
-  const patch = hash2(Math.floor(px / 4), Math.floor(py / 4), 902) < 0.5 ? 0.94 : 1.04;
-  return speckle(base, noise * patch, 0.22 * crack + (1 - crack));
+/** Alpha value marking opaque pixels that must ignore the biome tint (soil under turf). */
+export const UNTINTED_ALPHA = 250;
+
+/** Tileable smooth value noise across the 16 px tile with `cells` lattice points per side. */
+function smooth(px: number, py: number, seed: number, cells: number): number {
+  const size = TILE_SIZE / cells;
+  const fx = px / size;
+  const fy = py / size;
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const sx = tx * tx * (3 - 2 * tx);
+  const sy = ty * ty * (3 - 2 * ty);
+  const at = (x: number, y: number): number => hash2(((x % cells) + cells) % cells, ((y % cells) + cells) % cells, seed);
+  const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
+  const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+  return top + (bottom - top) * sy;
 }
 
-function cobble(px: number, py: number, noise: number, base = 0x7a7a7a, mortar = 0x4b4b4b, seed = 11): Pixel {
+/** Flat colour with a soft blotch (`depth`) and a whisper of grain. */
+function wash(hex: number, px: number, py: number, noise: number, seed: number, depth = 0.1, grain = 0.04, alpha = 255): Pixel {
+  const blotch = smooth(px, py, seed, 4) - 0.5;
+  return solid(hex, 1 + blotch * depth * 2 + (noise - 0.5) * grain, alpha);
+}
+
+/** Grayscale wash for tinted tiles. */
+function washGray(level: number, px: number, py: number, noise: number, seed: number, depth = 0.1, alpha = 255): Pixel {
+  const value = Math.max(0, Math.min(255, level * (1 + (smooth(px, py, seed, 4) - 0.5) * depth * 2 + (noise - 0.5) * 0.04) * 255));
+  return [value, value, value, alpha];
+}
+
+/** Terracotta earth: soft blotches, dark flecks and the odd pale pebble. */
+function soil(px: number, py: number, noise: number, alpha = 255): Pixel {
+  const fleck = hash2(px, py, 901);
+  if (fleck < 0.045) return solid(0x7a4632, 1, alpha);
+  if (fleck > 0.968) return solid(0xc08a66, 1, alpha);
+  return wash(0x9c5e44, px, py, noise, 902, 0.09, 0.05, alpha);
+}
+
+/** Meadow turf seen from above: a soft wash with small two-pixel tufts. */
+function turfTop(px: number, py: number, noise: number): Pixel {
+  if (hash2(px, py, 907) < 0.1) return washGray(0.98, px, py, noise, 903, 0.06);
+  if (hash2(px, (py + 15) % 16, 907) < 0.1) return washGray(0.74, px, py, noise, 903, 0.06);
+  return washGray(0.86, px, py, noise, 903, 0.1);
+}
+
+/** Depth of the scalloped turf edge hanging over a block side at column `px`. */
+function turfEdge(px: number): number {
+  return 3 + Math.round(Math.sin((px + 1) * Math.PI / 4) * 1.2 + (hash2(px, 0, 908) < 0.25 ? 1 : 0));
+}
+
+function turfSide(px: number, py: number, noise: number): Pixel {
+  const edge = turfEdge(px);
+  if (py < edge) return washGray(py === 0 ? 0.95 : 0.84, px, py, noise, 903, 0.08);
+  if (py === edge) return washGray(0.64, px, py, noise, 903, 0.04);
+  return soil(px, py, noise, UNTINTED_ALPHA);
+}
+
+/** Slate: broad flat facets, each with a lit upper edge and a shadowed seam. */
+function rock(px: number, py: number, noise: number, base = 0x78818f, seed = 11): Pixel {
+  const cell = worley(px, py, seed, 3);
+  if (cell.d2 - cell.d1 < 0.7) return solid(base, 0.72 + noise * 0.04);
+  const shade = 0.9 + hash2(cell.id, 7, seed) * 0.2;
+  const above = worley(px, (py + 15) % 16, seed, 3);
+  if (above.id !== cell.id || above.d2 - above.d1 < 0.7) return solid(base, shade + 0.1);
+  return solid(base, shade + (noise - 0.5) * 0.04);
+}
+
+/** River cobbles: rounded stones in three hues, lighter toward each crown. */
+function cobble(px: number, py: number, noise: number, seed = 13, mortar = 0x3f4450): Pixel {
   const cell = worley(px, py, seed, 4);
-  if (cell.d2 - cell.d1 < 0.9) return speckle(mortar, noise, 0.2);
-  const shade = 0.84 + hash2(cell.id, 7, seed) * 0.28 - Math.min(0.12, cell.d1 * 0.03);
-  return speckle(base, noise * shade + (1 - shade) * 0.5, 0.18);
+  if (cell.d2 - cell.d1 < 0.9) return solid(mortar, 0.95 + noise * 0.1);
+  const pick = hash2(cell.id, 3, seed);
+  const hue = pick < 0.4 ? 0x858e9c : pick < 0.75 ? 0x6c7584 : 0x938c86;
+  return solid(hue, 1.1 - Math.min(0.24, cell.d1 * 0.07) + (noise - 0.5) * 0.04);
 }
 
-function planks(px: number, py: number, noise: number, base = 0xa8845a, seam = 0x5f4527): Pixel {
+/** Honey boards: four planks per tile with a lit top row, a dark seam, staggered joints and pegs. */
+function planks(px: number, py: number, noise: number, base = 0xc8955a, seam = 0x86582f): Pixel {
   const board = Math.floor(py / 4);
-  if (py % 4 === 3) return speckle(seam, noise, 0.16);
-  const shift = (board * 5) % 16;
-  const along = (px + shift) % 16;
-  if (along === 0) return speckle(seam, noise, 0.18);
-  if (along === 2 && py % 4 === 1) return speckle(0x4a3418, noise, 0.1);
-  const grain = hash2(along, board, 903) < 0.12 ? 0.9 : 1;
-  return speckle(base, noise, 0.14 * grain + (1 - grain));
+  const row = py % 4;
+  const along = (px + board * 6) % 16;
+  if (row === 3) return solid(seam, 0.95 + noise * 0.1);
+  if (along === 0) return solid(seam, 1.05 + noise * 0.1);
+  if ((along === 2 || along === 14) && row === 1) return solid(seam, 0.8);
+  const grain = hash2(Math.floor((px + board * 3) / 3), board, 904) < 0.3 && row === 1 ? 0.93 : 1;
+  return solid(base, (row === 0 ? 1.08 : 1) * grain + (noise - 0.5) * 0.04);
 }
 
-function logSide(px: number, py: number, noise: number, base = 0x6b5030, line = 0x4a341c): Pixel {
-  const column = hash2(px, 0, 904);
-  const wobble = hash2(px, Math.floor(py / 3), 905) < 0.2;
-  if (px % 4 === 0 || (px % 4 === 2 && wobble)) return speckle(line, noise, 0.2);
-  return speckle(base, noise, 0.18 + column * 0.1);
+/** Bark: wandering vertical ridges with a lit flank, plus one knot. */
+function bark(px: number, py: number, noise: number, base = 0x6e4a33, groove = 0x47301f, knot = true): Pixel {
+  if (knot) {
+    const radius = Math.hypot(px - 10.5, py - 6.5);
+    if (radius < 1.2) return solid(groove, 0.85);
+    if (radius < 2.3) return solid(base, 1.12);
+  }
+  const column = (px + Math.round(Math.sin(py * 0.8 + Math.floor(px / 4) * 2.1) * 0.7) + 16) % 4;
+  if (column === 0) return solid(groove, 0.95 + noise * 0.08);
+  return solid(base, (column === 1 ? 1.1 : column === 3 ? 0.92 : 1) + (noise - 0.5) * 0.04);
 }
 
-function logTop(px: number, py: number, noise: number, light = 0xb08a55, dark = 0x8a6a3c, bark = 0x5a3e22): Pixel {
-  const radius = Math.hypot(px - 7.5, py - 7.5);
-  if (radius > 6.6) return speckle(bark, noise, 0.2);
-  return speckle(Math.floor(radius) % 2 === 0 ? light : dark, noise, 0.14);
+/** End grain: growth rings around a dark heart, wrapped in bark, with one drying crack. */
+function endGrain(px: number, py: number, noise: number, light = 0xd3a468, dark = 0xb07f47, rim = 0x6e4a33): Pixel {
+  const dx = px - 7.5;
+  const dy = py - 7.5;
+  const radius = Math.hypot(dx, dy);
+  if (radius > 7.2 || Math.max(Math.abs(dx), Math.abs(dy)) > 6.6) return solid(rim, 0.95 + noise * 0.1);
+  if (radius < 1) return solid(dark, 0.8);
+  if (Math.abs(dy) < 0.6 && dx > 1 && dx < 5.5) return solid(dark, 0.86);
+  return solid(Math.floor(radius * 0.9) % 2 === 0 ? light : dark, 1 + (noise - 0.5) * 0.04);
 }
 
-function bricks(px: number, py: number, noise: number, brick = 0x976654, mortar = 0xb9a999): Pixel {
-  const row = Math.floor(py / 4);
-  const shifted = (px + (row % 2) * 4) % 8;
-  if (py % 4 === 3 || shifted === 7) return speckle(mortar, noise, 0.14);
-  return speckle(brick, noise, 0.2);
-}
-
-function stoneBricks(px: number, py: number, noise: number): Pixel {
-  if (px % 8 === 7 || py % 8 === 7) return speckle(0x4c4c4c, noise, 0.16);
-  const edge = px % 8 === 0 || py % 8 === 0 ? 1.08 : 1;
-  return speckle(0x7a7a7a, noise * edge, 0.16);
-}
-
-function leavesTile(px: number, py: number, noise: number, seed: number): Pixel {
-  if (hash2(px, py, seed) < 0.22) return CLEAR;
-  const cluster = hash2(Math.floor(px / 2), Math.floor(py / 2), seed + 1) < 0.35 ? 0.72 : 1;
-  return gray(0.82 * cluster, noise, 0.36);
+/** Leaf clumps: rounded blobs with a lit upper-left side and see-through gaps between them. */
+function foliage(px: number, py: number, noise: number, seed: number): Pixel {
+  const cell = worley(px, py, seed, 4);
+  if (cell.d1 > 2.55 && hash2(cell.id, 1, seed) < 0.75) return CLEAR;
+  const lit = worley((px + 1) % 16, (py + 1) % 16, seed, 4);
+  const shade = lit.id === cell.id && lit.d1 < cell.d1 ? 0.96 : 0.74;
+  const rim = cell.d1 > 2.1 ? 0.84 : 1;
+  const value = Math.max(0, Math.min(255, (shade * rim + (hash2(cell.id, 2, seed) - 0.5) * 0.1 + (noise - 0.5) * 0.04) * 255));
+  return [value, value, value, 255];
 }
 
 function glass(px: number, py: number): Pixel {
-  if (px === 0 || py === 0 || px === 15 || py === 15) return [226, 240, 250, 255];
-  const diagonal = px + py;
-  if ((diagonal === 7 || diagonal === 8) && px > 2 && py > 1) return [250, 253, 255, 150];
-  if (diagonal === 12 && px > 6) return [250, 253, 255, 110];
-  return [205, 235, 250, 40];
+  const edge = px === 0 || py === 0 || px === 15 || py === 15;
+  const corner = (px === 0 || px === 15) && (py === 0 || py === 15);
+  if (corner) return [150, 190, 196, 255];
+  if (edge) return [205, 236, 238, 255];
+  if (px === 1 || py === 1) return [236, 250, 250, 120];
+  if ((px + py === 8 && px > 2 && px < 6) || (px + py === 10 && px > 3 && px < 6)) return [255, 255, 255, 190];
+  return [190, 232, 236, 36];
 }
 
+/** Lagoon water: turquoise with drifting crest lines. */
 function water(px: number, py: number, noise: number): Pixel {
-  const ripple = Math.sin((px + py * 2) * 0.8) > 0.6 ? 1.16 : 1;
-  return solid(0x3f76e4, (0.9 + noise * 0.2) * ripple, 170);
+  const crest = Math.sin(py * 1.18 + Math.sin(px * 0.39) * 1.6) > 0.86;
+  return solid(0x2a9fc0, (crest ? 1.22 : 0.96) + (smooth(px, py, 931, 4) - 0.5) * 0.12 + (noise - 0.5) * 0.03, 176);
 }
 
+/** Lava: dark crust plates floating on bright seams. */
 function lava(px: number, py: number, noise: number): Pixel {
-  const vein = hash2(Math.floor(px / 2), Math.floor(py / 2), 906);
-  if (vein > 0.62) return speckle(0xffd24a, noise, 0.16);
-  if (vein > 0.5) return speckle(0xf29a2e, noise, 0.16);
-  return speckle(0xd96a1c, noise, 0.26);
+  const cell = worley(px, py, 906, 4);
+  const edge = cell.d2 - cell.d1;
+  if (edge < 0.6) return solid(0xffe27a, 0.96 + noise * 0.08);
+  if (edge < 1.3) return solid(0xff9a2e, 0.96 + noise * 0.08);
+  return solid(hash2(cell.id, 4, 906) < 0.4 ? 0xd9541c : 0xb83c14, 0.94 + noise * 0.12);
 }
 
 function gravel(px: number, py: number, noise: number): Pixel {
-  const cell = worley(px, py, 17, 8);
+  const cell = worley(px, py, 17, 6);
+  if (cell.d2 - cell.d1 < 0.5) return solid(0x4a4f5a, 0.95 + noise * 0.1);
   const pick = hash2(cell.id, 3, 17);
-  const base = pick < 0.35 ? 0x8f8b88 : pick < 0.6 ? 0x6e6a67 : pick < 0.8 ? 0x9b8f80 : 0x7a6f66;
-  if (cell.d2 - cell.d1 < 0.5) return speckle(0x555250, noise, 0.14);
-  return speckle(base, noise, 0.18);
+  const hue = pick < 0.35 ? 0x8f97a3 : pick < 0.6 ? 0x6e7682 : pick < 0.82 ? 0xa39a8c : 0x7d756c;
+  return solid(hue, 1.06 - Math.min(0.16, cell.d1 * 0.08) + (noise - 0.5) * 0.04);
 }
 
-function glowstone(px: number, py: number, noise: number): Pixel {
+/** Dune sand: warm peach combed into shallow ripples, with a few glints. */
+function sand(px: number, py: number, noise: number): Pixel {
+  if (hash2(px, py, 921) > 0.975) return solid(0xfff3d0);
+  const ripple = Math.sin((py + px * 0.35) * 1.18 + Math.sin(px * 0.39) * 1.3);
+  return wash(ripple > 0.8 ? 0xd9b97e : 0xe8cf9a, px, py, noise, 922, 0.05, 0.04);
+}
+
+/** Sandstone face: strata of uneven thickness. */
+function strata(px: number, py: number, noise: number): Pixel {
+  const bands = [0, 0, 1, 2, 2, 2, 3, 0, 0, 1, 1, 2, 3, 3, 0, 1] as const;
+  const band = bands[py] ?? 0;
+  const hue = band === 0 ? 0xdcb982 : band === 1 ? 0xcfa76e : band === 2 ? 0xe6c894 : 0xb98f5c;
+  return solid(hue, 1 + (smooth(px, py, 923, 4) - 0.5) * 0.08 + (noise - 0.5) * 0.04);
+}
+
+/** Kiln bricks: eight-by-four courses, each brick with its own tone and a lit top row. */
+function bricks(px: number, py: number, noise: number, brick = 0xb5583c, mortar = 0xe2d2bc): Pixel {
+  const course = Math.floor(py / 4);
+  const shifted = (px + (course % 2) * 4) % 8;
+  if (py % 4 === 3 || shifted === 7) return solid(mortar, 0.95 + noise * 0.08);
+  const tone = 0.9 + hash2(Math.floor((px + (course % 2) * 4) / 8), course, 924) * 0.2;
+  return solid(brick, tone * (py % 4 === 0 ? 1.1 : 1) + (noise - 0.5) * 0.04);
+}
+
+/** Dressed slate blocks with a bevel: lit top and left, shadowed bottom and right. */
+function dressed(px: number, py: number, noise: number, base = 0x7d8695): Pixel {
+  const x = px % 8;
+  const y = py % 8;
+  if (x === 7 || y === 7) return solid(base, 0.6 + noise * 0.04);
+  const bevel = x === 0 || y === 0 ? 1.14 : x === 6 || y === 6 ? 0.88 : 1;
+  return solid(base, bevel * (0.96 + hash2(Math.floor(px / 8), Math.floor(py / 8), 925) * 0.1) + (noise - 0.5) * 0.04);
+}
+
+function obsidian(px: number, py: number, noise: number): Pixel {
+  const streak = (px + py * 2) % 9;
+  if (streak === 0 && hash2(Math.floor(px / 3), Math.floor(py / 3), 912) < 0.6) return solid(0x6a54a8, 0.95 + noise * 0.1);
+  return wash(streak < 3 ? 0x1e1730 : 0x130f20, px, py, noise, 926, 0.12, 0.06);
+}
+
+function snow(px: number, py: number, noise: number): Pixel {
+  if (hash2(px, py, 927) > 0.972) return solid(0xffffff);
+  return wash(smooth(px, py, 928, 3) > 0.6 ? 0xdfeafb : 0xf3f8ff, px, py, noise, 929, 0.03, 0.02);
+}
+
+function ice(px: number, py: number, noise: number): Pixel {
+  const fracture = (px * 2 + py) % 13 === 0 || (px - py * 2 + 32) % 17 === 0;
+  if (fracture) return solid(0xe9fbff, 1, 215);
+  return wash(0x9fdcec, px, py, noise, 930, 0.06, 0.03, 200);
+}
+
+/** Knitted wool: rows of small V stitches. */
+function knit(px: number, py: number, noise: number, base = 0xefe7d6): Pixel {
+  const stitch = (px + (py % 4 < 2 ? 0 : 2)) % 4;
+  const row = py % 2;
+  return solid(base, ((row === 0 && stitch === 0) || (row === 1 && stitch === 1) ? 0.86 : 1) + (noise - 0.5) * 0.04);
+}
+
+/** Ribbed cactus flank with paired spines. */
+function cactusSide(px: number, py: number, noise: number): Pixel {
+  const rib = px % 4;
+  if (rib === 0) return solid(0x2f6a3e, 0.95 + noise * 0.1);
+  if (rib === 2 && py % 4 === 1) return solid(0xf2ead0);
+  return solid(0x4f9a5a, (rib === 1 ? 1.1 : 1) + (noise - 0.5) * 0.04);
+}
+
+/** Lumen block: amber crystal shards that glow brightest at their hearts. */
+function lumen(px: number, py: number, noise: number): Pixel {
   const cell = worley(px, py, 19, 4);
-  const bright = hash2(cell.id, 5, 19) < 0.45;
-  if (cell.d2 - cell.d1 < 0.8) return speckle(0xb98d47, noise, 0.14);
-  return speckle(bright ? 0xffe9a8 : 0xf9d17a, noise, 0.14);
+  if (cell.d2 - cell.d1 < 0.7) return solid(0xa8621e, 0.95 + noise * 0.1);
+  if (cell.d1 < 1.1) return solid(0xfff6c8);
+  return solid(hash2(cell.id, 5, 19) < 0.5 ? 0xffcf5a : 0xf7a93a, 1 + (noise - 0.5) * 0.05);
+}
+
+type OreCut = "gem" | "nugget" | "chunk";
+
+/** Ore: slate studded with three clusters, cut as rhombic gems, round nuggets or blocky chunks. */
+function ore(px: number, py: number, noise: number, color: number, seed: number, cut: OreCut): Pixel {
+  for (let cluster = 0; cluster < 4; cluster += 1) {
+    const cx = 2 + Math.floor(hash2(cluster, 0, seed) * 12);
+    const cy = 2 + Math.floor(hash2(cluster, 1, seed) * 12);
+    const size = 1.4 + hash2(cluster, 2, seed) * 1.2;
+    const dx = px - cx;
+    const dy = py - cy;
+    const distance = cut === "gem" ? Math.abs(dx) + Math.abs(dy) : cut === "nugget" ? Math.hypot(dx, dy) : Math.max(Math.abs(dx), Math.abs(dy) * 1.3);
+    if (distance > size + 1) continue;
+    if (distance > size) return solid(0x4a505c, 0.95 + noise * 0.1);
+    if (dx <= 0 && dy <= 0 && distance > size - 1.1) return solid(color, 1.25);
+    return solid(color, 0.92 + (noise - 0.5) * 0.06 + (dx + dy > 0 ? -0.12 : 0));
+  }
+  return rock(px, py, noise);
 }
 
 function cracks(stage: number): Painter {
@@ -168,7 +323,26 @@ function cracks(stage: number): Painter {
       y = Math.max(0, Math.min(15, y));
     }
   }
-  return (px, py) => (mask[py * TILE_SIZE + px] === 1 ? [10, 10, 10, 200] : CLEAR);
+  return (px, py) => {
+    if (mask[py * TILE_SIZE + px] === 1) return [18, 14, 20, 215];
+    // A pale lip under each crack makes the fracture read on dark and light blocks alike.
+    if (py > 0 && mask[(py - 1) * TILE_SIZE + px] === 1) return [255, 244, 224, 70];
+    return CLEAR;
+  };
+}
+
+/** Curved grass blades fanned from the base of the tile, lighter toward their tips (grayscale, tinted). */
+function blades(px: number, py: number): Pixel {
+  const specs: readonly (readonly [base: number, height: number, lean: number])[] = [[3, 9, -2.5], [5, 13, 1.5], [7, 11, -1], [9, 14, 0.6], [11, 10, 2.4], [13, 8, -1.6], [8, 6, 3]];
+  const up = 15 - py;
+  for (const [base, height, lean] of specs) {
+    if (up >= height) continue;
+    const t = up / height;
+    if (Math.round(base + lean * t * t) !== px) continue;
+    const value = Math.round((0.62 + t * 0.36) * 255);
+    return [value, value, value, 255];
+  }
+  return CLEAR;
 }
 
 // --- Sprites ------------------------------------------------------------------------------------
@@ -376,233 +550,203 @@ function tool(type: "pickaxe" | "axe" | "shovel" | "sword", material: keyof type
 
 // --- Block-level sprites ------------------------------------------------------------------
 
-const TORCH = sprite([
-  "................",
-  "................",
-  "................",
-  ".......FF.......",
-  ".......YY.......",
-  ".......YY.......",
-  ".......OO.......",
-  ".......SS.......",
-  ".......SS.......",
-  ".......SS.......",
-  ".......SS.......",
-  ".......SS.......",
-  ".......SS.......",
-  ".......SS.......",
-  ".......SS.......",
-  ".......SS.......",
-], { F: 0xfff1a8, Y: 0xffd83b, O: 0xf28a1c, S: 0x6b4a2b }, { shade: 0.08 });
-
-const TALL_GRASS = sprite([
-  "................",
-  "................",
-  "......b.........",
-  "..b...b.....b...",
-  "..b..bb..b..b...",
-  "...b.b..bb.b....",
-  "...b.b..b..b....",
-  "....bb.bb..b....",
-  "....bb.b..b.....",
-  "....b.bb.b......",
-  ".....bbb.b......",
-  ".....bb.b.......",
-  ".....bbbb.......",
-  "......bb........",
-  "......bb........",
-  "......bb........",
-], { b: 0xd0d0d0 }, { shade: 0.3 });
+/** Torch: only columns 7–8 are sampled by the mesher's slim box; the flame around them shows in the inventory icon. */
+function torchTile(px: number, py: number): Pixel {
+  const core = px === 7 || px === 8;
+  if (py <= 5) {
+    const dx = Math.abs(px - 7.5);
+    const reach = py === 0 ? -1 : py === 1 ? 0.6 : py === 2 ? 1.6 : py === 3 ? 2.6 : py === 4 ? 2.6 : 1.6;
+    if (dx > reach) return CLEAR;
+    if (core) return py <= 2 ? [255, 246, 190, 255] : [255, 196, 84, 255];
+    return [255, 132, 44, 255];
+  }
+  if (!core) return CLEAR;
+  if (py === 6) return [58, 40, 30, 255];
+  return py % 3 === 0 ? [122, 86, 50, 255] : [150, 108, 64, 255];
+}
 
 const DANDELION = sprite([
   "................",
   "................",
   "................",
-  "......YY........",
-  ".....YYYY.......",
-  ".....YYYY.......",
-  "......YY........",
-  ".......G........",
-  ".......G........",
-  "......GG........",
-  ".......G........",
-  ".......G........",
-  "......GG........",
-  ".......G........",
   "................",
-  "................",
-], { Y: 0xffec4f, G: 0x4a8a2c });
+  "......YYYY......",
+  ".....YYOOYY.....",
+  ".....YOOOOY.....",
+  ".....YYOOYY.....",
+  "......YYYY......",
+  ".......GG.......",
+  ".......G........",
+  "...GG..G..GG....",
+  "....GG.G.GG.....",
+  ".....GGGGG......",
+  ".......G........",
+  ".......G........",
+], { Y: 0xffd84a, O: 0xf29a2e, G: 0x4f9a4a }, { shade: 0.04 });
 
 const POPPY = sprite([
   "................",
   "................",
   "................",
-  ".....RRR........",
-  "....RRRRR.......",
-  "....RRKRR.......",
-  ".....RRR........",
+  ".....RR.RR......",
+  "....RRRRRRR.....",
+  "....RRKKRRR.....",
+  ".....RKKRR......",
+  "....RRRRRRR.....",
+  ".....RR.RR......",
+  ".......G........",
+  ".......G..GG....",
+  "....GG.G.GG.....",
+  ".....GGGG.......",
   ".......G........",
   ".......G........",
-  "......GG........",
   ".......G........",
-  ".......G........",
-  ".......G........",
-  "......GG........",
-  "................",
-  "................",
-], { R: 0xe03030, K: 0x1a1a1a, G: 0x4a8a2c });
+], { R: 0xe8483a, K: 0x3a1c2a, G: 0x4f9a4a }, { shade: 0.04 });
 
 const SAPLING = sprite([
   "................",
   "................",
-  "......LL........",
-  ".....LLLL.......",
-  "....LLLLLL......",
-  ".....LLLL.......",
-  "......LL........",
-  "....LL.S.LL.....",
-  "...LLL.S..LL....",
-  "......LSL.......",
-  ".......S........",
-  ".......S........",
-  "......SS........",
-  ".......S........",
-  "................",
-  "................",
-], { L: 0x4f8a2a, S: 0x6b4a2b }, { shade: 0.2 });
+  "......LLL.......",
+  ".....LLGLL......",
+  "....LGGGGLL.....",
+  "....GGGLGGG.....",
+  "....GGGGGGD.....",
+  ".....GGGGDD.....",
+  "......DGD.......",
+  ".......B........",
+  ".......B........",
+  "......LB........",
+  ".....LLB.G......",
+  ".......BGG......",
+  ".......B........",
+  "......BBB.......",
+], { L: 0x8fd06a, G: 0x4fa85a, D: 0x2f7a48, B: 0x6e4a33 }, { shade: 0.04 });
 
 const DEAD_BUSH = sprite([
   "................",
   "................",
-  "..B..........B..",
-  "..B...B.....B...",
-  "...B..B....B....",
-  "...B.B..B..B....",
-  "....BB..B.B.....",
-  ".....B.BBB......",
-  "......BBB.......",
-  ".......B........",
-  ".......B........",
-  ".......B........",
-  ".......B........",
-  "......BB........",
-  "................",
-  "................",
-], { B: 0x8a6a3a }, { shade: 0.2 });
+  "..B.........B...",
+  "...B...B...B....",
+  "...B...B..B.....",
+  "....B..B.B......",
+  ".B...B.BB.....B.",
+  "..B...BB.....B..",
+  "...BB.BB...BB...",
+  ".....BBB..B.....",
+  "......BBBB......",
+  ".......BB.......",
+  ".......BB.......",
+  ".......BB.......",
+  ".......BB.......",
+  "......BBBB......",
+], { B: 0x9a7448 }, { shade: 0.08 });
 
-const CRAFTING_GRID = sprite([
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  ".....KKKKKK.....",
-  ".....K..K.K.....",
-  ".....K..K.K.....",
-  ".....KKKKKK.....",
-  ".....K..K.K.....",
-  ".....K..K.K.....",
-  ".....KKKKKK.....",
-  "................",
-  "................",
-  "................",
-  "................",
-], { K: 0x5a4326 }, { shade: 0 });
+/** Workbench top: a framed board scored with a rule and a set square. */
+const BENCH_TOP = sprite([
+  "FFFFFFFFFFFFFFFF",
+  "F..............F",
+  "F.KKKKKKKKKKKK.F",
+  "F.K.K.K.K.K.K..F",
+  "F..............F",
+  "F........S.....F",
+  "F.......SS.....F",
+  "F......S.S.....F",
+  "F.....S..S.....F",
+  "F....S...S.....F",
+  "F...SSSSSS.....F",
+  "F..............F",
+  "F..........PP..F",
+  "F..........PP..F",
+  "F..............F",
+  "FFFFFFFFFFFFFFFF",
+], { F: 0x6e4a33, K: 0x4a2e1c, S: 0xe8d8b8, P: 0x3a3f4a }, { shade: 0.04 });
 
-const CRAFTING_TOOLS = sprite([
+/** Workbench side: a mallet and a saw hung on pegs. */
+const BENCH_TOOLS = sprite([
+  "FFFFFFFFFFFFFFFF",
+  "................",
+  "..P........P....",
+  "..MMMM.....SSSSS",
+  "..MMMM.....S.S.S",
+  "...HH......SSSSS",
+  "...HH.......HH..",
+  "...HH.......HH..",
+  "...HH...........",
+  "...HH...........",
   "................",
   "................",
-  "..KK............",
-  "..KKK...........",
-  "..K.KK....HHHH..",
-  "..K..KK...HHHH..",
-  "..K...KK...SS...",
-  "..K....K...SS...",
-  "..KKKKKK...SS...",
-  "...........SS...",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-], { K: 0x4a4a4a, H: 0x8a8a8a, S: 0x5f4527 }, { shade: 0 });
+  "FFFFFFFFFFFFFFFF",
+  "F......FF......F",
+  "F......FF......F",
+  "F......FF......F",
+], { F: 0x6e4a33, P: 0x3a3f4a, M: 0x8a909c, H: 0xe8c890, S: 0xc9d0da }, { shade: 0.04 });
 
-const CRAFTING_RACK = sprite([
+/** Workbench front: a drawer with a brass pull and a small vise. */
+const BENCH_DRAWER = sprite([
+  "FFFFFFFFFFFFFFFF",
   "................",
+  ".DDDDDDDDDDDDDD.",
+  ".D............D.",
+  ".D.....BB.....D.",
+  ".D.....BB.....D.",
+  ".D............D.",
+  ".DDDDDDDDDDDDDD.",
   "................",
-  "................",
-  "..KKKKKKKKKKKK..",
-  "..K.HH.K.HH.K...",
-  "..K.HH.K.HH.K...",
-  "..KKKKKKKKKKKK..",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-], { K: 0x3a2a18, H: 0x8a8a8a }, { shade: 0 });
+  "....VVVVVVVV....",
+  "....V......V....",
+  "......VVVV......",
+  "FFFFFFFFFFFFFFFF",
+  "F......FF......F",
+  "F......FF......F",
+  "F......FF......F",
+], { F: 0x6e4a33, D: 0x86582f, B: 0xf2c14e, V: 0x5a606c }, { shade: 0.04 });
 
-const FURNACE_MOUTH = sprite([
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "....KKKKKKKK....",
-  "....KKKKKKKK....",
-  "....KKKKKKKK....",
-  "....KKKKKKKK....",
-  "....KKKKKKKK....",
-  "....KKKKKKKK....",
-  "................",
-  "................",
-], { K: 0x1e1e1e }, { shade: 0.14 });
-
-const FURNACE_MOUTH_LIT = sprite([
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "................",
-  "....KKKKKKKK....",
-  "....KKOKKOKK....",
-  "....KOYOKYOK....",
-  "....OYYOYYYO....",
-  "....OYYYYYYO....",
-  "....OOOOOOOO....",
-  "................",
-  "................",
-], { K: 0x1e1e1e, O: 0xf28a1c, Y: 0xffd83b }, { shade: 0.1 });
+/** Furnace mouth: a round arch with a grate; `lit` fills it with embers. */
+function furnaceFront(lit: boolean): Painter {
+  return (px, py, noise) => {
+    const dx = px - 7.5;
+    const arch = py >= 5 && py <= 12 && Math.abs(dx) <= 4.5 && (py >= 8 || Math.hypot(dx, py - 8.5) <= 4.6);
+    if (py === 13 && Math.abs(dx) <= 5.5) return solid(0x3f4450, 0.9 + noise * 0.1);
+    if (!arch) {
+      const rim = py >= 4 && py <= 12 && Math.abs(dx) <= 5.5 && (py >= 8 || Math.hypot(dx, py - 8.5) <= 5.6);
+      return rim ? solid(0x535a68, 0.95 + noise * 0.1) : dressed(px, py, noise, 0x747d8c);
+    }
+    if (px % 3 === 0 && py >= 10) return solid(0x2a2d36);
+    if (!lit) return solid(0x16181e, 1 + noise * 0.3);
+    const heat = (py - 5) / 7;
+    return heat > 0.7 ? solid(0xfff0a0, 0.95 + noise * 0.1) : heat > 0.35 ? solid(0xff9a2e, 0.95 + noise * 0.1) : solid(0xc8401c, 0.9 + noise * 0.2);
+  };
+}
 
 const BOOKS = sprite([
   "................",
-  "................",
-  "..RRBBGGYYPPRR..",
-  "..RRBBGGYYPPRR..",
-  "..RRBBGGYYPPRR..",
-  "..rrbbggyyppr...",
-  "..RRBBGGYYPPRR..",
-  "................",
-  "................",
-  "..GGRRPPBBYYGG..",
-  "..GGRRPPBBYYGG..",
-  "..GGRRPPBBYYGG..",
-  "..ggrrppbbyygg..",
-  "..GGRRPPBBYYGG..",
+  ".AAB.CCDDD.EFFG.",
+  ".AAB.CCDDD.EFFG.",
+  ".AABBCCDDDEEFFG.",
+  ".AABBCCDDDEEFFG.",
+  ".AABBCCDDDEEFFG.",
+  ".AABBCCDDDEEFFG.",
   "................",
   "................",
-], { R: 0xb3382b, r: 0x7a2419, B: 0x2f5fb3, b: 0x1e3f7a, G: 0x3d8a3d, g: 0x255c25, Y: 0xd9b93a, y: 0x8f7a22, P: 0x7a3d9a, p: 0x4d2563 }, { shade: 0.06 });
+  ".HHII.JJJKK.LLM.",
+  ".HHII.JJJKK.LLM.",
+  ".HHIIJJJJKKLLLM.",
+  ".HHIIJJJJKKLLLM.",
+  ".HHIIJJJJKKLLLM.",
+  ".HHIIJJJJKKLLLM.",
+  "................",
+], { A: 0x2f5d62, B: 0xe8a33a, C: 0xb5583c, D: 0x4f9a5a, E: 0x7a4fb5, F: 0xd9c9a8, G: 0x3a5f8a, H: 0xb5583c, I: 0xd9c9a8, J: 0x2f5d62, K: 0xe8a33a, L: 0x4f9a5a, M: 0x7a4fb5 }, { shade: 0.05 });
+
+/** Chest panel: honey wood bound with teal straps; the front carries a brass clasp. */
+function chestPanel(kind: "top" | "side" | "front"): Painter {
+  return (px, py, noise) => {
+    if (kind === "front" && px >= 6 && px <= 9 && py >= 5 && py <= 9) return px >= 7 && px <= 8 && py >= 6 && py <= 8 ? solid(0x8a6a1e) : solid(0xf2c14e, 0.95 + noise * 0.1);
+    if (px === 0 || px === 15 || py === 0 || py === 15) return solid(0x4a2e1c, 0.95 + noise * 0.1);
+    if (kind === "top" ? px === 4 || px === 11 : px === 3 || px === 12) return solid(0x2f6d70, 0.95 + noise * 0.1);
+    if (kind !== "top" && py === 6) return solid(0x4a2e1c, 0.95 + noise * 0.1);
+    return planks(px, py, noise, kind !== "top" && py < 6 ? 0xd3a468 : 0xc8955a);
+  };
+}
 
 function mobFace(base: Painter, rows: readonly string[], palette: Palette): Painter {
   return overlay(base, sprite(rows, palette, { shade: 0 }));
@@ -766,83 +910,74 @@ const WAYFARER_FACE = [
 
 const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   // Blocks
-  [TILE.stone]: (px, py, noise) => stone(px, py, noise),
-  [TILE.grassTop]: (px, py, noise) => gray(0.86, noise, 0.3 + (hash2(px, py, 907) < 0.1 ? 0.1 : 0)),
-  [TILE.grassSide]: (px, py, noise) => {
-    const edge = 3 + (hash2(px, 0, 908) < 0.5 ? 1 : 0);
-    if (py < edge) return speckle(0x7fb238, noise, 0.26);
-    if (py === edge && hash2(px, 1, 908) < 0.35) return speckle(0x6f9f2f, noise, 0.2);
-    return speckle(0x866043, noise, 0.34);
-  },
-  [TILE.dirt]: (_px, _py, noise) => speckle(0x866043, noise, 0.36),
+  [TILE.stone]: (px, py, noise) => rock(px, py, noise),
+  [TILE.grassTop]: turfTop,
+  [TILE.grassSide]: turfSide,
+  [TILE.dirt]: (px, py, noise) => soil(px, py, noise),
   [TILE.cobblestone]: (px, py, noise) => cobble(px, py, noise),
   [TILE.planks]: (px, py, noise) => planks(px, py, noise),
-  [TILE.bedrock]: (_px, _py, noise) => speckle(noise < 0.5 ? 0x2a2a2a : 0x5a5a5a, noise, 0.5),
+  [TILE.bedrock]: (px, py, noise) => rock(px, py, noise, 0x2c2f3a, 31),
   [TILE.water]: water,
   [TILE.lava]: lava,
-  [TILE.sand]: (_px, _py, noise) => speckle(0xdbd3a0, noise, 0.18),
+  [TILE.sand]: sand,
   [TILE.gravel]: gravel,
-  [TILE.goldOre]: (px, py, noise) => ore(px, py, noise, 0xfcee4b, 21),
-  [TILE.ironOre]: (px, py, noise) => ore(px, py, noise, 0xd8af93, 22),
-  [TILE.coalOre]: (px, py, noise) => ore(px, py, noise, 0x2b2b2b, 23),
-  [TILE.diamondOre]: (px, py, noise) => ore(px, py, noise, 0x5decf5, 24),
-  [TILE.logSide]: (px, py, noise) => logSide(px, py, noise),
-  [TILE.logTop]: (px, py, noise) => logTop(px, py, noise),
-  [TILE.leaves]: (px, py, noise) => leavesTile(px, py, noise, 909),
+  [TILE.goldOre]: (px, py, noise) => ore(px, py, noise, 0xf6cf45, 21, "nugget"),
+  [TILE.ironOre]: (px, py, noise) => ore(px, py, noise, 0xd9a27a, 22, "nugget"),
+  [TILE.coalOre]: (px, py, noise) => ore(px, py, noise, 0x23262c, 23, "chunk"),
+  [TILE.diamondOre]: (px, py, noise) => ore(px, py, noise, 0x63e6e0, 24, "gem"),
+  [TILE.logSide]: (px, py, noise) => bark(px, py, noise),
+  [TILE.logTop]: (px, py, noise) => endGrain(px, py, noise),
+  [TILE.leaves]: (px, py, noise) => foliage(px, py, noise, 909),
   [TILE.glass]: (px, py) => glass(px, py),
-  [TILE.craftingTop]: overlay((px, py, noise) => planks(px, py, noise, 0xb08c5e), CRAFTING_GRID),
-  [TILE.craftingSide]: overlay((px, py, noise) => planks(px, py, noise), CRAFTING_TOOLS),
-  [TILE.craftingFront]: overlay((px, py, noise) => planks(px, py, noise), CRAFTING_RACK),
-  [TILE.furnaceSide]: (px, py, noise) => cobble(px, py, noise, 0x6e6e6e, 0x424242, 12),
-  [TILE.furnaceFront]: overlay((px, py, noise) => cobble(px, py, noise, 0x6e6e6e, 0x424242, 12), FURNACE_MOUTH),
-  [TILE.furnaceFrontLit]: overlay((px, py, noise) => cobble(px, py, noise, 0x6e6e6e, 0x424242, 12), FURNACE_MOUTH_LIT),
-  [TILE.furnaceTop]: (px, py, noise) => stone(px, py, noise, 0x707070),
-  [TILE.torch]: TORCH,
-  [TILE.bedTop]: (px, py, noise) => (py < 5 ? speckle(px === 0 || px === 15 || py === 0 ? 0xd8d8d8 : 0xffffff, noise, 0.06) : speckle(py === 15 || px === 0 || px === 15 ? 0x7a1d18 : 0xb02e26, noise, 0.12)),
-  [TILE.bedSide]: (px, py, noise) => (py >= 8 ? speckle(0x7d5a3a, noise, 0.16) : speckle(px < 5 ? 0xe8e8e8 : 0xb02e26, noise, 0.1)),
-  [TILE.chestTop]: (px, py, noise) => (px === 0 || py === 0 || px === 15 || py === 15 ? speckle(0x5a3d1c, noise, 0.1) : speckle(0xa5772f, noise, 0.14)),
-  [TILE.chestSide]: (px, py, noise) => (px === 0 || px === 15 || py === 0 || py === 15 || py === 9 ? speckle(0x5a3d1c, noise, 0.1) : speckle(py < 9 ? 0xa5772f : 0x9a6a2a, noise, 0.14)),
-  [TILE.chestFront]: (px, py, noise) => {
-    if (px >= 7 && px <= 8 && py >= 7 && py <= 10) return speckle(px === 7 && py === 8 ? 0x2b2b2b : 0x5c5c5c, noise, 0.1);
-    if (px === 0 || px === 15 || py === 0 || py === 15 || py === 9) return speckle(0x5a3d1c, noise, 0.1);
-    return speckle(py < 9 ? 0xa5772f : 0x9a6a2a, noise, 0.14);
-  },
-  [TILE.snow]: (_px, _py, noise) => speckle(0xf4fbfb, noise, 0.08),
+  [TILE.craftingTop]: overlay((px, py, noise) => planks(px, py, noise, 0xd3a468), BENCH_TOP),
+  [TILE.craftingSide]: overlay((px, py, noise) => planks(px, py, noise), BENCH_TOOLS),
+  [TILE.craftingFront]: overlay((px, py, noise) => planks(px, py, noise), BENCH_DRAWER),
+  [TILE.furnaceSide]: (px, py, noise) => dressed(px, py, noise, 0x747d8c),
+  [TILE.furnaceFront]: furnaceFront(false),
+  [TILE.furnaceFrontLit]: furnaceFront(true),
+  [TILE.furnaceTop]: (px, py, noise) => (Math.hypot(px - 7.5, py - 7.5) < 3 ? solid(0x16181e, 1 + noise * 0.3) : Math.hypot(px - 7.5, py - 7.5) < 4.2 ? solid(0x535a68) : dressed(px, py, noise, 0x747d8c)),
+  [TILE.torch]: (px, py) => torchTile(px, py),
+  // Bed: a striped amber-and-teal blanket under a cream pillow, on a timber frame.
+  [TILE.bedTop]: (px, py, noise) => (py < 5 ? solid(px === 0 || px === 15 || py === 0 ? 0xd9cdb4 : 0xf6efe0, 0.97 + noise * 0.06) : py === 5 ? solid(0x254a4e) : solid(Math.floor((py - 6) / 2) % 2 === 0 ? 0xe8a33a : 0x2f6d70, (px === 0 || px === 15 ? 0.8 : 1) + (noise - 0.5) * 0.05)),
+  [TILE.bedSide]: (px, py, noise) => (py >= 9 ? planks(px, py, noise, 0x9a6c3e) : py === 8 ? solid(0x254a4e) : solid(px < 5 ? 0xf6efe0 : Math.floor((px - 5) / 2) % 2 === 0 ? 0xe8a33a : 0x2f6d70, 0.97 + noise * 0.06)),
+  [TILE.chestTop]: chestPanel("top"),
+  [TILE.chestSide]: chestPanel("side"),
+  [TILE.chestFront]: chestPanel("front"),
+  [TILE.snow]: snow,
   [TILE.grassSideSnow]: (px, py, noise) => {
-    const edge = 3 + (hash2(px, 0, 910) < 0.5 ? 1 : 0);
-    if (py < edge) return speckle(0xf4fbfb, noise, 0.08);
-    return speckle(0x866043, noise, 0.34);
+    const edge = turfEdge(px) + 1;
+    if (py < edge) return snow(px, py, noise);
+    if (py === edge) return solid(0xb9c8e0, 0.97 + noise * 0.06);
+    return soil(px, py, noise);
   },
-  [TILE.sandstoneTop]: (_px, _py, noise) => speckle(0xd9cfa0, noise, 0.1),
-  [TILE.sandstoneSide]: (px, py, noise) => speckle(py % 5 === 2 ? 0xbfb280 : 0xd9cfa0, noise, py % 5 === 2 ? 0.12 : 0.1 + (hash2(px, py, 911) < 0.08 ? 0.12 : 0)),
+  [TILE.sandstoneTop]: (px, py, noise) => wash(0xdcb982, px, py, noise, 932, 0.06, 0.04),
+  [TILE.sandstoneSide]: strata,
   [TILE.bricks]: (px, py, noise) => bricks(px, py, noise),
-  [TILE.stoneBricks]: stoneBricks,
-  [TILE.obsidian]: (px, py, noise) => speckle(hash2(Math.floor(px / 3), Math.floor(py / 3), 912) < 0.3 ? 0x241a36 : 0x14121e, noise, 0.3),
-  [TILE.tallGrass]: TALL_GRASS,
+  [TILE.stoneBricks]: (px, py, noise) => dressed(px, py, noise),
+  [TILE.obsidian]: obsidian,
+  [TILE.tallGrass]: (px, py) => blades(px, py),
   [TILE.dandelion]: DANDELION,
   [TILE.poppy]: POPPY,
-  [TILE.wool]: (px, py, noise) => speckle(Math.sin(px * 1.3 + py * 0.7) + Math.cos(px * 0.5 - py * 1.1) > 0.9 ? 0xd8dbdb : 0xe9ecec, noise, 0.1),
-  [TILE.mossyCobblestone]: (px, py, noise) => (hash2(Math.floor(px / 2), Math.floor(py / 2), 913) < 0.3 ? speckle(0x5f8a45, noise, 0.24) : cobble(px, py, noise)),
-  [TILE.cactusSide]: (px, py, noise) => {
-    if (px % 4 === 0) return speckle(0x3f6a1e, noise, 0.16);
-    if (hash2(px, py, 914) < 0.06) return speckle(0xd0d8b0, noise, 0.08);
-    return speckle(0x5a8a2c, noise, 0.18);
-  },
-  [TILE.cactusTop]: (px, py, noise) => speckle(px >= 4 && px <= 11 && py >= 4 && py <= 11 ? 0x7fae4a : 0x5a8a2c, noise, 0.14),
+  [TILE.wool]: (px, py, noise) => knit(px, py, noise),
+  [TILE.mossyCobblestone]: (px, py, noise) => (smooth(px, py, 913, 4) > 0.58 ? wash(hash2(px, py, 914) < 0.2 ? 0x8fd06a : 0x4f9a5a, px, py, noise, 915, 0.1, 0.06) : cobble(px, py, noise)),
+  [TILE.cactusSide]: cactusSide,
+  [TILE.cactusTop]: (px, py, noise) => { const ring = Math.max(Math.abs(px - 7.5), Math.abs(py - 7.5)); return solid(ring > 6.6 ? 0x2f6a3e : ring < 2 ? 0x8fd06a : 0x4f9a5a, (Math.floor(ring) % 2 === 0 ? 1.06 : 0.96) + (noise - 0.5) * 0.04); },
   [TILE.deadBush]: DEAD_BUSH,
-  [TILE.birchLogSide]: (px, py, noise) => (py % 3 === 1 && hash2(Math.floor(px / 3), py, 915) < 0.2 ? speckle(0x2a2a2a, noise, 0.2) : speckle(0xd7d3c8, noise, 0.14)),
-  [TILE.birchLogTop]: (px, py, noise) => logTop(px, py, noise, 0xe4dcc3, 0xc9bf9d, 0xbdb7a8),
-  [TILE.birchLeaves]: (px, py, noise) => leavesTile(px, py, noise, 916),
-  [TILE.glowstone]: glowstone,
-  [TILE.bookshelf]: overlay((px, py, noise) => planks(px, py, noise), BOOKS),
-  [TILE.ice]: (px, py, noise) => (hash2(px, py, 917) < 0.05 || (px + py) % 11 === 0 ? solid(0xd6eeff, 1, 200) : speckle(0x9fd2ff, noise, 0.08, 200)),
-  [TILE.clay]: (_px, _py, noise) => speckle(0x9ea4b0, noise, 0.1),
+  [TILE.birchLogSide]: (px, py, noise) => {
+    // Pale bark banded with short dark lenticels.
+    const mark = py % 4 === 1 && hash2(Math.floor(px / 3), Math.floor(py / 4), 916) < 0.55 && px % 3 !== 2;
+    if (mark) return solid(0x3a3f4a, 0.95 + noise * 0.1);
+    return solid(0xe9e4d6, (px % 5 === 0 ? 0.93 : 1) + (noise - 0.5) * 0.04);
+  },
+  [TILE.birchLogTop]: (px, py, noise) => endGrain(px, py, noise, 0xf0e2c0, 0xd6c49a, 0xe9e4d6),
+  [TILE.birchLeaves]: (px, py, noise) => foliage(px, py, noise, 917),
+  [TILE.glowstone]: lumen,
+  [TILE.bookshelf]: overlay((px, py, noise) => planks(px, py, noise, 0x9a6c3e), BOOKS),
+  [TILE.ice]: ice,
+  [TILE.clay]: (px, py, noise) => wash(py % 5 === 2 ? 0x8f9cb0 : 0xa3aec0, px, py, noise, 933, 0.06, 0.03),
   [TILE.sapling]: SAPLING,
   [TILE.crack0]: cracks(0), [TILE.crack1]: cracks(1), [TILE.crack2]: cracks(2), [TILE.crack3]: cracks(3), [TILE.crack4]: cracks(4),
   [TILE.crack5]: cracks(5), [TILE.crack6]: cracks(6), [TILE.crack7]: cracks(7), [TILE.crack8]: cracks(8), [TILE.crack9]: cracks(9),
-  [TILE.sun]: (px, py) => (px === 0 || py === 0 || px === 15 || py === 15 ? solid(0xffffe0) : solid(0xfff7c0)),
-  [TILE.moon]: (px, py) => ((px === 4 && py === 5) || (px === 5 && py === 5) || (px === 10 && py === 9) || (px === 11 && py === 10) || (px === 7 && py === 12) ? solid(0xb8bec9) : solid(0xd8dde8)),
-  [TILE.cloud]: () => solid(0xffffff),
   [TILE.arm]: (_px, py, noise) => (py < 4 ? speckle(0xb3542e, noise, 0.1) : speckle(0xb07a52, noise, 0.06)),
 
   // Items
@@ -1173,13 +1308,6 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   },
 });
 
-function ore(px: number, py: number, noise: number, nugget: number, seed: number): Pixel {
-  const cell = hash2(Math.floor(px / 3), Math.floor(py / 3), seed);
-  const inner = hash2(px, py, seed + 1);
-  if (cell < 0.3 && inner < 0.72) return solid(nugget, 0.85 + inner * 0.3);
-  return stone(px, py, noise);
-}
-
 /** Gloomkin hide: deep indigo with faint lighter streaks running down the fur. */
 function gloomHide(px: number, py: number, noise: number): Pixel {
   const streak = hash2(px, Math.floor(py / 5), 25) < 0.22;
@@ -1192,9 +1320,6 @@ function thornBark(px: number, py: number, noise: number): Pixel {
   if (cell.d2 - cell.d1 < 0.8) return speckle(0x10302c, noise, 0.1);
   return speckle(hash2(cell.id, 4, 29) < 0.4 ? 0x2f7a6a : 0x226055, noise, 0.1);
 }
-
-/** Tiles painted in grayscale; the mesher multiplies them by the biome grass / foliage tint. */
-export const TINTED_TILES: ReadonlySet<number> = new Set([TILE.grassTop, TILE.leaves, TILE.birchLeaves, TILE.tallGrass]);
 
 function missing(px: number, py: number): Pixel {
   return ((px >> 2) + (py >> 2)) % 2 === 0 ? [255, 0, 255, 255] : [0, 0, 0, 255];

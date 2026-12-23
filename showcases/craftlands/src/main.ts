@@ -88,8 +88,8 @@ let mouseY = 0;
 let suppressPauseUntil = 0;
 
 function statusLine(snapshot: CraftlandsSnapshot): string {
-  if (snapshot.phase === "title") return "Craftlands · click NEW WORLD, then click the world to capture the mouse";
-  if (snapshot.phase === "dead") return "You died";
+  if (snapshot.phase === "title") return "Craftlands · choose New World, then click the world to look around";
+  if (snapshot.phase === "dead") return "The wilds claimed you";
   const p = snapshot.player.position;
   return `${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)} · ${snapshot.target?.blockName ?? "—"} · ${snapshot.biome} · day ${snapshot.day}`;
 }
@@ -122,17 +122,19 @@ function paintSlot(element: HTMLElement, value: SlotValue): void {
     const fraction = 1 - value.damage / tool.durability;
     const fill = bar.querySelector<HTMLElement>("i")!;
     fill.style.width = `${Math.round(fraction * 100)}%`;
-    fill.style.background = fraction > 0.5 ? "#5f0" : fraction > 0.25 ? "#ff0" : "#f30";
+    fill.style.background = fraction > 0.5 ? "#9bd05a" : fraction > 0.25 ? "#e8a33a" : "#ec6a52";
   } else bar?.remove();
 }
 
 function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string) => void): HudAdapter {
   const dom = createDomHudAdapter(root, { onAction });
-  const hearts = requireElement<HTMLElement>("#hearts");
-  const hunger = requireElement<HTMLElement>("#hunger");
-  const air = requireElement<HTMLElement>("#air");
-  const xpFill = requireElement<HTMLElement>("#xp-fill");
-  const xpLevel = requireElement<HTMLElement>("#xp-level");
+  const healthFill = requireElement<HTMLElement>("#health-fill");
+  const foodFill = requireElement<HTMLElement>("#food-fill");
+  const breathFill = requireElement<HTMLElement>("#breath-fill");
+  const vitals = [requireElement<HTMLElement>("#vital-health"), requireElement<HTMLElement>("#vital-food")];
+  const breath = requireElement<HTMLElement>("#vital-breath");
+  const loreFill = requireElement<HTMLElement>("#lore-fill");
+  const loreLevel = requireElement<HTMLElement>("#lore-level");
   const hotbar = requireElement<HTMLElement>("#hotbar");
   const itemName = requireElement<HTMLElement>("#item-name");
   const debug = requireElement<HTMLElement>("#debug");
@@ -149,14 +151,6 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const cursorItem = requireElement<HTMLElement>("#cursor-item");
   const tooltip = requireElement<HTMLElement>("#tooltip");
   const seedLabel = requireElement<HTMLElement>("#seed-label");
-  const heartIcons: HTMLElement[] = [];
-  const hungerIcons: HTMLElement[] = [];
-  const airIcons: HTMLElement[] = [];
-  for (let index = 0; index < 10; index += 1) {
-    const heart = document.createElement("i"); hearts.append(heart); heartIcons.push(heart);
-    const food = document.createElement("i"); hunger.append(food); hungerIcons.push(food);
-    const bubble = document.createElement("i"); air.append(bubble); airIcons.push(bubble);
-  }
   const hotbarSlots: HTMLElement[] = [];
   for (let index = 0; index < 9; index += 1) { const slot = slotElement("inventory", index); hotbar.append(slot); hotbarSlots.push(slot); }
   let lastSelectedName = "";
@@ -182,16 +176,16 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     const arrow = (): HTMLElement => { const element = document.createElement("div"); element.className = "arrow"; element.append(document.createElement("i")); return element; };
     const result = (container: SlotContainer): HTMLElement => { const element = document.createElement("div"); element.className = "result"; element.append(register(slotElement(container, 0))); return element; };
     if (snapshot.screen === "inventory" && snapshot.mode === "creative") {
-      panelTitle.textContent = "Creative Inventory";
+      panelTitle.textContent = "Creative Stores";
       const palette = document.createElement("div"); palette.className = "grid nine palette";
       CREATIVE_ITEMS.forEach((key, index) => { const slot = slotElement("creative", index); paintSlot(slot, { key, count: 1, damage: 0 }); palette.append(slot); });
       panelTop.append(palette);
     } else if (snapshot.screen === "inventory") {
-      panelTitle.textContent = "Crafting";
-      const preview = document.createElement("div"); preview.className = "player-preview"; preview.textContent = "SURVIVAL";
-      panelTop.append(preview, grid(2), arrow(), result("craft-result"));
+      panelTitle.textContent = "Pack";
+      const card = document.createElement("div"); card.className = "pack-card"; card.append(document.createElement("i"), document.createTextNode("Wayfarer"));
+      panelTop.append(card, grid(2), arrow(), result("craft-result"));
     } else if (snapshot.screen === "crafting") {
-      panelTitle.textContent = "Crafting";
+      panelTitle.textContent = "Workbench";
       panelTop.append(grid(3), arrow(), result("craft-result"));
     } else if (snapshot.screen === "chest") {
       panelTitle.textContent = "Chest";
@@ -224,8 +218,8 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const input = panelSlots.get("furnace-input:0"); if (input !== undefined) paintSlot(input, snapshot.furnace.input);
       const fuel = panelSlots.get("furnace-fuel:0"); if (fuel !== undefined) paintSlot(fuel, snapshot.furnace.fuel);
       const output = panelSlots.get("furnace-output:0"); if (output !== undefined) paintSlot(output, snapshot.furnace.output);
-      const fire = panelTop.querySelector<HTMLElement>(".fire i"); if (fire !== null) fire.style.height = `${Math.round(snapshot.furnace.burnFraction * 16)}px`;
-      const arrowFill = panelTop.querySelector<HTMLElement>(".arrow i"); if (arrowFill !== null) arrowFill.style.width = `${Math.round(snapshot.furnace.progressFraction * 30)}px`;
+      const fire = panelTop.querySelector<HTMLElement>(".fire i"); if (fire !== null) fire.style.height = `${Math.round(snapshot.furnace.burnFraction * 100)}%`;
+      const arrowFill = panelTop.querySelector<HTMLElement>(".arrow i"); if (arrowFill !== null) arrowFill.style.width = `${Math.round(snapshot.furnace.progressFraction * 100)}%`;
     }
     cursorItem.hidden = snapshot.cursor === null;
     if (snapshot.cursor !== null) { paintSlot(cursorItem, snapshot.cursor); cursorItem.style.left = `${mouseX}px`; cursorItem.style.top = `${mouseY}px`; }
@@ -245,16 +239,16 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       dom.render(state);
       if (game === null || icons === null) return;
       const snapshot = game.snapshot();
-      const health = Math.round(snapshot.player.health);
-      heartIcons.forEach((heart, index) => { heart.style.backgroundImage = `url("${icons!.status(health >= (index + 1) * 2 ? "heart-full" : health >= index * 2 + 1 ? "heart-half" : "heart-empty")}")`; heart.style.visibility = snapshot.mode === "creative" ? "hidden" : "visible"; });
-      const food = Math.round(snapshot.player.hunger);
-      hungerIcons.forEach((icon, index) => { icon.style.backgroundImage = `url("${icons!.status(food >= (index + 1) * 2 ? "hunger-full" : food >= index * 2 + 1 ? "hunger-half" : "hunger-empty")}")`; icon.style.visibility = snapshot.mode === "creative" ? "hidden" : "visible"; });
-      const airVisible = snapshot.mode !== "creative" && (snapshot.player.eyeInWater || snapshot.player.air < TUNING.maximumAir);
-      air.hidden = !airVisible;
-      if (airVisible) { const bubbles = Math.ceil(snapshot.player.air / TUNING.maximumAir * 10); airIcons.forEach((icon, index) => { icon.style.backgroundImage = index < bubbles ? `url("${icons!.status("bubble")}")` : ""; }); }
-      xpFill.style.width = `${Math.round(snapshot.player.xpProgress * 100)}%`;
-      xpLevel.hidden = snapshot.player.level <= 0;
-      xpLevel.textContent = String(snapshot.player.level);
+      const creative = snapshot.mode === "creative";
+      for (const vital of vitals) vital.style.visibility = creative ? "hidden" : "visible";
+      healthFill.style.width = `${Math.max(0, Math.min(100, snapshot.player.health / snapshot.player.maximumHealth * 100))}%`;
+      foodFill.style.width = `${Math.max(0, Math.min(100, snapshot.player.hunger / TUNING.maximumHunger * 100))}%`;
+      const breathVisible = !creative && (snapshot.player.eyeInWater || snapshot.player.air < TUNING.maximumAir);
+      breath.hidden = !breathVisible;
+      if (breathVisible) breathFill.style.width = `${Math.max(0, Math.min(100, snapshot.player.air / TUNING.maximumAir * 100))}%`;
+      loreFill.style.width = `${Math.round(snapshot.player.xpProgress * 100)}%`;
+      loreLevel.hidden = snapshot.player.level <= 0;
+      loreLevel.textContent = String(snapshot.player.level);
       hotbarSlots.forEach((slot, index) => { slot.classList.toggle("selected", index === snapshot.selectedSlot); paintSlot(slot, snapshot.hotbar[index] ?? null); });
       const selected = snapshot.hotbar[snapshot.selectedSlot] ?? null;
       const name = selected === null ? "" : itemByKey(selected.key)?.name ?? selected.key;
@@ -262,7 +256,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       else if (nameTimer > 0) { nameTimer -= 1; if (nameTimer === 0) itemName.classList.remove("show"); }
       root.classList.toggle("is-underwater", snapshot.player.eyeInWater);
       root.classList.toggle("is-hurt", snapshot.player.hurtTicks > 0);
-      root.classList.toggle("is-burning", snapshot.player.inLava && snapshot.mode !== "creative");
+      root.classList.toggle("is-scorched", snapshot.player.inLava && snapshot.mode !== "creative");
       root.classList.toggle("is-low-health", snapshot.mode !== "creative" && snapshot.player.health <= 4);
       root.classList.toggle("hud-hidden", snapshot.hudHidden);
       saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
@@ -403,7 +397,7 @@ listen(document, "mousemove", ((event: MouseEvent) => {
     if (item !== undefined && game?.snapshot().cursor === null) {
       tooltip.hidden = false;
       tooltip.replaceChildren(document.createTextNode(item.name));
-      const kind = item.tool !== null ? `${item.tool.type} · ${item.tool.durability - 0} durability` : item.food !== null ? `Food · ${item.food.hunger / 2} hunger` : item.block !== null ? "Block" : "Material";
+      const kind = item.tool !== null ? `${item.tool.type} · ${item.tool.durability} uses` : item.food !== null ? `Food · restores ${item.food.hunger * 5}%` : item.block !== null ? "Block" : "Material";
       const small = document.createElement("small"); small.textContent = kind; tooltip.append(small);
       tooltip.style.left = `${mouseX + 14}px`; tooltip.style.top = `${mouseY - 10}px`;
     } else tooltip.hidden = true;
@@ -624,8 +618,8 @@ function boot(): void {
   loadOptions();
   wireOptions();
   icons = createIconPainter(renderer.atlasCanvas);
-  const splashes = ["A three-game-kit showcase!", "Punch trees!", "Now with creepers!", "Also try Deepfield!", "0 bytes of assets!", "Flood-fill lighting!", "Craft a pickaxe!", "Beware the night!", "Infinite-ish!", "Diamonds below y=16!"];
-  requireElement<HTMLElement>("#splash").textContent = splashes[Math.floor((Date.now() / 60_000) % splashes.length)] ?? splashes[0]!;
+  const taglines = ["A voxel wilderness, painted as you play", "Fell a tree. Build a bench. Hold back the dusk.", "Mind the sporecaps after sundown", "Every texel and every note made at runtime", "Somewhere below, the slate hides diamonds"];
+  requireElement<HTMLElement>("#tagline").textContent = taglines[Math.floor((Date.now() / 60_000) % taglines.length)] ?? taglines[0]!;
   const help = requireElement<HTMLElement>("#help");
   listen(requireElement<HTMLButtonElement>("#btn-help"), "click", (() => { help.hidden = !help.hidden; }) as EventListener);
   listen(requireElement<HTMLButtonElement>("#btn-seed"), "click", (() => { const next = prompt("World seed (number)", String(game?.snapshot().seed ?? "")); if (next !== null && Number.isSafeInteger(Number(next)) && Number(next) > 0) { const url = new URL(location.href); url.searchParams.set("seed", next); location.href = url.toString(); } }) as EventListener);
@@ -640,7 +634,7 @@ function boot(): void {
     if (fromTitle && (action === "start" || action === "continue") && mode === "normal") {
       // Paint the loading screen before the synchronous terrain build freezes the main thread for a moment.
       loading.hidden = false;
-      loading.style.backgroundImage = `url("${icons!.dirt()}")`;
+      loading.style.backgroundImage = `url("${icons!.soil()}")`;
       loading.style.backgroundSize = "64px 64px";
       requestAnimationFrame(() => requestAnimationFrame(() => { if (action === "start") game?.start(); else game?.continueWorld(); lockPointer(); }));
       return;

@@ -1,14 +1,19 @@
 /**
  * Chunk meshing with face culling, per-vertex ambient occlusion, smooth sky / block light sampling,
- * biome tints, cross-shaped plants, torches and lowered liquid surfaces.
+ * biome tints blended across borders, cross-shaped plants, torches and lowered liquid surfaces.
+ *
+ * Vertex layout: position, uv, normal (the shader lights faces from the moving sun), colour (pure
+ * biome tint) and light (sky visibility, block light, ambient occlusion).
  */
 import { AIR, BEDROCK, GRASS, TILE, WATER, blockById, type BlockDefinition } from "../shared/blocks.js";
+import { hash3 } from "../shared/noise.js";
 import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, CHUNK, HEIGHT, chunkIndex } from "../shared/terrain.js";
 import type { Chunk, World } from "../shared/world.js";
 
 export interface ChunkGeometry {
   readonly positions: Float32Array;
   readonly uvs: Float32Array;
+  readonly normals: Float32Array;
   readonly colors: Float32Array;
   readonly lights: Float32Array;
   readonly indices: Uint32Array;
@@ -22,17 +27,16 @@ interface FaceSpec {
   readonly normal: readonly [number, number, number];
   readonly corners: readonly (readonly [number, number, number])[];
   readonly ao: readonly (readonly [readonly [number, number, number], readonly [number, number, number]])[];
-  readonly shade: number;
   readonly tile: "top" | "side" | "bottom" | "front" | "back";
 }
 
 const FACES: readonly FaceSpec[] = Object.freeze([
-  { normal: [0, 1, 0], corners: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], ao: [[[-1, 1, 0], [0, 1, 1]], [[1, 1, 0], [0, 1, 1]], [[1, 1, 0], [0, 1, -1]], [[-1, 1, 0], [0, 1, -1]]], shade: 1.0, tile: "top" },
-  { normal: [0, -1, 0], corners: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], ao: [[[-1, -1, 0], [0, -1, -1]], [[1, -1, 0], [0, -1, -1]], [[1, -1, 0], [0, -1, 1]], [[-1, -1, 0], [0, -1, 1]]], shade: 0.5, tile: "bottom" },
-  { normal: [1, 0, 0], corners: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], ao: [[[1, -1, 0], [1, 0, 1]], [[1, -1, 0], [1, 0, -1]], [[1, 1, 0], [1, 0, -1]], [[1, 1, 0], [1, 0, 1]]], shade: 0.6, tile: "side" },
-  { normal: [-1, 0, 0], corners: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], ao: [[[-1, -1, 0], [-1, 0, -1]], [[-1, -1, 0], [-1, 0, 1]], [[-1, 1, 0], [-1, 0, 1]], [[-1, 1, 0], [-1, 0, -1]]], shade: 0.6, tile: "side" },
-  { normal: [0, 0, 1], corners: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], ao: [[[0, -1, 1], [-1, 0, 1]], [[0, -1, 1], [1, 0, 1]], [[0, 1, 1], [1, 0, 1]], [[0, 1, 1], [-1, 0, 1]]], shade: 0.8, tile: "front" },
-  { normal: [0, 0, -1], corners: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], ao: [[[0, -1, -1], [1, 0, -1]], [[0, -1, -1], [-1, 0, -1]], [[0, 1, -1], [-1, 0, -1]], [[0, 1, -1], [1, 0, -1]]], shade: 0.8, tile: "back" },
+  { normal: [0, 1, 0], corners: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], ao: [[[-1, 1, 0], [0, 1, 1]], [[1, 1, 0], [0, 1, 1]], [[1, 1, 0], [0, 1, -1]], [[-1, 1, 0], [0, 1, -1]]], tile: "top" },
+  { normal: [0, -1, 0], corners: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], ao: [[[-1, -1, 0], [0, -1, -1]], [[1, -1, 0], [0, -1, -1]], [[1, -1, 0], [0, -1, 1]], [[-1, -1, 0], [0, -1, 1]]], tile: "bottom" },
+  { normal: [1, 0, 0], corners: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], ao: [[[1, -1, 0], [1, 0, 1]], [[1, -1, 0], [1, 0, -1]], [[1, 1, 0], [1, 0, -1]], [[1, 1, 0], [1, 0, 1]]], tile: "side" },
+  { normal: [-1, 0, 0], corners: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], ao: [[[-1, -1, 0], [-1, 0, -1]], [[-1, -1, 0], [-1, 0, 1]], [[-1, 1, 0], [-1, 0, 1]], [[-1, 1, 0], [-1, 0, -1]]], tile: "side" },
+  { normal: [0, 0, 1], corners: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], ao: [[[0, -1, 1], [-1, 0, 1]], [[0, -1, 1], [1, 0, 1]], [[0, 1, 1], [1, 0, 1]], [[0, 1, 1], [-1, 0, 1]]], tile: "front" },
+  { normal: [0, 0, -1], corners: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], ao: [[[0, -1, -1], [1, 0, -1]], [[0, -1, -1], [-1, 0, -1]], [[0, 1, -1], [-1, 0, -1]], [[0, 1, -1], [1, 0, -1]]], tile: "back" },
 ]);
 
 const UV_CORNERS: readonly (readonly [number, number])[] = Object.freeze([[0, 0], [1, 0], [1, 1], [0, 1]]);
@@ -45,6 +49,7 @@ function unpackColor(hex: number): readonly [number, number, number] {
 class GeometryBuilder {
   positions: number[] = [];
   uvs: number[] = [];
+  normals: number[] = [];
   colors: number[] = [];
   lights: number[] = [];
   indices: number[] = [];
@@ -60,10 +65,10 @@ class GeometryBuilder {
       this.positions.push(x + (face.normal[0] === 0 ? px : offset[0]), y + cornerY, z + (face.normal[2] === 0 ? pz : offset[2]));
       const uvCorner = UV_CORNERS[corner]!;
       this.uvs.push(uvCorner[0] === 0 ? uv[0] : uv[2], uvCorner[1] === 0 ? uv[1] : uv[3]);
-      const shade = face.shade * (AO_LEVELS[ao[corner]!] ?? 1);
-      this.colors.push(tint[0] * shade, tint[1] * shade, tint[2] * shade);
+      this.normals.push(face.normal[0], face.normal[1], face.normal[2]);
+      this.colors.push(tint[0], tint[1], tint[2]);
       const sample = light[corner]!;
-      this.lights.push(sample[0], sample[1]);
+      this.lights.push(sample[0], sample[1], AO_LEVELS[ao[corner]!] ?? 1);
     }
     if (ao[0]! + ao[2]! > ao[1]! + ao[3]!) this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     else this.indices.push(base + 1, base + 2, base + 3, base + 1, base + 3, base);
@@ -77,7 +82,8 @@ class GeometryBuilder {
       const base = this.positions.length / 3;
       this.positions.push(x + ax, y, z + az, x + bx, y, z + bz, x + bx, y + 1, z + bz, x + ax, y + 1, z + az);
       this.uvs.push(uv[0], uv[1], uv[2], uv[1], uv[2], uv[3], uv[0], uv[3]);
-      for (let corner = 0; corner < 4; corner += 1) { this.colors.push(tint[0] * 0.9, tint[1] * 0.9, tint[2] * 0.9); this.lights.push(light[0], light[1]); }
+      // Plants are lit as if they faced the sky, a touch darker at the root.
+      for (let corner = 0; corner < 4; corner += 1) { this.normals.push(0, 1, 0); this.colors.push(tint[0], tint[1], tint[2]); this.lights.push(light[0], light[1], corner < 2 ? 0.72 : 0.96); }
       this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2);
       this.quadCount += 2;
     }
@@ -103,14 +109,14 @@ class GeometryBuilder {
       const base = this.positions.length / 3;
       this.positions.push(side[0], y, side[1], side[2], y, side[3], side[4], y + h, side[5], side[6], y + h, side[7]);
       this.uvs.push(su0, uv[1], su1, uv[1], su1, vTop, su0, vTop);
-      for (let corner = 0; corner < 4; corner += 1) { this.colors.push(1, 1, 1); this.lights.push(light[0], light[1]); }
+      for (let corner = 0; corner < 4; corner += 1) { this.normals.push(0, 1, 0); this.colors.push(1, 1, 1); this.lights.push(light[0], light[1], 1); }
       this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2);
       this.quadCount += 2;
     }
     const base = this.positions.length / 3;
     this.positions.push(x0, y + h, z1, x1, y + h, z1, x1, y + h, z0, x0, y + h, z0);
     this.uvs.push(su0, uv[1] + vh * (11 / 16), su1, uv[1] + vh * (11 / 16), su1, vTop, su0, vTop);
-    for (let corner = 0; corner < 4; corner += 1) { this.colors.push(1, 1, 1); this.lights.push(light[0], light[1]); }
+    for (let corner = 0; corner < 4; corner += 1) { this.normals.push(0, 1, 0); this.colors.push(1, 1, 1); this.lights.push(light[0], light[1], 1); }
     this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     this.quadCount += 1;
   }
@@ -119,6 +125,7 @@ class GeometryBuilder {
     return Object.freeze({
       positions: new Float32Array(this.positions),
       uvs: new Float32Array(this.uvs),
+      normals: new Float32Array(this.normals),
       colors: new Float32Array(this.colors),
       lights: new Float32Array(this.lights),
       indices: new Uint32Array(this.indices),
@@ -154,6 +161,11 @@ class Sampler {
     if (y < 0) return 0;
     const chunk = this.chunkFor(x, z);
     return chunk === undefined ? 0xf0 : chunk.light[chunkIndex(x & 15, y, z & 15)] ?? 0;
+  }
+  /** Biome of a column, falling back to `fallback` where the neighbour chunk is not loaded. */
+  biome(x: number, z: number, fallback: number): number {
+    const chunk = this.chunkFor(x, z);
+    return chunk === undefined ? fallback : chunk.biomes[(z & 15) * CHUNK + (x & 15)] ?? fallback;
   }
   skyLight(x: number, y: number, z: number): number { return this.light(x, y, z) >> 4; }
   blockLight(x: number, y: number, z: number): number { return this.light(x, y, z) & 15; }
@@ -212,10 +224,31 @@ function blockLightSample(world: Sampler, x: number, y: number, z: number): read
   return [world.skyLight(x, y, z) / 15, world.blockLight(x, y, z) / 15];
 }
 
-function tintFor(definition: BlockDefinition, biome: number, face: FaceSpec["tile"]): readonly [number, number, number] {
-  if (definition.tint === "grass") return face === "top" || definition.shape === "cross" ? unpackColor(BIOME_GRASS[biome] ?? 0x91bd59) : [1, 1, 1];
-  if (definition.tint === "foliage") return unpackColor(BIOME_FOLIAGE[biome] ?? 0x77ab2f);
-  return [1, 1, 1];
+const WHITE: readonly [number, number, number] = Object.freeze([1, 1, 1]) as readonly [number, number, number];
+const AMBER_LIGHT = unpackColor(0xf6b83c);
+const AMBER_DEEP = unpackColor(0xdd7632);
+
+/** Per-column grass and foliage tints, averaged over a 5 × 5 neighbourhood so biome borders melt into each other. */
+function blendTints(world: Sampler, x0: number, z0: number, biomes: Uint8Array): Readonly<{ grass: Float32Array; foliage: Float32Array }> {
+  const grass = new Float32Array(CHUNK * CHUNK * 3);
+  const foliage = new Float32Array(CHUNK * CHUNK * 3);
+  const palette = (table: readonly number[]): readonly (readonly [number, number, number])[] => table.map(unpackColor);
+  const grassPalette = palette(BIOME_GRASS);
+  const foliagePalette = palette(BIOME_FOLIAGE);
+  for (let lz = 0; lz < CHUNK; lz += 1) for (let lx = 0; lx < CHUNK; lx += 1) {
+    const own = biomes[lz * CHUNK + lx] ?? BIOME.plains;
+    let gr = 0; let gg = 0; let gb = 0; let fr = 0; let fg = 0; let fb = 0;
+    for (let dz = -2; dz <= 2; dz += 1) for (let dx = -2; dx <= 2; dx += 1) {
+      const biome = world.biome(x0 + lx + dx, z0 + lz + dz, own);
+      const g = grassPalette[biome] ?? grassPalette[BIOME.plains]!;
+      const f = foliagePalette[biome] ?? foliagePalette[BIOME.plains]!;
+      gr += g[0]; gg += g[1]; gb += g[2]; fr += f[0]; fg += f[1]; fb += f[2];
+    }
+    const index = (lz * CHUNK + lx) * 3;
+    grass[index] = gr / 25; grass[index + 1] = gg / 25; grass[index + 2] = gb / 25;
+    foliage[index] = fr / 25; foliage[index + 1] = fg / 25; foliage[index + 2] = fb / 25;
+  }
+  return { grass, foliage };
 }
 
 /** Builds opaque, cutout (alpha-tested) and water geometry for one chunk column. */
@@ -226,6 +259,20 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
   const water = new GeometryBuilder();
   const x0 = chunk.cx * CHUNK;
   const z0 = chunk.cz * CHUNK;
+  const tints = blendTints(world, x0, z0, chunk.biomes);
+  const tintFor = (definition: BlockDefinition, lx: number, lz: number, x: number, y: number, z: number, face: FaceSpec["tile"]): readonly [number, number, number] => {
+    if (definition.tint === "none") return WHITE;
+    const index = (lz * CHUNK + lx) * 3;
+    if (definition.tint === "grass") {
+      // The soil under a turf block keeps its own colour; the side tile marks its soil pixels as untinted.
+      if (face === "bottom") return WHITE;
+      return [tints.grass[index]!, tints.grass[index + 1]!, tints.grass[index + 2]!];
+    }
+    // Every leaf block leans a little lighter or darker so canopies read as dappled, not flat.
+    const dapple = 0.9 + hash3(x, y, z, 77) * 0.2;
+    if (definition.tint === "amber") { const t = hash3(x, y, z, 78); return [(AMBER_DEEP[0] + (AMBER_LIGHT[0] - AMBER_DEEP[0]) * t) * dapple, (AMBER_DEEP[1] + (AMBER_LIGHT[1] - AMBER_DEEP[1]) * t) * dapple, (AMBER_DEEP[2] + (AMBER_LIGHT[2] - AMBER_DEEP[2]) * t) * dapple]; }
+    return [tints.foliage[index]! * dapple, tints.foliage[index + 1]! * dapple, tints.foliage[index + 2]! * dapple];
+  };
   let maxHeight = 0;
   for (let column = 0; column < CHUNK * CHUNK; column += 1) if ((chunk.heights[column] ?? -1) > maxHeight) maxHeight = chunk.heights[column]!;
   const topY = Math.min(HEIGHT - 1, maxHeight + 1);
@@ -237,7 +284,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
     const z = z0 + lz;
     const biome = chunk.biomes[lz * CHUNK + lx] ?? BIOME.plains;
     if (definition.shape === "cross") {
-      cutout.cross(x, y, z, tileUv(definition.tiles.top), blockLightSample(world, x, y, z), tintFor(definition, biome, "top"));
+      cutout.cross(x, y, z, tileUv(definition.tiles.top), blockLightSample(world, x, y, z), tintFor(definition, lx, lz, x, y, z, "top"));
       continue;
     }
     if (definition.shape === "torch") {
@@ -258,12 +305,12 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
         const uv = tileUv(definition.tiles.top);
         const light = blockLightSample(world, nx, ny, nz);
         const lowered = face.normal[1] === 1 ? 2 / 16 : 0;
-        water.quad(x, y, z, face, uv, [3, 3, 3, 3], [light, light, light, light], [1, 1, 1], lowered);
+        water.quad(x, y, z, face, uv, [3, 3, 3, 3], [light, light, light, light], WHITE, lowered);
         continue;
       }
       if (neighbourDefinition.opaque && neighbourDefinition.solid) continue;
       // Glass, ice and water hide faces between equal neighbours; leaves keep every face so holes never line up.
-      if (!definition.opaque && neighbour === id && definition.tint !== "foliage") continue;
+      if (!definition.opaque && neighbour === id && definition.tint === "none") continue;
       if (neighbour === WATER && !definition.opaque && definition.solid && face.normal[1] === 1) continue;
       const ao: [number, number, number, number] = [3, 3, 3, 3];
       const light: (readonly [number, number])[] = [];
@@ -274,7 +321,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       }
       let tile = face.tile === "top" ? definition.tiles.top : face.tile === "bottom" ? definition.tiles.bottom : face.tile === "front" ? definition.tiles.front : definition.tiles.side;
       if (snowy) tile = face.tile === "top" ? TILE.snow : face.tile === "bottom" ? TILE.dirt : TILE.grassSideSnow;
-      const tint = snowy ? [1, 1, 1] as const : tintFor(definition, biome, face.tile);
+      const tint = snowy ? WHITE : tintFor(definition, lx, lz, x, y, z, face.tile);
       const builder = definition.opaque ? opaque : cutout;
       builder.quad(x, y, z, face, tileUv(tile), ao, light, tint, definition.shape === "slab" ? 1 - definition.slabHeight : 0, definition.key === "cactus" && face.normal[1] === 0 ? 1 / 16 : 0);
     }

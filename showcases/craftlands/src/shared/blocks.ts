@@ -58,7 +58,7 @@ export const TILE = Object.freeze({
 
 export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "none";
 export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab";
-export type Tint = "none" | "grass" | "foliage";
+export type Tint = "none" | "grass" | "foliage" | "amber";
 
 export interface BlockDefinition {
   readonly id: number;
@@ -165,7 +165,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(LEAVES, "oak_leaves", "Oak Leaves", { opaque: false, hardness: 0.2, drop: null, bonus: { key: "apple", chance: 0.08 }, lightFilter: 1, top: TILE.leaves, tint: "foliage", color: 0x48b518, sound: "grass" }),
   block(GLASS, "glass", "Glass", { opaque: false, hardness: 0.3, drop: null, top: TILE.glass, color: 0xc0f0ff, sound: "glass" }),
   block(DIAMOND_ORE, "diamond_ore", "Diamond Ore", { hardness: 3, tool: "pickaxe", tier: 3, drop: "diamond", top: TILE.diamondOre, color: 0x5decf5, xp: [3, 7] }),
-  block(CRAFTING_TABLE, "crafting_table", "Crafting Table", { hardness: 2.5, tool: "axe", top: TILE.craftingTop, side: TILE.craftingSide, bottom: TILE.planks, front: TILE.craftingFront, color: 0x8b6b43, sound: "wood" }),
+  block(CRAFTING_TABLE, "crafting_table", "Workbench", { hardness: 2.5, tool: "axe", top: TILE.craftingTop, side: TILE.craftingSide, bottom: TILE.planks, front: TILE.craftingFront, color: 0x8b6b43, sound: "wood" }),
   block(FURNACE, "furnace", "Furnace", { hardness: 3.5, tool: "pickaxe", tier: 1, top: TILE.furnaceTop, side: TILE.furnaceSide, front: TILE.furnaceFront, color: 0x6e6e6e }),
   block(FURNACE_LIT, "furnace_lit", "Furnace", { hardness: 3.5, tool: "pickaxe", tier: 1, drop: "furnace", light: 13, top: TILE.furnaceTop, side: TILE.furnaceSide, front: TILE.furnaceFrontLit, color: 0x6e6e6e }),
   block(TORCH, "torch", "Torch", { solid: false, opaque: false, shape: "torch", hardness: 0, light: 14, top: TILE.torch, color: 0xffd86b, sound: "wood" }),
@@ -182,8 +182,8 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(CACTUS, "cactus", "Cactus", { opaque: false, hardness: 0.4, top: TILE.cactusTop, side: TILE.cactusSide, color: 0x5a8a2c, sound: "cloth" }),
   block(DEAD_BUSH, "dead_bush", "Dead Bush", { solid: false, opaque: false, shape: "cross", hardness: 0, drop: "stick", dropCount: [0, 2], top: TILE.deadBush, color: 0x8a6a3a, replaceable: true, sound: "grass" }),
   block(BIRCH_LOG, "birch_log", "Birch Log", { hardness: 2, tool: "axe", top: TILE.birchLogTop, side: TILE.birchLogSide, color: 0xd7d3c8, sound: "wood" }),
-  block(BIRCH_LEAVES, "birch_leaves", "Birch Leaves", { opaque: false, hardness: 0.2, drop: null, bonus: { key: "sapling", chance: 0.05 }, lightFilter: 1, top: TILE.birchLeaves, tint: "foliage", color: 0x80a755, sound: "grass" }),
-  block(GLOWSTONE, "glowstone", "Glowstone", { hardness: 0.3, light: 15, top: TILE.glowstone, color: 0xf9d17a, sound: "glass" }),
+  block(BIRCH_LEAVES, "birch_leaves", "Birch Leaves", { opaque: false, hardness: 0.2, drop: null, bonus: { key: "sapling", chance: 0.05 }, lightFilter: 1, top: TILE.birchLeaves, tint: "amber", color: 0xe89a38, sound: "grass" }),
+  block(GLOWSTONE, "glowstone", "Lumen Block", { hardness: 0.3, light: 15, top: TILE.glowstone, color: 0xf9d17a, sound: "glass" }),
   block(BOOKSHELF, "bookshelf", "Bookshelf", { hardness: 1.5, tool: "axe", top: TILE.planks, side: TILE.bookshelf, color: 0xa8845a, sound: "wood" }),
   block(ICE, "ice", "Ice", { opaque: false, hardness: 0.5, tool: "pickaxe", drop: null, lightFilter: 2, top: TILE.ice, color: 0x9fd2ff, sound: "glass" }),
   block(CLAY, "clay", "Clay", { hardness: 0.6, tool: "shovel", drop: "clay_ball", dropCount: [4, 4], top: TILE.clay, color: 0x9ea4b0, sound: "gravel" }),

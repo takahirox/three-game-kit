@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { createParticleEmitter, type ParticleEmitter } from "@three-game-kit/client/particles";
 import type { RenderingFeatureAdapter } from "@three-game-kit/client/rendering";
-import { AIR, TILE, blockByKey } from "../shared/blocks.js";
+import { AIR, TILE, blockByKey, type BlockDefinition } from "../shared/blocks.js";
 import { itemByKey } from "../shared/items.js";
 import { CHUNK, HEIGHT, chunkKey } from "../shared/terrain.js";
 import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
@@ -11,7 +11,7 @@ import type { Vec3, World } from "../shared/world.js";
 import { ATLAS_SIZE, paintAtlas, tileUv } from "./atlas.js";
 import { meshChunk, type ChunkGeometry } from "./mesher.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
-import { hash2 } from "../shared/noise.js";
+import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 
 export interface CraftlandsRendererInspection {
@@ -56,60 +56,21 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   inspect(): CraftlandsRendererInspection;
 }
 
-const SKY_NIGHT = new THREE.Color(0x070b18);
-const SKY_DAWN = new THREE.Color(0xf0a060);
-const SKY_DAY = new THREE.Color(0x78a7ff);
-const FOG_DAY = new THREE.Color(0xc0d8ff);
-const SUN_RADIUS = 180;
 const BASE_FOV = 70;
+const CLOUD_HEIGHT = HEIGHT + 30;
+const CLOUD_FADE = 720;
 
-const CHUNK_VERTEX = /* glsl */ `
-attribute vec2 light;
-attribute vec3 color;
-varying vec2 vUv;
-varying vec3 vColor;
-varying vec2 vLight;
-varying float vDist;
-varying vec3 vWorld;
-void main() {
-  vUv = uv;
-  vColor = color;
-  vLight = light;
-  vWorld = position;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vDist = length(mv.xyz);
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const CHUNK_FRAGMENT = /* glsl */ `
-uniform sampler2D atlas;
-uniform float daylight;
-uniform vec3 fogColor;
-uniform float fogNear;
-uniform float fogFar;
-uniform float alphaTest;
-uniform float opacity;
-uniform float ripple;
-uniform float time;
-varying vec2 vUv;
-varying vec3 vColor;
-varying vec2 vLight;
-varying float vDist;
-varying vec3 vWorld;
-void main() {
-  vec4 tex = texture2D(atlas, vUv);
-  if (tex.a < alphaTest) discard;
-  // Water shimmers with two slow travelling waves.
-  tex.rgb *= 1.0 + ripple * 0.08 * (sin(vWorld.x * 1.7 + vWorld.z * 0.9 + time * 1.6) + sin(vWorld.z * 2.3 - vWorld.x * 0.6 - time * 1.1));
-  float sky = vLight.x * daylight;
-  float level = max(sky, vLight.y);
-  float brightness = level / (4.0 - 3.0 * level);
-  brightness = 0.05 + 0.95 * brightness;
-  float warm = clamp(vLight.y - sky, 0.0, 1.0);
-  vec3 lit = tex.rgb * vColor * brightness * mix(vec3(1.0), vec3(1.05, 0.96, 0.84), warm * 0.6);
-  float fog = smoothstep(fogNear, fogFar, vDist);
-  gl_FragColor = vec4(mix(lit, fogColor, fog), tex.a * opacity);
-}`;
+/** Sky and light palette keyed by time of day; every colour is interpolated on the CPU and fed to the shaders. */
+const PALETTE = Object.freeze({
+  zenithDay: new THREE.Color(0x3a8ad8), zenithDusk: new THREE.Color(0x4b4a9c), zenithNight: new THREE.Color(0x060a1a),
+  horizonDay: new THREE.Color(0xc4e6f0), horizonDusk: new THREE.Color(0xffa565), horizonNight: new THREE.Color(0x131c38),
+  ambientDay: new THREE.Color(0.6, 0.64, 0.76), ambientNight: new THREE.Color(0.17, 0.2, 0.32),
+  sunHigh: new THREE.Color(0.5, 0.46, 0.36), sunLow: new THREE.Color(0.62, 0.38, 0.2), moon: new THREE.Color(0.12, 0.15, 0.25),
+  glowDay: new THREE.Color(0.3, 0.28, 0.22), glowDusk: new THREE.Color(1.0, 0.46, 0.16), glowNight: new THREE.Color(0.06, 0.08, 0.14),
+  cloudDay: new THREE.Color(0xffffff), cloudDusk: new THREE.Color(0xffc49a), cloudNight: new THREE.Color(0x2a3350),
+  cloudShadeDay: new THREE.Color(0xb9c9e2), cloudShadeDusk: new THREE.Color(0x8a6a8e), cloudShadeNight: new THREE.Color(0x121a30),
+  underwater: new THREE.Color(0x0e5a78), torch: new THREE.Color(1.08, 0.82, 0.52),
+});
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
@@ -117,7 +78,7 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 }
 
 interface ChunkEntry { readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; }
-interface ItemEntry { readonly group: THREE.Group; readonly material: THREE.MeshBasicMaterial; key: string; }
+interface ItemEntry { readonly group: THREE.Group; readonly material: THREE.ShaderMaterial; readonly geometry: THREE.BufferGeometry; key: string; }
 
 class Renderer implements CraftlandsRenderer {
   readonly debris: ParticleEmitter;
@@ -125,17 +86,18 @@ class Renderer implements CraftlandsRenderer {
   readonly atlasCanvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.05, 512);
+  private readonly camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.05, 900);
   private readonly atlas: THREE.CanvasTexture;
   private readonly opaqueMaterial: THREE.ShaderMaterial;
   private readonly cutoutMaterial: THREE.ShaderMaterial;
   private readonly waterMaterial: THREE.ShaderMaterial;
-  private readonly sunDisc: THREE.Mesh;
-  private readonly moonDisc: THREE.Mesh;
-  private readonly stars: THREE.Points;
-  private readonly starMaterial: THREE.PointsMaterial;
-  private readonly clouds: THREE.InstancedMesh;
-  private readonly cloudMaterial: THREE.MeshBasicMaterial;
+  private readonly skyUniforms: { zenithColor: { value: THREE.Color }; horizonColor: { value: THREE.Color }; sunDir: { value: THREE.Vector3 }; glowColor: { value: THREE.Color }; fogTint: { value: THREE.Color }; fogTintMix: { value: number } };
+  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number } };
+  private readonly skyDome: THREE.Mesh;
+  private readonly skyMaterial: THREE.ShaderMaterial;
+  private readonly clouds: THREE.Mesh;
+  private readonly cloudMaterial: THREE.ShaderMaterial;
+  private readonly sunPosition = new THREE.Vector3(0, 1, 0);
   private readonly highlight: THREE.LineSegments;
   private readonly crack: THREE.Mesh;
   private readonly crackMaterial: THREE.MeshBasicMaterial;
@@ -147,8 +109,8 @@ class Renderer implements CraftlandsRenderer {
   private readonly handItem: THREE.Mesh;
   private readonly handItemGeometry: THREE.PlaneGeometry;
   private readonly handArm: THREE.Mesh;
-  private readonly handMaterial: THREE.MeshBasicMaterial;
-  private readonly handItemMaterial: THREE.MeshBasicMaterial;
+  private readonly handMaterial: THREE.ShaderMaterial;
+  private readonly handItemMaterial: THREE.ShaderMaterial;
   private readonly handArmMaterial: THREE.MeshBasicMaterial;
   private readonly mobs: MobRenderer;
   private readonly items = new Map<number, ItemEntry>();
@@ -158,8 +120,6 @@ class Renderer implements CraftlandsRenderer {
   private readonly orbMaterial: THREE.MeshBasicMaterial;
   private readonly quillGeometry: THREE.BoxGeometry;
   private readonly quillMaterial: THREE.MeshBasicMaterial;
-  private readonly itemBlockGeometry: THREE.BoxGeometry;
-  private readonly itemFlatGeometry: THREE.PlaneGeometry;
   private readonly chunks = new Map<string, ChunkEntry>();
   private readonly dirty = new Set<string>();
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -174,6 +134,7 @@ class Renderer implements CraftlandsRenderer {
   private fov = BASE_FOV;
   private baseFov = BASE_FOV;
   private daylight = 1;
+  private starOpacity = 0;
   private frameCount = 0;
   private drawCalls = 0;
   private chunkRebuilds = 0;
@@ -195,7 +156,7 @@ class Renderer implements CraftlandsRenderer {
     this.renderer.setPixelRatio(testMode ? 1 : Math.min(devicePixelRatio, coarse ? 1.5 : 2));
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.info.autoReset = false;
-    this.scene.background = SKY_DAY.clone();
+    this.scene.background = PALETTE.horizonDay.clone();
     this.camera.rotation.order = "YXZ";
     this.scene.add(this.camera);
 
@@ -205,47 +166,49 @@ class Renderer implements CraftlandsRenderer {
     this.atlas.minFilter = THREE.NearestFilter;
     this.atlas.generateMipmaps = false;
     this.atlas.colorSpace = THREE.NoColorSpace;
-    const chunkMaterial = (alphaTest: number, opacity: number, transparent: boolean, doubleSide: boolean): THREE.ShaderMaterial => this.mat(new THREE.ShaderMaterial({
+    this.skyUniforms = { zenithColor: { value: PALETTE.zenithDay.clone() }, horizonColor: { value: PALETTE.horizonDay.clone() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, glowColor: { value: PALETTE.glowDay.clone() }, fogTint: { value: PALETTE.underwater.clone() }, fogTintMix: { value: 0 } };
+    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 } };
+    // The uniform objects are shared by reference, so one update per frame reaches every material.
+    const chunkMaterial = (alphaTest: number, transparent: boolean, doubleSide: boolean): THREE.ShaderMaterial => this.mat(new THREE.ShaderMaterial({
       vertexShader: CHUNK_VERTEX,
       fragmentShader: CHUNK_FRAGMENT,
-      uniforms: { atlas: { value: this.atlas }, daylight: { value: 1 }, fogColor: { value: FOG_DAY.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, alphaTest: { value: alphaTest }, opacity: { value: opacity }, ripple: { value: transparent ? 1 : 0 }, time: { value: 0 } },
+      uniforms: { atlas: { value: this.atlas }, alphaTest: { value: alphaTest }, liquid: { value: transparent ? 1 : 0 }, ...this.skyUniforms, ...this.lightUniforms },
       transparent,
       depthWrite: !transparent,
       side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
     }));
-    this.opaqueMaterial = chunkMaterial(0, 1, false, false);
-    this.cutoutMaterial = chunkMaterial(0.5, 1, false, true);
-    this.waterMaterial = chunkMaterial(0, 0.8, true, true);
+    this.opaqueMaterial = chunkMaterial(0, false, false);
+    this.cutoutMaterial = chunkMaterial(0.5, false, true);
+    this.waterMaterial = chunkMaterial(0, true, true);
 
-    const discGeometry = this.geo(new THREE.PlaneGeometry(30, 30));
-    this.sunDisc = new THREE.Mesh(discGeometry, this.mat(new THREE.MeshBasicMaterial({ map: this.atlas, transparent: true, fog: false, depthWrite: false })));
-    this.moonDisc = new THREE.Mesh(this.geo(new THREE.PlaneGeometry(20, 20)), this.mat(new THREE.MeshBasicMaterial({ map: this.atlas, transparent: true, fog: false, depthWrite: false })));
-    this.setPlaneTile(discGeometry, TILE.sun);
-    this.setPlaneTile(this.moonDisc.geometry as THREE.PlaneGeometry, TILE.moon);
-    this.sunDisc.renderOrder = -10;
-    this.moonDisc.renderOrder = -10;
-    this.scene.add(this.sunDisc, this.moonDisc);
+    // Sky dome: drawn at the far plane around the camera; sun, moon and stars live in its shader.
+    this.skyMaterial = this.mat(new THREE.ShaderMaterial({
+      vertexShader: SKY_VERTEX,
+      fragmentShader: SKY_FRAGMENT,
+      uniforms: { moonDir: { value: new THREE.Vector3(0, -1, 0) }, sunPos: { value: this.sunPosition }, sunDisc: { value: new THREE.Color(1, 0.97, 0.85) }, starOpacity: { value: 0 }, skyDarken: { value: 1 }, time: this.lightUniforms.time, ...this.skyUniforms },
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: false,
+    }));
+    this.skyDome = new THREE.Mesh(this.geo(new THREE.BoxGeometry(2, 2, 2)), this.skyMaterial);
+    this.skyDome.frustumCulled = false;
+    this.skyDome.renderOrder = -100;
+    this.scene.add(this.skyDome);
 
-    const starPositions = new Float32Array(700 * 3);
-    for (let index = 0; index < 700; index += 1) {
-      const theta = hash2(index, 0, 5) * Math.PI * 2;
-      const phi = Math.acos(hash2(index, 1, 5) * 0.98);
-      starPositions[index * 3] = Math.cos(theta) * Math.sin(phi) * 300;
-      starPositions[index * 3 + 1] = Math.cos(phi) * 300 + 6;
-      starPositions[index * 3 + 2] = Math.sin(theta) * Math.sin(phi) * 300;
-    }
-    const starGeometry = this.geo(new THREE.BufferGeometry());
-    starGeometry.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
-    this.starMaterial = this.mat(new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
-    this.stars = new THREE.Points(starGeometry, this.starMaterial);
-    this.stars.renderOrder = -11;
-    this.scene.add(this.stars);
-
-    // Flat pixel clouds: a 24 × 24 cell field of 12-block squares, cells chosen by hashed noise, drifting east.
-    this.cloudMaterial = this.mat(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, fog: false }));
-    const cloudGeometry = this.geo(new THREE.BoxGeometry(12, 4, 12));
-    this.clouds = new THREE.InstancedMesh(cloudGeometry, this.cloudMaterial, 24 * 24);
+    // Clouds: one large sheet that follows the camera; the pattern is anchored to world space so it drifts, not slides.
+    this.cloudMaterial = this.mat(new THREE.ShaderMaterial({
+      vertexShader: CLOUD_VERTEX,
+      fragmentShader: CLOUD_FRAGMENT,
+      uniforms: { time: this.lightUniforms.time, coverage: { value: 0.5 }, opacity: { value: 0.92 }, cloudLight: { value: PALETTE.cloudDay.clone() }, cloudShade: { value: PALETTE.cloudShadeDay.clone() }, fade: { value: CLOUD_FADE }, ...this.skyUniforms },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }));
+    const cloudGeometry = this.geo(new THREE.PlaneGeometry(CLOUD_FADE * 2.2, CLOUD_FADE * 2.2));
+    cloudGeometry.rotateX(-Math.PI / 2);
+    this.clouds = new THREE.Mesh(cloudGeometry, this.cloudMaterial);
     this.clouds.frustumCulled = false;
+    this.clouds.renderOrder = 5;
     this.scene.add(this.clouds);
 
     this.highlight = new THREE.LineSegments(this.geo(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004))), this.mat(new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4 })));
@@ -257,12 +220,13 @@ class Renderer implements CraftlandsRenderer {
     this.scene.add(this.highlight, this.crack);
 
     // First-person hand: block cube, flat item sprite, or the bare arm; drawn in a depth-cleared pass.
-    this.handMaterial = this.mat(new THREE.MeshBasicMaterial({ map: this.atlas, vertexColors: true }));
+    this.handMaterial = this.propMaterial(false);
     this.handBlockGeometry = this.geo(new THREE.BoxGeometry(0.4, 0.4, 0.4));
     this.handBlock = new THREE.Mesh(this.handBlockGeometry, this.handMaterial);
     this.handBlock.frustumCulled = false;
-    this.handItemMaterial = this.mat(new THREE.MeshBasicMaterial({ map: this.atlas, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }));
+    this.handItemMaterial = this.propMaterial(true);
     this.handItemGeometry = this.geo(new THREE.PlaneGeometry(0.55, 0.55));
+    this.paintGeometry(this.handItemGeometry, 1, 1, 1);
     this.handItem = new THREE.Mesh(this.handItemGeometry, this.handItemMaterial);
     this.handItem.frustumCulled = false;
     this.handArmMaterial = this.mat(new THREE.MeshBasicMaterial({ map: this.atlas }));
@@ -280,8 +244,6 @@ class Renderer implements CraftlandsRenderer {
     this.orbMaterial = this.mat(new THREE.MeshBasicMaterial({ map: this.atlas, transparent: true, alphaTest: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
     this.quillGeometry = this.geo(new THREE.BoxGeometry(0.05, 0.05, 0.6));
     this.quillMaterial = this.mat(new THREE.MeshBasicMaterial({ color: 0xc23a7a }));
-    this.itemBlockGeometry = this.geo(new THREE.BoxGeometry(0.25, 0.25, 0.25));
-    this.itemFlatGeometry = this.geo(new THREE.PlaneGeometry(0.3, 0.3));
     this.mobs = createMobRenderer(this.scene, this.atlas, tileUv);
 
     const cube = [-0.5, -0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, -0.5, 0.5, -0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5];
@@ -318,6 +280,36 @@ class Renderer implements CraftlandsRenderer {
 
   private geo<T extends THREE.BufferGeometry>(geometry: T): T { this.geometries.push(geometry); return geometry; }
   private mat<T extends THREE.Material>(material: T): T { this.materials.push(material); return material; }
+
+  /** Material for small atlas-textured props (held block, dropped items): vertex tint × a brightness uniform. */
+  private propMaterial(doubleSide: boolean): THREE.ShaderMaterial {
+    return this.mat(new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } }, side: doubleSide ? THREE.DoubleSide : THREE.FrontSide }));
+  }
+
+  /** Fills (or creates) the per-vertex tint attribute with one colour. */
+  private paintGeometry(geometry: THREE.BufferGeometry, r: number, g: number, b: number): void {
+    const count = geometry.getAttribute("position").count;
+    let attribute = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+    if (attribute === undefined) { attribute = new THREE.BufferAttribute(new Float32Array(count * 3), 3); geometry.setAttribute("color", attribute); }
+    for (let index = 0; index < count; index += 1) attribute.setXYZ(index, r, g, b);
+    attribute.needsUpdate = true;
+  }
+
+  /** Tiles and per-face shading for a block-shaped prop; turf and leaves pick up a representative tint. */
+  private paintBlockGeometry(geometry: THREE.BoxGeometry, block: BlockDefinition): void {
+    const t = block.tiles;
+    this.setBoxTiles(geometry, [t.side, t.side, t.top, t.bottom, t.front, t.side]);
+    const tint = block.tint === "grass" ? [0.61, 0.82, 0.35] : block.tint === "foliage" ? [0.44, 0.75, 0.29] : block.tint === "amber" ? [0.93, 0.6, 0.22] : [1, 1, 1];
+    const shades = [0.72, 0.72, 1, 0.55, 0.86, 0.86];
+    let attribute = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+    if (attribute === undefined) { attribute = new THREE.BufferAttribute(new Float32Array(24 * 3), 3); geometry.setAttribute("color", attribute); }
+    for (let face = 0; face < 6; face += 1) for (let vertex = 0; vertex < 4; vertex += 1) {
+      const tinted = block.tint !== "none" && !(block.tint === "grass" && face === 3);
+      const shade = shades[face]!;
+      attribute.setXYZ(face * 4 + vertex, shade * (tinted ? tint[0]! : 1), shade * (tinted ? tint[1]! : 1), shade * (tinted ? tint[2]! : 1));
+    }
+    attribute.needsUpdate = true;
+  }
 
   private setPlaneTile(geometry: THREE.PlaneGeometry, tile: number): void {
     const [u0, v0, u1, v1] = tileUv(tile);
@@ -365,8 +357,9 @@ class Renderer implements CraftlandsRenderer {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(chunk.positions, 3));
     geometry.setAttribute("uv", new THREE.BufferAttribute(chunk.uvs, 2));
+    geometry.setAttribute("normal", new THREE.BufferAttribute(chunk.normals, 3));
     geometry.setAttribute("color", new THREE.BufferAttribute(chunk.colors, 3));
-    geometry.setAttribute("light", new THREE.BufferAttribute(chunk.lights, 2));
+    geometry.setAttribute("light", new THREE.BufferAttribute(chunk.lights, 3));
     geometry.setIndex(new THREE.BufferAttribute(chunk.indices, 1));
     geometry.computeBoundingSphere();
     return geometry;
@@ -430,16 +423,17 @@ class Renderer implements CraftlandsRenderer {
     this.handItem.visible = false;
     this.handArm.visible = false;
     if (block !== undefined && block.id !== AIR && (block.shape === "cube" || block.shape === "slab")) {
-      const t = block.tiles;
-      this.setBoxTiles(this.handBlockGeometry, [t.side, t.side, t.top, t.bottom, t.front, t.side]);
-      const colors = this.handBlockGeometry.getAttribute("color") as THREE.BufferAttribute | undefined;
-      const shades = [0.6, 0.6, 1, 0.5, 0.8, 0.8];
-      const array = new Float32Array(24 * 3);
-      for (let face = 0; face < 6; face += 1) for (let vertex = 0; vertex < 4; vertex += 1) { const tint = block.tint === "grass" && face === 2 ? [0.57, 0.74, 0.35] : block.tint === "foliage" ? [0.47, 0.67, 0.18] : [1, 1, 1]; const index = (face * 4 + vertex) * 3; array[index] = shades[face]! * tint[0]!; array[index + 1] = shades[face]! * tint[1]!; array[index + 2] = shades[face]! * tint[2]!; }
-      if (colors === undefined) this.handBlockGeometry.setAttribute("color", new THREE.BufferAttribute(array, 3)); else { (colors.array as Float32Array).set(array); colors.needsUpdate = true; }
+      this.paintBlockGeometry(this.handBlockGeometry, block);
       this.handBlock.visible = true;
+    } else if (block !== undefined && block.id !== AIR) {
+      // Plants and torches are held as flat sprites of their own tile.
+      this.setPlaneTile(this.handItemGeometry, block.tiles.top);
+      const tint = block.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1];
+      this.paintGeometry(this.handItemGeometry, tint[0]!, tint[1]!, tint[2]!);
+      this.handItem.visible = true;
     } else if (item !== undefined) {
       this.setPlaneTile(this.handItemGeometry, item.tile);
+      this.paintGeometry(this.handItemGeometry, 1, 1, 1);
       this.handItem.visible = true;
     } else {
       this.handArm.visible = true;
@@ -519,42 +513,52 @@ class Renderer implements CraftlandsRenderer {
       seen.add(item.id);
       let entry = this.items.get(item.id);
       if (entry === undefined || entry.key !== item.key) {
-        if (entry !== undefined) { this.scene.remove(entry.group); entry.material.dispose(); }
+        if (entry !== undefined) this.dropItem(entry);
         const block = blockByKey(item.key);
         const definition = itemByKey(item.key);
         const group = new THREE.Group();
-        const material = new THREE.MeshBasicMaterial({ map: this.atlas, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: false });
+        let geometry: THREE.BufferGeometry;
         if (block !== undefined && (block.shape === "cube" || block.shape === "slab")) {
-          const geometry = this.itemBlockGeometry.clone();
-          this.setBoxTiles(geometry, [block.tiles.side, block.tiles.side, block.tiles.top, block.tiles.bottom, block.tiles.front, block.tiles.side]);
-          if (block.tint !== "none") material.color.set(block.tint === "grass" ? 0x91bd59 : 0x77ab2f);
-          group.add(new THREE.Mesh(geometry, material));
+          const box = new THREE.BoxGeometry(0.25, 0.25, 0.25);
+          this.paintBlockGeometry(box, block);
+          geometry = box;
         } else {
-          const geometry = this.itemFlatGeometry.clone();
-          this.setPlaneTile(geometry, definition?.tile ?? block?.tiles.top ?? 0);
-          group.add(new THREE.Mesh(geometry, material));
+          const plane = new THREE.PlaneGeometry(0.3, 0.3);
+          this.setPlaneTile(plane, definition?.tile ?? block?.tiles.top ?? 0);
+          const tint = block?.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1];
+          this.paintGeometry(plane, tint[0]!, tint[1]!, tint[2]!);
+          geometry = plane;
         }
-        entry = { group, material, key: item.key };
+        const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } }, side: THREE.DoubleSide });
+        group.add(new THREE.Mesh(geometry, material));
+        entry = { group, material, geometry, key: item.key };
         this.items.set(item.id, entry);
         this.scene.add(group);
       }
       const bobTime = (snapshot.time + item.id * 0.37);
       entry.group.position.set(item.position.x, item.position.y + 0.15 + Math.sin(bobTime * 2.2) * 0.05, item.position.z);
       entry.group.rotation.y = bobTime * 1.6;
-      entry.material.color.setScalar(this.brightnessAt(item.position.x, item.position.y + 0.3, item.position.z));
+      (entry.material.uniforms["brightness"]!.value as THREE.Color).setScalar(this.brightnessAt(item.position.x, item.position.y + 0.3, item.position.z));
     }
-    for (const [id, entry] of this.items) if (!seen.has(id)) { this.scene.remove(entry.group); entry.material.dispose(); this.items.delete(id); }
+    for (const [id, entry] of this.items) if (!seen.has(id)) { this.dropItem(entry); this.items.delete(id); }
   }
 
+  private dropItem(entry: ItemEntry): void {
+    this.scene.remove(entry.group);
+    entry.material.dispose();
+    entry.geometry.dispose();
+  }
+
+  /** Scalar light for props and creatures, following the same curves as the terrain shader. */
   private brightnessAt(x: number, y: number, z: number): number {
     if (this.world === null) return 1;
     const bx = Math.floor(x);
     const by = Math.floor(y);
     const bz = Math.floor(z);
-    const sky = this.world.skyLight(bx, by, bz) / 15 * this.daylight;
-    const block = this.world.blockLight(bx, by, bz) / 15;
-    const level = Math.max(sky, block);
-    return 0.06 + 0.94 * (level / (4 - 3 * level));
+    const curve = (level: number): number => level * level * (0.55 + 0.45 * level);
+    const sky = curve(this.world.skyLight(bx, by, bz) / 15) * this.daylight;
+    const block = curve(this.world.blockLight(bx, by, bz) / 15);
+    return Math.min(1.1, Math.max(0.05, sky + block * 0.95));
   }
 
   render(): void {
@@ -565,43 +569,51 @@ class Renderer implements CraftlandsRenderer {
     if (snapshot !== null) {
       const theta = (snapshot.timeOfDay - 0.25) * Math.PI * 2;
       const sunHeight = Math.sin(theta);
-      const daylight = smoothstep(-0.12, 0.16, sunHeight);
-      const dawn = 1 - smoothstep(0, 0.2, Math.abs(sunHeight));
-      this.daylight = 0.3 + daylight * 0.7;
+      // The sun's path leans south so east, west, north and south faces all shade differently through the day.
+      this.sunPosition.set(Math.cos(theta), sunHeight, 0.36).normalize();
+      const day = smoothstep(-0.1, 0.22, sunHeight);
+      const dusk = 1 - smoothstep(0.02, 0.4, Math.abs(sunHeight));
       const underwater = snapshot.player.eyeInWater;
-      // The zenith stays blue while the horizon fog turns orange at sunrise and sunset.
-      const sky = SKY_NIGHT.clone().lerp(SKY_DAY, daylight).lerp(SKY_DAWN, dawn * daylight * 0.2);
-      const fogColor = SKY_NIGHT.clone().lerp(FOG_DAY, daylight).lerp(SKY_DAWN, dawn * Math.max(0.35, daylight) * 0.9);
-      if (underwater) { sky.set(0x0d2f6b); fogColor.set(0x0d2f6b); }
-      // Underground the horizon fog goes nearly black so unloaded space beyond a cavern never reads as sky.
-      const eyeSky = this.world === null ? 15 : this.world.skyLight(Math.floor(this.eye.x), Math.floor(this.eye.y), Math.floor(this.eye.z));
-      const caveDark = Math.max(0.08, Math.pow(eyeSky / 15, 1.5));
-      (this.scene.background as THREE.Color).copy(sky).lerp(fogColor.clone().multiplyScalar(caveDark), 1 - caveDark);
-      this.sunDisc.visible = this.sunDisc.visible && caveDark > 0.5;
-      this.moonDisc.visible = this.moonDisc.visible && caveDark > 0.5;
-      this.clouds.visible = caveDark > 0.3;
-      const fogNear = underwater ? 1 : this.renderDistance * CHUNK * 0.72;
-      const fogFar = underwater ? 16 : this.renderDistance * CHUNK * 1.0;
-      for (const material of [this.opaqueMaterial, this.cutoutMaterial, this.waterMaterial]) {
-        material.uniforms["daylight"]!.value = this.daylight;
-        (material.uniforms["fogColor"]!.value as THREE.Color).copy(fogColor).multiplyScalar(underwater ? 1 : caveDark);
-        material.uniforms["fogNear"]!.value = fogNear;
-        material.uniforms["fogFar"]!.value = fogFar;
-        material.uniforms["time"]!.value = snapshot.time % 1000;
-      }
       const eye = this.eye;
-      this.sunDisc.position.set(eye.x + Math.cos(theta) * SUN_RADIUS, eye.y + sunHeight * SUN_RADIUS, eye.z);
-      this.sunDisc.lookAt(eye.x, eye.y, eye.z);
-      this.moonDisc.position.set(eye.x - Math.cos(theta) * SUN_RADIUS, eye.y - sunHeight * SUN_RADIUS, eye.z);
-      this.moonDisc.lookAt(eye.x, eye.y, eye.z);
-      this.sunDisc.visible = !underwater;
-      this.moonDisc.visible = !underwater;
-      this.starMaterial.opacity = (1 - daylight) * 0.9;
-      this.stars.position.set(eye.x, eye.y - 40, eye.z);
-      this.stars.visible = daylight < 0.98 && !underwater;
-      this.cloudMaterial.opacity = 0.35 + daylight * 0.5;
-      this.cloudMaterial.color.set(0xffffff).multiplyScalar(0.3 + daylight * 0.7);
-      this.layoutClouds(snapshot.time);
+      // Underground the sky and fog go nearly black so unloaded space beyond a cavern never reads as daylight.
+      const eyeSky = this.world === null ? 15 : this.world.skyLight(Math.floor(eye.x), Math.floor(eye.y), Math.floor(eye.z));
+      const caveDark = Math.max(0.06, Math.pow(eyeSky / 15, 1.5));
+
+      const sky = this.skyUniforms;
+      sky.zenithColor.value.copy(PALETTE.zenithNight).lerp(PALETTE.zenithDay, day).lerp(PALETTE.zenithDusk, dusk * 0.55 * Math.max(0.25, day));
+      sky.horizonColor.value.copy(PALETTE.horizonNight).lerp(PALETTE.horizonDay, day).lerp(PALETTE.horizonDusk, dusk * Math.max(0.3, day) * 0.85);
+      sky.glowColor.value.copy(PALETTE.glowNight).lerp(PALETTE.glowDay, day).lerp(PALETTE.glowDusk, dusk * Math.max(0.2, day));
+      sky.fogTintMix.value = underwater ? 1 : 0;
+      // One light direction: the sun while it is up, the moon once it has set; both fade out at the horizon.
+      const light = this.lightUniforms;
+      if (sunHeight >= 0) {
+        sky.sunDir.value.copy(this.sunPosition);
+        light.sunColor.value.copy(PALETTE.sunLow).lerp(PALETTE.sunHigh, smoothstep(0.05, 0.5, sunHeight)).multiplyScalar(smoothstep(0, 0.16, sunHeight));
+      } else {
+        sky.sunDir.value.copy(this.sunPosition).negate();
+        light.sunColor.value.copy(PALETTE.moon).multiplyScalar(smoothstep(0, 0.2, -sunHeight));
+      }
+      light.ambientColor.value.copy(PALETTE.ambientNight).lerp(PALETTE.ambientDay, day);
+      light.ambientColor.value.r += dusk * day * 0.06;
+      light.fogNear.value = underwater ? 1 : this.renderDistance * CHUNK * 0.62;
+      light.fogFar.value = underwater ? 18 : this.renderDistance * CHUNK * 1.0;
+      light.fogDarken.value = caveDark;
+      light.time.value = snapshot.time % 1000;
+      // Scalar daylight for props and creatures: the luminance a sky-lit upward face receives.
+      this.daylight = Math.min(1, light.ambientColor.value.g + light.sunColor.value.g * 0.7);
+
+      (this.skyMaterial.uniforms["moonDir"]!.value as THREE.Vector3).copy(this.sunPosition).negate();
+      (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).setRGB(1, 0.72 + 0.25 * smoothstep(0, 0.4, sunHeight), 0.42 + 0.43 * smoothstep(0, 0.4, sunHeight));
+      this.starOpacity = (1 - day) * 0.95;
+      this.skyMaterial.uniforms["starOpacity"]!.value = underwater ? 0 : this.starOpacity;
+      this.skyMaterial.uniforms["skyDarken"]!.value = caveDark;
+      (this.scene.background as THREE.Color).copy(sky.horizonColor.value).multiplyScalar(caveDark);
+      this.skyDome.position.set(eye.x, eye.y, eye.z);
+
+      this.clouds.visible = caveDark > 0.3 && !underwater;
+      this.clouds.position.set(eye.x, CLOUD_HEIGHT, eye.z);
+      (this.cloudMaterial.uniforms["cloudLight"]!.value as THREE.Color).copy(PALETTE.cloudNight).lerp(PALETTE.cloudDay, day).lerp(PALETTE.cloudDusk, dusk * day * 0.8);
+      (this.cloudMaterial.uniforms["cloudShade"]!.value as THREE.Color).copy(PALETTE.cloudShadeNight).lerp(PALETTE.cloudShadeDay, day).lerp(PALETTE.cloudShadeDusk, dusk * day * 0.7);
       const speed = Math.hypot(snapshot.player.velocity.x, snapshot.player.velocity.z);
       const targetFov = this.baseFov + (snapshot.player.sprinting ? this.baseFov * 0.14 : 0) + (snapshot.player.flying ? 6 : 0) + (underwater ? -6 : 0);
       this.fov = this.testMode ? targetFov : this.fov + (targetFov - this.fov) * 0.15;
@@ -649,8 +661,8 @@ class Renderer implements CraftlandsRenderer {
       this.handArm.rotation.set(-0.75 - swingAngle * 1.1, -0.2 - swingAngle * 0.4, 0.35);
       this.handVisible = snapshot.phase === "playing" && !snapshot.thirdPerson && !snapshot.hudHidden;
       const brightness = this.brightnessAt(eye.x, eye.y, eye.z);
-      this.handMaterial.color.setScalar(brightness);
-      this.handItemMaterial.color.setScalar(brightness);
+      (this.handMaterial.uniforms["brightness"]!.value as THREE.Color).setScalar(brightness);
+      (this.handItemMaterial.uniforms["brightness"]!.value as THREE.Color).setScalar(brightness);
       this.handArmMaterial.color.setScalar(brightness);
       this.mobs.sync(snapshot.mobs, snapshot.time, (x, y, z) => this.brightnessAt(x, y, z));
       if (!this.testMode && this.frameCount % 3 === 0) {
@@ -671,26 +683,6 @@ class Renderer implements CraftlandsRenderer {
     }
     this.frameCount += 1;
     this.ready = true;
-  }
-
-  private readonly cloudMatrix = new THREE.Matrix4();
-
-  private layoutClouds(time: number): void {
-    const cell = 12;
-    const drift = time * 0.9;
-    const originX = Math.floor((this.eye.x - drift) / cell) - 12;
-    const originZ = Math.floor(this.eye.z / cell) - 12;
-    let index = 0;
-    for (let iz = 0; iz < 24; iz += 1) for (let ix = 0; ix < 24; ix += 1) {
-      const gx = originX + ix;
-      const gz = originZ + iz;
-      const present = hash2(gx, gz, 77) < 0.28 && (hash2(gx + 1, gz, 77) < 0.5 || hash2(gx, gz + 1, 77) < 0.5);
-      this.cloudMatrix.makeTranslation(gx * cell + drift, HEIGHT + 4, gz * cell);
-      if (!present) this.cloudMatrix.makeScale(0, 0, 0);
-      this.clouds.setMatrixAt(index, this.cloudMatrix);
-      index += 1;
-    }
-    this.clouds.instanceMatrix.needsUpdate = true;
   }
 
   resize(width = innerWidth, height = innerHeight): void {
@@ -740,7 +732,7 @@ class Renderer implements CraftlandsRenderer {
       fov: this.camera.fov,
       daylight: this.daylight,
       hand: Object.freeze({ visible: this.handVisible, key: this.handKey }),
-      stars: Object.freeze({ visible: this.stars.visible, opacity: this.starMaterial.opacity }),
+      stars: Object.freeze({ visible: this.starOpacity > 0.02 && !(this.snapshot?.player.eyeInWater ?? false), opacity: this.starOpacity }),
       thirdPerson: this.snapshot?.thirdPerson ?? false,
     });
   }
@@ -753,7 +745,7 @@ class Renderer implements CraftlandsRenderer {
     for (const entry of this.chunks.values()) this.dropChunk(entry);
     this.chunks.clear();
     this.dirty.clear();
-    for (const entry of this.items.values()) { this.scene.remove(entry.group); entry.material.dispose(); }
+    for (const entry of this.items.values()) this.dropItem(entry);
     this.items.clear();
     for (const mesh of this.quills.values()) this.scene.remove(mesh);
     this.quills.clear();

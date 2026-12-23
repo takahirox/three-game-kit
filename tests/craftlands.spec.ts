@@ -216,7 +216,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   // Creative palette hands out full stacks; milestones toast on first items.
   await page.evaluate(() => { game().press("inventory"); game().advance(0.05); game().clickSlot("creative", 0, "left"); game().advance(0.05); });
   expect((await page.evaluate(() => game().snapshot())).cursor).toMatchObject({ count: 64 });
-  await expect(page.locator("#panel-title")).toHaveText("Creative Inventory");
+  await expect(page.locator("#panel-title")).toHaveText("Creative Stores");
   await page.evaluate(() => { game().clickSlot("creative", 0, "left"); game().press("inventory"); game().advance(0.2); });
   expect((await page.evaluate(() => game().snapshot())).cursor).toBeNull();
   expect((await page.evaluate(() => game().snapshot())).milestones).toEqual(expect.arrayContaining(["wood", "planks", "pickaxe", "iron"]));
