@@ -18,7 +18,7 @@ export interface ShapelessRecipe {
 
 export type Recipe = ShapedRecipe | ShapelessRecipe;
 
-const LOGS = ["oak_log", "birch_log"] as const;
+export const LOGS = ["oak_log", "birch_log", "pine_log"] as const;
 const P = ["planks"] as const;
 const S = ["stick"] as const;
 const C = ["cobblestone"] as const;
@@ -90,6 +90,7 @@ export const SMELTING: readonly SmeltingRecipe[] = Object.freeze([
   { input: "sand", output: { key: "glass", count: 1 }, seconds: 10, xp: 0.1 },
   { input: "oak_log", output: { key: "charcoal", count: 1 }, seconds: 10, xp: 0.15 },
   { input: "birch_log", output: { key: "charcoal", count: 1 }, seconds: 10, xp: 0.15 },
+  { input: "pine_log", output: { key: "charcoal", count: 1 }, seconds: 10, xp: 0.15 },
   { input: "clay_ball", output: { key: "brick", count: 1 }, seconds: 10, xp: 0.3 },
   { input: "raw_shank", output: { key: "cooked_shank", count: 1 }, seconds: 10, xp: 0.35 },
   { input: "raw_haunch", output: { key: "cooked_haunch", count: 1 }, seconds: 10, xp: 0.35 },

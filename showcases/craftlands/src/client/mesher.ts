@@ -305,6 +305,8 @@ function blockLightSample(world: Sampler, x: number, y: number, z: number): read
 const WHITE: readonly [number, number, number] = Object.freeze([1, 1, 1]) as readonly [number, number, number];
 const AMBER_LIGHT = unpackColor(0xf6b83c);
 const AMBER_DEEP = unpackColor(0xdd7632);
+const PINE_LIGHT = unpackColor(0x4f9a7c);
+const PINE_DEEP = unpackColor(0x2a6a60);
 
 /** Per-column grass and foliage tints, averaged over a 5 × 5 neighbourhood so biome borders melt into each other. */
 function blendTints(world: Sampler, x0: number, z0: number, biomes: Uint8Array): Readonly<{ grass: Float32Array; foliage: Float32Array }> {
@@ -348,6 +350,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
     }
     // Every leaf block leans a little lighter or darker so canopies read as dappled, not flat.
     const dapple = 0.9 + hash3(x, y, z, 77) * 0.2;
+    if (definition.tint === "pine") { const t = hash3(x, y, z, 79); return [(PINE_DEEP[0] + (PINE_LIGHT[0] - PINE_DEEP[0]) * t) * dapple, (PINE_DEEP[1] + (PINE_LIGHT[1] - PINE_DEEP[1]) * t) * dapple, (PINE_DEEP[2] + (PINE_LIGHT[2] - PINE_DEEP[2]) * t) * dapple]; }
     if (definition.tint === "amber") { const t = hash3(x, y, z, 78); return [(AMBER_DEEP[0] + (AMBER_LIGHT[0] - AMBER_DEEP[0]) * t) * dapple, (AMBER_DEEP[1] + (AMBER_LIGHT[1] - AMBER_DEEP[1]) * t) * dapple, (AMBER_DEEP[2] + (AMBER_LIGHT[2] - AMBER_DEEP[2]) * t) * dapple]; }
     return [tints.foliage[index]! * dapple, tints.foliage[index + 1]! * dapple, tints.foliage[index + 2]! * dapple];
   };

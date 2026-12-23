@@ -9,7 +9,7 @@ import { MODEL_FENCE_MASK, hasModel } from "./mesher.js";
 import { renderBoxes, type Box } from "../shared/shapes.js";
 
 /** Representative meadow tints for inventory icons (the world blends them per biome). */
-const TINTS: Readonly<Record<string, readonly [number, number, number]>> = Object.freeze({ grass: [0.61, 0.82, 0.35], foliage: [0.44, 0.75, 0.29], amber: [0.93, 0.6, 0.22] });
+const TINTS: Readonly<Record<string, readonly [number, number, number]>> = Object.freeze({ grass: [0.61, 0.82, 0.35], foliage: [0.44, 0.75, 0.29], amber: [0.93, 0.6, 0.22], pine: [0.24, 0.52, 0.44] });
 
 export interface IconPainter { readonly icon: (key: string) => string; readonly soil: () => string; }
 

@@ -3,7 +3,7 @@
  * (seed, x, z) so any runtime — browser or a future authoritative server — generates identical chunks.
  */
 import {
-  AIR, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
+  AIR, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
 } from "./blocks.js";
 import { fbm2, hash2, hash3, valueNoise3 } from "./noise.js";
 import { STRUCTURE_CELL, planStructure, stampStructure, structureCovers, structureLoot, type LootStack, type Structure, type StructureKind } from "./structures.js";
@@ -21,6 +21,55 @@ export const BIOME_NAMES: readonly string[] = Object.freeze(["Ocean", "Shore", "
 /** Grass / foliage tint per biome as packed RGB. */
 export const BIOME_GRASS: readonly number[] = Object.freeze([0x74c78a, 0x9bd06a, 0x9bd05a, 0x4aa871, 0xc4c45a, 0xd0c268, 0xa9dcc4, 0x7fbf95, 0x74c78a]);
 export const BIOME_FOLIAGE: readonly number[] = Object.freeze([0x5cb879, 0x7cc05a, 0x6fc04a, 0x2f9468, 0x9ab84a, 0xb9b04a, 0x7fc4ae, 0x5fae84, 0x5cb879]);
+
+export type TreeKind = "oak" | "birch" | "pine";
+
+function treeDensity(biome: BiomeId): number {
+  return biome === BIOME.forest ? 0.055 : biome === BIOME.birchForest ? 0.05 : biome === BIOME.plains ? 0.004 : biome === BIOME.snowy ? 0.022 : biome === BIOME.mountains ? 0.012 : 0;
+}
+
+/** The kind of tree a sapling grows into in a biome. */
+export function treeKindFor(biome: BiomeId, roll: number): TreeKind {
+  if (biome === BIOME.snowy || biome === BIOME.mountains) return "pine";
+  if (biome === BIOME.birchForest) return "birch";
+  return roll < 0.1 ? "birch" : "oak";
+}
+
+/**
+ * Writes one tree rooted on the block at (`x`, `ground`, `z`): the trunk overwrites, foliage only fills
+ * air. Broadleaf trees carry a rounded crown; frostpines taper in alternating skirts to a single tip.
+ */
+export function stampTree(kind: TreeKind, trunk: number, salt: number, x: number, ground: number, z: number, put: (x: number, y: number, z: number, id: number, onlyAir: boolean) => unknown): void {
+  const log = kind === "birch" ? BIRCH_LOG : kind === "pine" ? PINE_LOG : LOG;
+  const leaves = kind === "birch" ? BIRCH_LEAVES : kind === "pine" ? PINE_LEAVES : LEAVES;
+  for (let y = 1; y <= trunk; y += 1) put(x, ground + y, z, log, false);
+  if (kind === "pine") {
+    for (let dy = 3; dy <= trunk; dy += 1) {
+      const fromTip = trunk + 1 - dy;
+      const radius = fromTip % 2 === 0 ? 2 : 1;
+      for (let dx = -radius; dx <= radius; dx += 1) for (let dz = -radius; dz <= radius; dz += 1) {
+        if (dx === 0 && dz === 0) continue;
+        const reach = dx * dx + dz * dz;
+        if (reach > radius * radius + 1) continue;
+        // Ragged skirt tips: the far corners of a wide skirt come and go.
+        if (radius === 2 && reach === 5 && hash3(x + dx, dy, z + dz, salt) < 0.35) continue;
+        put(x + dx, ground + dy, z + dz, leaves, true);
+      }
+    }
+    put(x, ground + trunk + 1, z, leaves, true);
+    put(x, ground + trunk + 2, z, leaves, true);
+    return;
+  }
+  for (let dy = trunk - 2; dy <= trunk + 1; dy += 1) {
+    const radius = dy >= trunk ? 1 : 2;
+    for (let dx = -radius; dx <= radius; dx += 1) for (let dz = -radius; dz <= radius; dz += 1) {
+      if (Math.abs(dx) === radius && Math.abs(dz) === radius && (radius === 1 || hash3(x + dx, dy, z + dz, salt) < 0.6)) continue;
+      if (dx === 0 && dz === 0 && dy <= trunk) continue;
+      put(x + dx, ground + dy, z + dz, leaves, true);
+    }
+  }
+  put(x, ground + trunk + 1, z, leaves, true);
+}
 
 export interface ColumnInfo { readonly height: number; readonly biome: BiomeId; }
 
@@ -174,10 +223,10 @@ export class TerrainGenerator {
     }
   }
 
-  private treeAt(x: number, z: number): Readonly<{ kind: "oak" | "birch"; trunk: number }> | null {
+  private treeAt(x: number, z: number): Readonly<{ kind: TreeKind; trunk: number }> | null {
     const { height, biome } = this.column(x, z);
-    if (height <= SEA_LEVEL + 1 || height + 9 >= HEIGHT) return null;
-    const density = biome === BIOME.forest ? 0.055 : biome === BIOME.birchForest ? 0.05 : biome === BIOME.plains ? 0.004 : biome === BIOME.snowy ? 0.006 : biome === BIOME.mountains ? 0.008 : 0;
+    if (height <= SEA_LEVEL + 1 || height + 13 >= HEIGHT) return null;
+    const density = treeDensity(biome);
     if (density === 0 || hash2(x, z, this.seed + 7) >= density) return null;
     const structure = this.structureAt(x, z);
     if (structure !== null && structureCovers(structure, x, z)) return null;
@@ -186,11 +235,14 @@ export class TerrainGenerator {
       if (dx === 0 && dz === 0) continue;
       if (dz < 0 || (dz === 0 && dx < 0)) {
         const other = this.column(x + dx, z + dz);
-        const otherDensity = other.biome === BIOME.forest ? 0.055 : other.biome === BIOME.birchForest ? 0.05 : other.biome === BIOME.plains ? 0.004 : other.biome === BIOME.snowy ? 0.006 : other.biome === BIOME.mountains ? 0.008 : 0;
+        const otherDensity = treeDensity(other.biome);
         if (other.height > SEA_LEVEL + 1 && otherDensity > 0 && hash2(x + dx, z + dz, this.seed + 7) < otherDensity) return null;
       }
     }
-    const birch = biome === BIOME.birchForest ? hash2(x, z, this.seed + 8) < 0.85 : hash2(x, z, this.seed + 8) < 0.1;
+    const roll = hash2(x, z, this.seed + 8);
+    // Frostpines own the cold: every tree of the frostfields, and most of those in the highlands.
+    if (biome === BIOME.snowy || (biome === BIOME.mountains && roll < 0.7)) return { kind: "pine", trunk: 6 + Math.floor(hash2(x, z, this.seed + 9) * 4) };
+    const birch = biome === BIOME.birchForest ? roll < 0.85 : roll < 0.1;
     return { kind: birch ? "birch" : "oak", trunk: 4 + Math.floor(hash2(x, z, this.seed + 9) * 3) };
   }
 
@@ -210,18 +262,7 @@ export class TerrainGenerator {
       const tree = this.treeAt(x, z);
       if (tree === null) continue;
       const { height } = this.column(x, z);
-      const log = tree.kind === "birch" ? BIRCH_LOG : LOG;
-      const leaves = tree.kind === "birch" ? BIRCH_LEAVES : LEAVES;
-      for (let y = 1; y <= tree.trunk; y += 1) put(x, height + y, z, log, false);
-      for (let dy = tree.trunk - 2; dy <= tree.trunk + 1; dy += 1) {
-        const radius = dy >= tree.trunk ? 1 : 2;
-        for (let dx = -radius; dx <= radius; dx += 1) for (let dz = -radius; dz <= radius; dz += 1) {
-          if (Math.abs(dx) === radius && Math.abs(dz) === radius && (radius === 1 || hash3(x + dx, dy, z + dz, this.seed + 12) < 0.6)) continue;
-          if (dx === 0 && dz === 0 && dy <= tree.trunk) continue;
-          put(x + dx, height + dy, z + dz, leaves, true);
-        }
-      }
-      put(x, height + tree.trunk + 1, z, leaves, true);
+      stampTree(tree.kind, tree.trunk, this.seed + 12, x, height, z, (px, py, pz, id, onlyAir) => { put(px, py, pz, id, onlyAir); return true; });
     }
     // Landmarks whose footprint reaches into this chunk.
     const seen = new Set<Structure>();

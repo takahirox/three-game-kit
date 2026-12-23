@@ -439,7 +439,7 @@ class Renderer implements CraftlandsRenderer {
 
   /** A block's own shape (slab, stairs, fence, lantern …) as a small prop mesh, `size` blocks across. */
   private modelGeometry(block: BlockDefinition, size: number): THREE.BufferGeometry {
-    const tint: readonly [number, number, number] = block.tint === "grass" ? [0.61, 0.82, 0.35] : block.tint === "foliage" ? [0.44, 0.75, 0.29] : block.tint === "amber" ? [0.93, 0.6, 0.22] : [1, 1, 1];
+    const tint: readonly [number, number, number] = block.tint === "grass" ? [0.61, 0.82, 0.35] : block.tint === "foliage" ? [0.44, 0.75, 0.29] : block.tint === "amber" ? [0.93, 0.6, 0.22] : block.tint === "pine" ? [0.24, 0.52, 0.44] : [1, 1, 1];
     const data = meshBlockModel(block, tileUv, tint);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
@@ -454,7 +454,7 @@ class Renderer implements CraftlandsRenderer {
   private paintBlockGeometry(geometry: THREE.BoxGeometry, block: BlockDefinition): void {
     const t = block.tiles;
     this.setBoxTiles(geometry, [t.side, t.side, t.top, t.bottom, t.front, t.side]);
-    const tint = block.tint === "grass" ? [0.61, 0.82, 0.35] : block.tint === "foliage" ? [0.44, 0.75, 0.29] : block.tint === "amber" ? [0.93, 0.6, 0.22] : [1, 1, 1];
+    const tint = block.tint === "grass" ? [0.61, 0.82, 0.35] : block.tint === "foliage" ? [0.44, 0.75, 0.29] : block.tint === "amber" ? [0.93, 0.6, 0.22] : block.tint === "pine" ? [0.24, 0.52, 0.44] : [1, 1, 1];
     const shades = [0.72, 0.72, 1, 0.55, 0.86, 0.86];
     let attribute = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
     if (attribute === undefined) { attribute = new THREE.BufferAttribute(new Float32Array(24 * 3), 3); geometry.setAttribute("color", attribute); }

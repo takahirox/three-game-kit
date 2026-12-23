@@ -1099,6 +1099,18 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   },
   [TILE.birchLogTop]: (px, py, noise) => endGrain(px, py, noise, 0xf0e2c0, 0xd6c49a, 0xe9e4d6),
   [TILE.birchLeaves]: (px, py, noise) => foliage(px, py, noise, 917),
+  [TILE.pineLogSide]: (px, py, noise) => bark(px, py, noise, 0x4f382b, 0x2c1e17, false),
+  [TILE.pineLogTop]: (px, py, noise) => endGrain(px, py, noise, 0xa9794c, 0x7d5232, 0x4f382b),
+  [TILE.pineLeaves]: (px, py, noise) => {
+    // Small drooping tufts: lit along the top of each, darker toward the hem, with a needle dither.
+    const tuft = worley(px, py, 951, 5);
+    if (tuft.d1 > 1.95 && hash2(tuft.id, 1, 951) < 0.8) return CLEAR;
+    const above = worley(px, (py + 15) % 16, 951, 5);
+    const lit = above.id !== tuft.id || above.d1 > tuft.d1 ? 0.97 : 0.76;
+    const needle = (px + py) % 2 === 0 ? 0 : -0.09;
+    const value = Math.max(0, Math.min(255, (lit + needle + (hash2(tuft.id, 2, 951) - 0.5) * 0.12 + (noise - 0.5) * 0.04) * 255));
+    return [value, value, value, 255];
+  },
   [TILE.glowstone]: lumen,
   [TILE.bookshelf]: overlay((px, py, noise) => planks(px, py, noise, 0x9a6c3e), BOOKS),
   [TILE.ice]: ice,

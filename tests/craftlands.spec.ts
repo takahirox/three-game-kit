@@ -409,6 +409,16 @@ test("Craftlands landmarks and weather: discovery, caches, the next-goal card an
   await expect(page.locator("#status")).toContainText(/rain|snow/);
   const cleared = await page.evaluate(() => { game().command("/weather clear"); game().advance(0.2); return { rain: game().snapshot().weather.rain, drops: game().inspectRenderer()!.precipitation }; });
   expect(cleared).toEqual({ rain: 0, drops: 0 });
+
+  // --- The highlands north of spawn grow frostpines: a tall dark trunk under a tapering spire ---
+  const pine = await page.evaluate(() => {
+    game().command("/gamemode creative"); game().command("/tp 7.5 104 -143.5"); game().advance(0.5);
+    const column = [96, 97, 98, 99, 100].map((y) => game().blockAt(7, y, -144));
+    const skirt = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => game().blockAt(7 + dx!, 97, -144 + dz!));
+    return { column, skirt };
+  });
+  expect(pine.column).toEqual(["pine_log", "pine_log", "pine_leaves", "pine_leaves", "air"]);
+  expect(pine.skirt).toEqual(["pine_leaves", "pine_leaves", "pine_leaves", "pine_leaves"]);
   expect(pageErrors).toEqual([]);
 });
 

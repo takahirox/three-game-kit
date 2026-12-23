@@ -31,7 +31,7 @@ import {
   AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, formatClock, xpForLevel,
   type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type WeatherKind,
 } from "./shared/state.js";
-import { BIOME, BIOME_NAMES, CHUNK, HEIGHT, SEA_LEVEL } from "./shared/terrain.js";
+import { BIOME, BIOME_NAMES, CHUNK, HEIGHT, SEA_LEVEL, stampTree, treeKindFor } from "./shared/terrain.js";
 import { World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
 
@@ -1752,23 +1752,14 @@ class Game implements CraftlandsGame {
   }
 
   private growTree(x: number, y: number, z: number, tick: number): void {
-    const trunk = 4 + Math.floor(hash3(x, y, z, tick) * 3);
-    if (y + trunk + 2 >= HEIGHT) return;
+    // A sapling grows into whatever tree its biome favours.
+    const kind = treeKindFor(this.world.biomeAt(x, z), hash3(x, z, y, tick + 3));
+    const trunk = (kind === "pine" ? 6 : 4) + Math.floor(hash3(x, y, z, tick) * (kind === "pine" ? 4 : 3));
+    if (y + trunk + 3 >= HEIGHT) return;
     for (let dy = 1; dy <= trunk; dy += 1) if (this.world.get(x, y + dy, z) !== AIR) return;
-    this.world.set(x, y, z, LOG);
-    for (let dy = 1; dy <= trunk; dy += 1) this.world.set(x, y + dy, z, LOG);
-    const leaves = blockByKey("oak_leaves")!.id;
-    for (let dy = trunk - 2; dy <= trunk + 1; dy += 1) {
-      const radius = dy >= trunk ? 1 : 2;
-      for (let dx = -radius; dx <= radius; dx += 1) for (let dz = -radius; dz <= radius; dz += 1) {
-        if (Math.abs(dx) === radius && Math.abs(dz) === radius && (radius === 1 || hash3(x + dx, dy, z + dz, tick) < 0.6)) continue;
-        if (dx === 0 && dz === 0 && dy <= trunk) continue;
-        if (this.world.get(x + dx, y + dy, z + dz) === AIR) this.world.set(x + dx, y + dy, z + dz, leaves);
-      }
-    }
-    if (this.world.get(x, y + trunk + 1, z) === AIR) this.world.set(x, y + trunk + 1, z, leaves);
+    stampTree(kind, trunk + 1, tick, x, y - 1, z, (px, py, pz, id, onlyAir) => { if (!onlyAir || this.world.get(px, py, pz) === AIR) this.world.set(px, py, pz, id); });
     this.dirtySinceSave = true;
-    this.emit("tree-grown", "oak", trunk);
+    this.emit("tree-grown", kind, trunk);
   }
 
   private stepFurnaces(): void {

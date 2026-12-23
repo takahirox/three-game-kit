@@ -70,6 +70,8 @@ export const LANTERN = 93;
 /** Flowing water, levels 1–7 (ids 94–100), and flowing lava, levels 1–3 (ids 101–103). */
 export const WATER_FLOW = 94;
 export const LAVA_FLOW = 101;
+export const PINE_LOG = 104;
+export const PINE_LEAVES = 105;
 
 /** Atlas tile indices: a 16 × 16 grid of 16 px tiles (256 × 256 px), row-major. Rows 0–3 are blocks, 4–7 items, 8–11 mob skins. */
 export const TILE = Object.freeze({
@@ -77,7 +79,7 @@ export const TILE = Object.freeze({
   leaves: 16, glass: 17, diamondOre: 18, craftingTop: 19, craftingSide: 20, craftingFront: 21, furnaceSide: 22, furnaceFront: 23, furnaceFrontLit: 24, furnaceTop: 25, torch: 26, snow: 27, grassSideSnow: 28, sandstoneTop: 29, sandstoneSide: 30, bricks: 31,
   stoneBricks: 32, obsidian: 33, tallGrass: 34, dandelion: 35, poppy: 36, wool: 37, mossyCobblestone: 38, cactusSide: 39, cactusTop: 40, deadBush: 41, birchLogSide: 42, birchLogTop: 43, birchLeaves: 44, glowstone: 45, bookshelf: 46, ice: 47,
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
-  doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205,
+  doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208,
   clay: 48, sapling: 49, crack0: 50, crack1: 51, crack2: 52, crack3: 53, crack4: 54, crack5: 55, crack6: 56, crack7: 57, crack8: 58, crack9: 59, sun: 60, moon: 61, cloud: 62, arm: 63,
 });
 
@@ -86,7 +88,7 @@ export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stair
 /** 0 north (−z), 1 east (+x), 2 south (+z), 3 west (−x). */
 export type Facing = 0 | 1 | 2 | 3;
 export const FACING_OFFSET: readonly (readonly [number, number])[] = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
-export type Tint = "none" | "grass" | "foliage" | "amber";
+export type Tint = "none" | "grass" | "foliage" | "amber" | "pine";
 /** Liquids come as a still source (level 0) plus flows that thin out with every step away from it. */
 export type Fluid = "water" | "lava";
 export const FLUID_REACH: Readonly<Record<Fluid, number>> = Object.freeze({ water: 7, lava: 3 });
@@ -269,6 +271,8 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(CACTUS, "cactus", "Cactus", { opaque: false, hardness: 0.4, top: TILE.cactusTop, side: TILE.cactusSide, color: 0x5a8a2c, sound: "cloth" }),
   block(DEAD_BUSH, "dead_bush", "Dead Bush", { solid: false, opaque: false, shape: "cross", hardness: 0, drop: "stick", dropCount: [0, 2], top: TILE.deadBush, color: 0x8a6a3a, replaceable: true, sound: "grass" }),
   block(BIRCH_LOG, "birch_log", "Birch Log", { hardness: 2, tool: "axe", top: TILE.birchLogTop, side: TILE.birchLogSide, color: 0xd7d3c8, sound: "wood" }),
+  block(PINE_LOG, "pine_log", "Frostpine Log", { hardness: 2, tool: "axe", top: TILE.pineLogTop, side: TILE.pineLogSide, color: 0x4a3628, sound: "wood" }),
+  block(PINE_LEAVES, "pine_leaves", "Frostpine Needles", { opaque: false, hardness: 0.2, drop: null, bonus: { key: "stick", chance: 0.08 }, lightFilter: 1, top: TILE.pineLeaves, tint: "pine", color: 0x2f6f62, sound: "grass" }),
   block(BIRCH_LEAVES, "birch_leaves", "Birch Leaves", { opaque: false, hardness: 0.2, drop: null, bonus: { key: "sapling", chance: 0.05 }, lightFilter: 1, top: TILE.birchLeaves, tint: "amber", color: 0xe89a38, sound: "grass" }),
   block(GLOWSTONE, "glowstone", "Lumen Block", { hardness: 0.3, light: 15, top: TILE.glowstone, color: 0xf9d17a, sound: "glass" }),
   block(BOOKSHELF, "bookshelf", "Bookshelf", { hardness: 1.5, tool: "axe", top: TILE.planks, side: TILE.bookshelf, color: 0xa8845a, sound: "wood" }),
