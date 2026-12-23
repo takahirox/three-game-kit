@@ -101,6 +101,10 @@ export interface CraftlandsSnapshot {
   readonly heldItem: SlotValue;
   readonly items: readonly ItemEntitySnapshot[];
   readonly orbs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly value: number }>[];
+  /** Skiffs afloat or beached; `position` is the middle of the hull's underside. */
+  readonly skiffs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly yaw: number }>[];
+  /** Id of the skiff the wayfarer is sitting in, if any. */
+  readonly riding: number | null;
   readonly quills: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly velocity: Vec3; readonly stuck: boolean }>[];
   readonly mobs: readonly MobSnapshot[];
   readonly eating: number;

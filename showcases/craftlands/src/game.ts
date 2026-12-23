@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, STONE_BRICKS, fluidId, type Fluid } from "./shared/blocks.js";
-import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, blockById, blockByKey, canHarvest, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
+import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, clickSlot, sameItem, stack, transferStack, wearTool, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
@@ -148,6 +148,15 @@ function clampUnit(value: number): number {
 }
 
 interface ItemEntity { id: number; key: string; count: number; damage: number; position: Vec3; velocity: Vec3; age: number; pickupDelay: number; }
+/** A small boat: `position` is the middle of the hull's underside. */
+interface Skiff { id: number; position: Vec3; velocity: Vec3; yaw: number; }
+const SKIFF_HALF_WIDTH = 0.55;
+const SKIFF_HEIGHT = 0.5;
+/** Height of the deck above the hull's underside; the waterline settles a little below it. */
+const SKIFF_DECK = 0.28;
+/** How far the hull's underside rests below the water's surface. */
+const SKIFF_DRAUGHT = 0.16;
+
 interface Quill { id: number; position: Vec3; velocity: Vec3; age: number; stuck: boolean; /** Loosed by the wayfarer: harms creatures and can be picked up again. */ mine: boolean; damage: number; }
 interface XpOrb { id: number; position: Vec3; velocity: Vec3; value: number; age: number; }
 
@@ -194,6 +203,7 @@ type SaveShape = Readonly<{
   readonly weather?: SaveValue;
   readonly armor?: SaveValue;
   readonly lastFall?: SaveValue;
+  readonly skiffs?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -255,6 +265,9 @@ class Game implements CraftlandsGame {
   private furnacePos: Vec3 | null = null;
   private items: ItemEntity[] = [];
   private quills: Quill[] = [];
+  private skiffs: Skiff[] = [];
+  /** Id of the skiff the wayfarer is sitting in, if any. */
+  private riding: number | null = null;
   private orbs: XpOrb[] = [];
   private mobs: Mob[] = [];
   private nextEntityId = 1;
@@ -412,6 +425,7 @@ class Game implements CraftlandsGame {
       inventory: this.inventory.serialize().map((entry) => [...entry]),
       armor: this.armor.serialize().map((entry) => [...entry]),
       mobs: serializeMobs(this.mobs) as SaveValue,
+      skiffs: this.skiffs.map((skiff) => [skiff.position.x, skiff.position.y, skiff.position.z, skiff.yaw]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
@@ -462,6 +476,12 @@ class Game implements CraftlandsGame {
     for (let slot = 0; slot < 4; slot += 1) if (armorOf(this.armor.get(slot)?.key)?.slot !== slot) this.armor.set(slot, null);
     this.mobs = deserializeMobs(data.mobs);
     this.nextEntityId = this.mobs.reduce((max, mob) => Math.max(max, mob.id + 1), 1);
+    this.riding = null;
+    this.skiffs = [];
+    if (Array.isArray(data.skiffs)) for (const entry of data.skiffs) {
+      if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isFinite(value))) continue;
+      this.skiffs.push({ id: this.nextEntityId++, position: vec3(entry[0] as number, entry[1] as number, entry[2] as number), velocity: vec3(0, 0, 0), yaw: entry[3] as number });
+    }
     this.items = [];
     this.stats = { mined: data.stats.mined, placed: data.stats.placed, crafted: data.stats.crafted ?? 0, kills: data.stats.kills ?? 0, deaths: data.stats.deaths, eaten: data.stats.eaten ?? 0, minedByKey: { ...data.stats.minedByKey } };
     this.unlocked.clear();
@@ -509,6 +529,8 @@ class Game implements CraftlandsGame {
     this.cursor = null;
     this.items = [];
     this.quills = [];
+    this.skiffs = [];
+    this.riding = null;
     this.orbs = [];
     this.mobs = [];
     this.nextEntityId = 1;
@@ -558,6 +580,7 @@ class Game implements CraftlandsGame {
   }
 
   private die(cause: string): void {
+    this.riding = null;
     this.stats.deaths += 1;
     this.held = NEUTRAL_HELD;
     this.miningProgress = 0;
@@ -722,6 +745,7 @@ class Game implements CraftlandsGame {
     this.loadChunksAround(player.position, this.simulationDistance, this.testMode ? 64 : 2);
     if (tick % 120 === 0) this.world.unloadBeyond(Math.floor(player.position.x / CHUNK), Math.floor(player.position.z / CHUNK), this.simulationDistance + 2);
 
+    this.stepSkiffs();
     this.stepMovement(tick);
     this.stepSurvival(tick);
     this.updateTarget();
@@ -787,7 +811,128 @@ class Game implements CraftlandsGame {
 
   // --- Movement ---------------------------------------------------------------------
 
+  // --- Skiffs ------------------------------------------------------------------------
+
+  /** Nearest skiff whose hull the view ray meets within reach, with the distance to it. */
+  private skiffUnderCrosshair(reach: number): { skiff: Skiff; distance: number } | null {
+    const eye = this.eyePosition();
+    const dir = this.viewDirection();
+    let best: { skiff: Skiff; distance: number } | null = null;
+    for (const skiff of this.skiffs) {
+      if (skiff.id === this.riding) continue;
+      let tMin = 0; let tMax = best?.distance ?? reach;
+      let hit = true;
+      for (const [o, d, lo, hi] of [[eye.x, dir.x, skiff.position.x - 0.7, skiff.position.x + 0.7], [eye.y, dir.y, skiff.position.y, skiff.position.y + SKIFF_HEIGHT], [eye.z, dir.z, skiff.position.z - 0.7, skiff.position.z + 0.7]] as const) {
+        if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { hit = false; break; } continue; }
+        let t1 = (lo - o) / d; let t2 = (hi - o) / d;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tMin = Math.max(tMin, t1); tMax = Math.min(tMax, t2);
+        if (tMin > tMax) { hit = false; break; }
+      }
+      if (!hit || (this.target !== null && this.target.distance < tMin)) continue;
+      best = { skiff, distance: tMin };
+    }
+    return best;
+  }
+
+  /** Sets a skiff from the hand onto the water (or the ground) under the crosshair. */
+  private launchSkiff(): boolean {
+    const hit = this.world.raycast(this.eyePosition(), this.viewDirection(), this.mode === "creative" ? TUNING.creativeReach : TUNING.reach, true);
+    if (hit === null) return false;
+    const definition = blockById(hit.id);
+    const afloat = definition.fluid === "water";
+    if (!afloat && hit.normal.y !== 1) return false;
+    const position = vec3(hit.x + 0.5, afloat ? hit.y + fluidHeight(definition) - SKIFF_DRAUGHT : hit.y + 1, hit.z + 0.5);
+    if (this.world.isSolid(Math.floor(position.x), Math.floor(position.y + 0.3), Math.floor(position.z))) return false;
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.skiffs.push({ id: this.nextEntityId++, position, velocity: vec3(0, 0, 0), yaw: this.player.yaw });
+    this.swing = 1;
+    this.dirtySinceSave = true;
+    this.emit("skiff-launched", afloat ? "water" : "ground");
+    return true;
+  }
+
+  private stepSkiffs(): void {
+    const world = this.world;
+    const uiOpen = this.screen !== "none";
+    for (const skiff of this.skiffs) {
+      const { x, y, z } = skiff.position;
+      if (!world.isLoaded(Math.floor(x), Math.floor(z))) continue;
+      // How deep the hull sits under the water's surface in its own column; it settles at its draught.
+      const bx = Math.floor(x); const bz = Math.floor(z);
+      let depth = 0;
+      for (let by = Math.floor(y + 0.9); by >= Math.floor(y - 0.2); by -= 1) {
+        const definition = blockById(world.get(bx, by, bz));
+        if (definition.fluid !== "water") continue;
+        depth = by + (blockById(world.get(bx, by + 1, bz)).fluid === "water" ? 1 : fluidHeight(definition)) - y;
+        break;
+      }
+      const wet = depth > 0 ? 1 : 0;
+      let vx = skiff.velocity.x; let vy = skiff.velocity.y; let vz = skiff.velocity.z;
+      if (wet === 0) vy = Math.max(-40, vy - TUNING.gravity * DT);
+      else vy += (Math.min(2.4, (depth - SKIFF_DRAUGHT) * 7) - vy) * 0.25;
+      let wishX = 0; let wishZ = 0;
+      const ridden = skiff.id === this.riding && this.phase === "playing";
+      if (ridden && !uiOpen && wet > 0) {
+        // Left and right swing the bow; forward and back row along it.
+        skiff.yaw -= this.move.x * 1.9 * DT;
+        const pace = this.move.z < 0 ? 6.4 * -this.move.z : -2.2 * this.move.z;
+        wishX = -Math.sin(skiff.yaw) * pace;
+        wishZ = -Math.cos(skiff.yaw) * pace;
+      }
+      const grip = wet > 0 ? (ridden ? 0.045 : 0.02) : 0.25;
+      vx += (wishX - vx) * grip;
+      vz += (wishZ - vz) * grip;
+      const moved = moveWithCollision(world, skiff.position, SKIFF_HALF_WIDTH, SKIFF_HEIGHT, vx * DT, vy * DT, vz * DT);
+      skiff.position = moved.position;
+      skiff.velocity = vec3(moved.hitX ? 0 : vx, moved.hitY ? 0 : vy, moved.hitZ ? 0 : vz);
+      if (skiff.position.y < -16) skiff.position = vec3(skiff.position.x, -16, skiff.position.z);
+    }
+  }
+
+  /** Seats the wayfarer in the skiff they are riding. Returns false once they have stepped out. */
+  private rideSkiff(): boolean {
+    const skiff = this.skiffs.find((candidate) => candidate.id === this.riding);
+    const player = this.player;
+    if (skiff === undefined) { this.riding = null; return false; }
+    if (this.held.sneak && this.screen === "none") {
+      this.riding = null;
+      // Step out onto dry footing if any lies within a stride; otherwise over the side.
+      let landing: Vec3 | null = null;
+      const bx = Math.floor(skiff.position.x); const by = Math.floor(skiff.position.y + 0.5); const bz = Math.floor(skiff.position.z);
+      for (let ring = 1; ring <= 2 && landing === null; ring += 1) for (let dx = -ring; dx <= ring && landing === null; dx += 1) for (let dz = -ring; dz <= ring && landing === null; dz += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+        for (let y = by + 1; y >= by - 1; y -= 1) {
+          const spot = vec3(bx + dx + 0.5, y, bz + dz + 0.5);
+          if (!isFullCube(this.world.definition(bx + dx, y - 1, bz + dz)) || this.world.isLiquid(bx + dx, y, bz + dz) || overlapsSolid(this.world, spot.x - TUNING.halfWidth, spot.y, spot.z - TUNING.halfWidth, spot.x + TUNING.halfWidth, spot.y + TUNING.height, spot.z + TUNING.halfWidth)) continue;
+          landing = spot;
+          break;
+        }
+      }
+      if (landing === null) {
+        // Over the port side, if there is room for it; otherwise straight up off the deck.
+        const side = vec3(skiff.position.x - Math.cos(skiff.yaw) * 1.15, skiff.position.y - 0.4, skiff.position.z + Math.sin(skiff.yaw) * 1.15);
+        landing = overlapsSolid(this.world, side.x - TUNING.halfWidth, side.y, side.z - TUNING.halfWidth, side.x + TUNING.halfWidth, side.y + TUNING.height, side.z + TUNING.halfWidth) ? vec3(skiff.position.x, skiff.position.y + SKIFF_HEIGHT + 0.05, skiff.position.z) : side;
+      }
+      player.position = landing;
+      player.velocity = vec3(0, 0, 0);
+      skiff.velocity = vec3(0, skiff.velocity.y, 0);
+      player.fallStart = player.position.y;
+      this.emit("skiff-left", PLAYER_ID);
+      return false;
+    }
+    player.position = vec3(skiff.position.x, skiff.position.y + SKIFF_DECK - 0.55, skiff.position.z);
+    player.velocity = vec3(0, 0, 0);
+    player.grounded = true;
+    player.fallStart = player.position.y;
+    player.inWater = false; player.eyeInWater = false; player.inLava = false;
+    player.sprinting = false; player.sneaking = false; player.flying = false;
+    player.walkPhase = 0;
+    return true;
+  }
+
   private stepMovement(tick: number): void {
+    if (this.riding !== null && this.rideSkiff()) return;
     const player = this.player;
     const uiOpen = this.screen !== "none";
     const move = uiOpen ? NEUTRAL_MOVE : this.move;
@@ -1010,6 +1155,17 @@ class Game implements CraftlandsGame {
         this.miningProgress = 0;
         return;
       }
+      // A blow to an empty skiff knocks it back into something that can be carried.
+      const found = this.pressed.has("attack-start") ? this.skiffUnderCrosshair(4) : null;
+      if (found !== null) {
+        this.skiffs = this.skiffs.filter((skiff) => skiff !== found.skiff);
+        if (this.mode === "survival") this.spawnItem("skiff", 1, 0, vec3(found.skiff.position.x, found.skiff.position.y + 0.4, found.skiff.position.z), 0, 0.5);
+        this.renderer?.emitDebris(vec3(found.skiff.position.x, found.skiff.position.y + 0.3, found.skiff.position.z), 0xc79a5a, 14, tick);
+        this.swing = 1;
+        this.dirtySinceSave = true;
+        this.emit("skiff-broken", PLAYER_ID);
+        return;
+      }
     }
     const target = this.target;
     if (!this.held.attack || target === null) { if (this.miningProgress > 0) { this.miningProgress = 0; this.miningKey = null; } return; }
@@ -1082,6 +1238,12 @@ class Game implements CraftlandsGame {
     const pressedUse = this.pressed.has("use-start");
     const slot = this.heldStack();
     const item = itemByKey(slot?.key ?? "");
+    // A skiff under the crosshair is boarded; one in hand is set down on the water.
+    if (pressedUse && this.riding === null) {
+      const found = this.skiffUnderCrosshair(4);
+      if (found !== null) { this.riding = found.skiff.id; this.drawTicks = 0; this.swing = 1; this.emit("skiff-boarded", PLAYER_ID); return; }
+    }
+    if (pressedUse && item?.key === "skiff" && this.launchSkiff()) return;
     // A gentle creature under the crosshair is offered whatever is in hand before anything else.
     if (pressedUse && slot !== null && this.offerTreat(slot.key, tick)) return;
     if (this.held.use && item?.food !== null && item !== undefined && this.eating === 0 && this.player.hunger < TUNING.maximumHunger && pressedUse) { this.eating = TUNING.eatTicks; this.emit("eating", item.key); return; }
@@ -2085,7 +2247,7 @@ class Game implements CraftlandsGame {
       }
       case "gamemode": { const mode = args[0] === "creative" || args[0] === "1" || args[0] === "c" ? "creative" : "survival"; this.setMode(mode); this.chat(`Set own game mode to ${mode}`); break; }
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
-      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
+      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
       case "weather": {
         const kind = args[0] === "rain" ? "rain" : args[0] === "clear" ? "clear" : null;
         if (kind === null) { this.chat("Usage: /weather <clear|rain>"); break; }
@@ -2234,6 +2396,8 @@ class Game implements CraftlandsGame {
       heldItem: this.heldStack(),
       items: Object.freeze(items),
       orbs: Object.freeze(this.orbs.map((orb) => Object.freeze({ id: orb.id, position: orb.position, value: orb.value }))),
+      skiffs: Object.freeze(this.skiffs.map((skiff) => Object.freeze({ id: skiff.id, position: skiff.position, yaw: skiff.yaw }))),
+      riding: this.riding,
       quills: Object.freeze(this.quills.map((quill) => Object.freeze({ id: quill.id, position: quill.position, velocity: quill.velocity, stuck: quill.stuck }))),
       mobs: Object.freeze(mobs),
       eating: this.eating,

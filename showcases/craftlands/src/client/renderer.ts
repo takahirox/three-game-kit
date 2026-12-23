@@ -152,6 +152,9 @@ class Renderer implements CraftlandsRenderer {
   private readonly mobs: MobRenderer;
   private readonly items = new Map<number, ItemEntry>();
   private readonly quills = new Map<number, THREE.Mesh>();
+  private readonly skiffs = new Map<number, { group: THREE.Group; material: THREE.ShaderMaterial; oars: THREE.Group[]; x: number; z: number; stroke: number }>();
+  private oarPart: THREE.BoxGeometry[] | null = null;
+  private skiffParts: THREE.BoxGeometry[] | null = null;
   private readonly orbs = new Map<number, THREE.Mesh>();
   private readonly orbGeometry: THREE.PlaneGeometry;
   private readonly orbMaterial: THREE.MeshBasicMaterial;
@@ -668,6 +671,7 @@ class Renderer implements CraftlandsRenderer {
     for (const event of events) if (event.kind === "block-mined" || event.kind === "block-placed" || event.kind === "attack" || event.kind === "use") this.swing = 1;
     if (snapshot.held.attack && target !== null && playing) this.swing = Math.max(this.swing, 0.4);
     this.syncItems(snapshot);
+    this.syncSkiffs(snapshot);
     this.syncQuills(snapshot);
     this.syncOrbs(snapshot);
   }
@@ -696,6 +700,74 @@ class Renderer implements CraftlandsRenderer {
       if (!quill.stuck) { const v = quill.velocity; const length = Math.hypot(v.x, v.y, v.z); if (length > 0.01) mesh.lookAt(quill.position.x + v.x / length, quill.position.y + v.y / length, quill.position.z + v.z / length); }
     }
     for (const [id, mesh] of this.quills) if (!seen.has(id)) { this.scene.remove(mesh); this.quills.delete(id); }
+  }
+
+  /** A skiff's planks: a thick deck that hides the water under it, low walls, a blunt prow and a thwart. The bow points −z. */
+  private skiffGeometry(): THREE.BoxGeometry[] {
+    if (this.skiffParts !== null) return this.skiffParts;
+    const planks = blockByKey("planks")!;
+    const log = blockByKey("oak_log") ?? planks;
+    const boxes: readonly (readonly [number, number, number, number, number, number, BlockDefinition])[] = [
+      [0.94, 0.28, 1.7, 0, 0.14, 0, planks],
+      [0.1, 0.5, 1.7, 0.52, 0.25, 0, planks],
+      [0.1, 0.5, 1.7, -0.52, 0.25, 0, planks],
+      [1.14, 0.5, 0.1, 0, 0.25, 0.9, planks],
+      [1.14, 0.5, 0.1, 0, 0.25, -0.9, planks],
+      [0.6, 0.4, 0.26, 0, 0.26, -1.08, planks],
+      [0.94, 0.07, 0.24, 0, 0.42, 0.42, log],
+    ];
+    this.skiffParts = boxes.map(([width, height, depth, x, y, z, block]) => {
+      const box = new THREE.BoxGeometry(width, height, depth);
+      box.translate(x, y, z);
+      this.paintBlockGeometry(box, block);
+      return box;
+    });
+    return this.skiffParts;
+  }
+
+  private syncSkiffs(snapshot: CraftlandsSnapshot): void {
+    const seen = new Set<number>();
+    for (const skiff of snapshot.skiffs) {
+      seen.add(skiff.id);
+      let entry = this.skiffs.get(skiff.id);
+      if (entry === undefined) {
+        const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } } });
+        const group = new THREE.Group();
+        for (const part of this.skiffGeometry()) group.add(new THREE.Mesh(part, material));
+        // An oar pivots on each gunwale: a shaft reaching out and down to a blade in the water.
+        if (this.oarPart === null) {
+          const planks = blockByKey("planks")!;
+          const shaft = new THREE.BoxGeometry(1.2, 0.05, 0.05); shaft.translate(0.35, 0, 0);
+          const blade = new THREE.BoxGeometry(0.34, 0.04, 0.16); blade.translate(0.95, 0, 0);
+          this.paintBlockGeometry(shaft, planks); this.paintBlockGeometry(blade, planks);
+          this.oarPart = [shaft, blade];
+        }
+        const oars = [1, -1].map((side) => {
+          const oar = new THREE.Group();
+          oar.position.set(side * 0.57, 0.53, 0.1);
+          oar.scale.x = side;
+          for (const part of this.oarPart!) oar.add(new THREE.Mesh(part, material));
+          group.add(oar);
+          return oar;
+        });
+        entry = { group, material, oars, x: skiff.position.x, z: skiff.position.z, stroke: 0 };
+        this.skiffs.set(skiff.id, entry);
+        this.scene.add(group);
+      }
+      // A slow bob and roll, a little out of step from one skiff to the next.
+      const sway = snapshot.time * 1.4 + skiff.id * 1.7;
+      entry.group.position.set(skiff.position.x, skiff.position.y + Math.sin(sway) * 0.02, skiff.position.z);
+      entry.group.rotation.set(Math.sin(sway * 0.8) * 0.02, skiff.yaw, Math.cos(sway) * 0.03, "YXZ");
+      // The oars pull one stroke for every block and a half of headway, and trail at rest.
+      entry.stroke += Math.min(0.5, Math.hypot(skiff.position.x - entry.x, skiff.position.z - entry.z)) * 4.2;
+      entry.x = skiff.position.x; entry.z = skiff.position.z;
+      for (const [index, oar] of entry.oars.entries()) {
+        const side = index === 0 ? 1 : -1;
+        oar.rotation.set(0, side * Math.sin(entry.stroke) * 0.5, side * (-0.3 + Math.max(0, Math.cos(entry.stroke)) * 0.22), "YZX");
+      }
+      (entry.material.uniforms["brightness"]!.value as THREE.Color).setScalar(this.brightnessAt(skiff.position.x, skiff.position.y + 0.7, skiff.position.z));
+    }
+    for (const [id, entry] of this.skiffs) if (!seen.has(id)) { this.scene.remove(entry.group); entry.material.dispose(); this.skiffs.delete(id); }
   }
 
   private syncItems(snapshot: CraftlandsSnapshot): void {
@@ -958,7 +1030,7 @@ class Renderer implements CraftlandsRenderer {
           this.flames.emit(1, { position: { x: torch.x, y: torch.y, z: torch.z }, color: (this.frameCount % 6 === 0) ? 0xffd14a : 0x555555, seed: (this.frameCount * 7 + Math.floor(torch.x) * 13 + Math.floor(torch.z) * 31) >>> 0 });
         }
       }
-      this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks } : null);
+      this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks, seatYaw: snapshot.riding === null ? null : snapshot.skiffs.find((skiff) => skiff.id === snapshot.riding)?.yaw ?? null } : null);
       this.highlight.visible = this.highlight.visible && snapshot.phase === "playing";
     }
     this.renderShadows();
@@ -1045,6 +1117,8 @@ class Renderer implements CraftlandsRenderer {
     for (const entry of this.items.values()) this.dropItem(entry);
     this.items.clear();
     for (const mesh of this.quills.values()) this.scene.remove(mesh);
+    for (const entry of this.skiffs.values()) { this.scene.remove(entry.group); entry.material.dispose(); }
+    this.skiffs.clear();
     this.quills.clear();
     for (const mesh of this.orbs.values()) this.scene.remove(mesh);
     this.orbs.clear();

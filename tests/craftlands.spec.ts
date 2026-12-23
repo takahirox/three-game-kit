@@ -679,6 +679,86 @@ test("Craftlands husbandry: creatures follow a treat, pair off and raise young",
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands skiff: launch, board, row, step out and take it up again", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // Set down on open water from just above it, the skiff settles at its draught.
+  const launched = await page.evaluate(() => {
+    game().command("/time set noon");
+    game().command("/tp 72.5 63.2 -120.5"); game().give("skiff", 1); game().advance(1 / 60);
+    const slot = game().snapshot().inventory.findIndex((stack) => stack?.key === "skiff");
+    game().press(`select-${slot + 1}` as never);
+    game().setLook(0, -0.5); game().advance(1 / 60);
+    game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(1);
+    const skiff = game().snapshot().skiffs[0]!;
+    return { count: game().snapshot().skiffs.length, held: game().inspectInventory()["skiff"] ?? 0, under: game().blockAt(Math.floor(skiff.position.x), Math.floor(skiff.position.y), Math.floor(skiff.position.z)), y: skiff.position.y, event: game().events().find((event) => event.kind === "skiff-launched")?.subject };
+  });
+  expect(launched).toMatchObject({ count: 1, held: 0, under: "water", event: "water" });
+  expect(launched.y).toBeGreaterThan(62.6);
+  expect(launched.y).toBeLessThan(62.8);
+
+  // Boarding lifts the wayfarer out of the water onto the thwart; rowing carries both along the bow's heading.
+  const rowed = await page.evaluate(() => {
+    const aim = () => { const skiff = game().snapshot().skiffs[0]!; const p = game().snapshot().player.position; const dx = skiff.position.x - p.x; const dz = skiff.position.z - p.z; const dy = skiff.position.y + 0.3 - (p.y + 1.62); game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz))); game().advance(1 / 60); };
+    aim();
+    game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.3);
+    const boarded = game().snapshot().riding === game().snapshot().skiffs[0]!.id;
+    const start = game().snapshot().skiffs[0]!.position;
+    const dry = !game().snapshot().player.inWater;
+    game().setMove(0, -1); game().advance(4);
+    const straight = game().snapshot().skiffs[0]!;
+    const seat = game().snapshot().player.position;
+    game().setMove(1, -1); game().advance(1);
+    const turned = game().snapshot().skiffs[0]!.yaw;
+    game().setMove(0, 0); game().advance(0.5);
+    return { boarded, dry, north: start.z - straight.position.z, drift: Math.abs(straight.position.x - start.x), level: Math.abs(straight.position.y - start.y), seated: Math.hypot(seat.x - straight.position.x, seat.z - straight.position.z), turned };
+  });
+  expect(rowed).toMatchObject({ boarded: true, dry: true });
+  expect(rowed.north).toBeGreaterThan(8);
+  expect(rowed.drift).toBeLessThan(0.5);
+  expect(rowed.level).toBeLessThan(0.1);
+  expect(rowed.seated).toBeLessThan(0.01);
+  expect(rowed.turned).toBeLessThan(-0.8);
+
+  // Sneak steps out over the side.
+  const left = await page.evaluate(() => {
+    game().setHeld({ sneak: true }); game().advance(0.1); game().setHeld({ sneak: false }); game().advance(0.4);
+    const skiff = game().snapshot().skiffs[0]!; const p = game().snapshot().player.position;
+    return { riding: game().snapshot().riding, beside: Math.hypot(p.x - skiff.position.x, p.z - skiff.position.z), at: skiff.position, yaw: skiff.yaw };
+  });
+  expect(left.riding).toBeNull();
+  expect(left.beside).toBeGreaterThan(0.8);
+  expect(left.beside).toBeLessThan(1.6);
+
+  // The skiff is still moored where it was left after a save and a return.
+  await page.evaluate(() => { game().press("save"); game().advance(0.2); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  await page.evaluate(() => game().advance(0.3));
+  const moored = await page.evaluate(() => game().snapshot().skiffs.map((skiff) => ({ at: skiff.position, yaw: skiff.yaw })));
+  expect(moored).toHaveLength(1);
+  expect(Math.hypot(moored[0]!.at.x - left.at.x, moored[0]!.at.y - left.at.y, moored[0]!.at.z - left.at.z)).toBeLessThan(0.3);
+  expect(moored[0]!.yaw).toBeCloseTo(left.yaw, 5);
+
+  // A blow to the empty hull knocks it back into the pack.
+  const taken = await page.evaluate(() => {
+    const skiff = game().snapshot().skiffs[0]!; const p = game().snapshot().player.position;
+    const dx = skiff.position.x - p.x; const dz = skiff.position.z - p.z; const dy = skiff.position.y + 0.3 - (p.y + 1.62);
+    game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz))); game().advance(1 / 60);
+    game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(1.5);
+    const kinds = new Set(game().events().map((event) => event.kind));
+    return { skiffs: game().snapshot().skiffs.length, recovered: (game().inspectInventory()["skiff"] ?? 0) + game().snapshot().items.filter((item) => item.key === "skiff").length, broken: kinds.has("skiff-broken") };
+  });
+  expect(taken).toMatchObject({ skiffs: 0, recovered: 1, broken: true });
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands armour: worn pieces turn blows aside and wear", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];

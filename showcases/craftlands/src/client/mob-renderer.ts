@@ -37,6 +37,8 @@ export interface PlayerModelView {
   readonly swing: number;
   readonly sneaking: boolean;
   readonly hurtTicks: number;
+  /** Heading of the seat the wayfarer is sitting in, or null when on foot. */
+  readonly seatYaw: number | null;
 }
 
 export interface MobRenderer {
@@ -356,8 +358,13 @@ class Renderer implements MobRenderer {
     const model = this.playerModel;
     model.root.visible = true;
     model.root.position.set(view.position.x, view.position.y, view.position.z);
-    model.root.rotation.set(0, view.yaw, 0);
-    this.animateLimbs(model, view.walkPhase, 1);
+    const seated = view.seatYaw !== null;
+    model.root.rotation.set(0, view.seatYaw ?? view.yaw, 0);
+    if (seated) model.root.position.y -= 0.08;
+    this.animateLimbs(model, seated ? 0 : view.walkPhase, 1);
+    // Seated: legs out along the deck, hands forward on the oars.
+    for (const role of ["legL", "legR"]) { const leg = model.parts.get(role); if (leg !== undefined && seated) leg.rotation.x = 1.45; }
+    for (const role of ["armL", "armR"]) { const arm = model.parts.get(role); if (arm !== undefined && seated) arm.rotation.x = -0.7; }
     const upper = model.parts.get("upper");
     const head = model.parts.get("head");
     if (upper !== undefined) {
@@ -365,7 +372,8 @@ class Renderer implements MobRenderer {
       upper.position.y = view.sneaking ? 0.6 : 0.75;
     }
     if (head !== undefined) {
-      head.rotation.y = 0;
+      // In a seat the body keeps the bow's heading and the head turns to look around.
+      head.rotation.y = view.seatYaw === null ? 0 : clamp(Math.atan2(Math.sin(view.yaw - view.seatYaw), Math.cos(view.yaw - view.seatYaw)), -1.3, 1.3);
       head.rotation.x = clamp(view.pitch, -1.4, 1.4) - (view.sneaking ? 0.5 : 0);
     }
     const armR = model.parts.get("armR");

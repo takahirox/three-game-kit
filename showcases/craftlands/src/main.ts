@@ -676,6 +676,10 @@ function wireSounds(target: CraftlandsGame): void {
       case "mob-fed": playSound(`mob.${event.subject ?? "snuffler"}`, 0.8, 1.35, mobAt(event.value)); playSound("pop", 0.35, 1.5); break;
       case "mob-born": playSound(`mob.${event.subject ?? "snuffler"}`, 0.9, 1.7, mobAt(event.value)); playSound("pop", 0.5, 1.9); break;
       case "egg-laid": playSound("pop", 0.5, 1.2, mobAt(event.value)); break;
+      case "skiff-launched": playSound(event.subject === "water" ? "splash" : "hit.wood", 0.6, 0.9); break;
+      case "skiff-boarded": playSound("hit.wood", 0.5, 0.8); break;
+      case "skiff-left": playSound("hit.wood", 0.4, 1.1); break;
+      case "skiff-broken": playSound("hit.wood", 0.8, 0.7); break;
       case "armor-donned": playSound("dig.cloth", 0.7, 0.8); break;
       case "armor-broke": playSound("hit.wood", 0.7, 0.6); break;
       case "bow-draw": playSound("dig.cloth", 0.35, 1.7); break;
