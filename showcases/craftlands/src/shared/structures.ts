@@ -4,11 +4,11 @@
  * runtime stamps identical blocks and rolls identical caches.
  */
 import {
-  AIR, BED, CHEST, COBBLESTONE, COBBLESTONE_SLAB, COOKFIRE, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLASS_PANE, GLOWSTONE, GRASS, GRAVEL, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_GATE, OAK_SLAB, PLANKS, RUG, SAND, SANDSTONE, SANDSTONE_SLAB, SIGNPOST, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, THATCH_SLAB, THATCH_STAIRS, TILLED_SOIL_WET, WAKE_IDOL, WATER, WHETSTONE, WOOL,
+  AIR, AMBER_ORE, BED, CHEST, COAL_ORE, COBBLESTONE, COBBLESTONE_SLAB, COOKFIRE, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLASS_PANE, GLOWSTONE, GRASS, GRAVEL, IRON_ORE, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_GATE, OAK_HATCH, OAK_SLAB, PLANKS, RUG, SAND, SANDSTONE, SANDSTONE_SLAB, SIGNPOST, STONE, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, THATCH_SLAB, THATCH_STAIRS, TILLED_SOIL_WET, TRACK, WAKE_IDOL, WATER, WHETSTONE, WOOL,
 } from "./blocks.js";
 import { hash2, hash3 } from "./noise.js";
 
-export type StructureKind = "tower" | "camp" | "shrine" | "hut" | "stones" | "plot" | "hamlet";
+export type StructureKind = "tower" | "camp" | "shrine" | "hut" | "stones" | "plot" | "hamlet" | "delving";
 
 export interface Structure {
   readonly kind: StructureKind;
@@ -31,8 +31,20 @@ export const STRUCTURE_CELL = 72;
 const MARGIN = 8;
 
 const NAMES: Readonly<Record<StructureKind, string>> = Object.freeze({
-  tower: "Old Watchtower", camp: "Wayfarer Camp", shrine: "Dune Shrine", hut: "Trapper's Hut", stones: "Standing Stones", plot: "Overgrown Plot", hamlet: "Hamlet",
+  tower: "Old Watchtower", camp: "Wayfarer Camp", shrine: "Dune Shrine", hut: "Trapper's Hut", stones: "Standing Stones", plot: "Overgrown Plot", hamlet: "Hamlet", delving: "Old Delving",
 });
+
+/** A delving's gallery runs this many blocks east and west of the foot of its shaft. */
+const DELVING_REACH = 8;
+/** The share of cells with no other landmark that hold a delving. */
+const DELVING_CHANCE = 0.9;
+/** The lowest a delving's gallery floor goes: well clear of the lava that pools in the deep. */
+const DELVING_FLOOR = 16;
+
+/** The height of a delving's gallery floor: fourteen to twenty-two blocks under its headframe, where the ground allows. */
+function delvingFloor(seed: number, x: number, y: number, z: number): number {
+  return Math.max(DELVING_FLOOR, y - 14 - Math.floor(hash2(x, z, seed + 263) * 9));
+}
 
 /** A hamlet is far the widest landmark: a well, three cottages, a field and a fire, all within this many blocks of the well. */
 const HAMLET_RADIUS = 9;
@@ -49,9 +61,9 @@ function hamletName(seed: number, x: number, z: number): string {
   const tail = NAME_TAILS[Math.floor(hash2(x, z, seed + 247) * NAME_TAILS.length)]!;
   return `${head}${tail}`;
 }
-const RADIUS: Readonly<Record<StructureKind, number>> = Object.freeze({ tower: 2, camp: 3, shrine: 3, hut: 3, stones: 4, plot: 3, hamlet: 9 });
+const RADIUS: Readonly<Record<StructureKind, number>> = Object.freeze({ tower: 2, camp: 3, shrine: 3, hut: 3, stones: 4, plot: 3, hamlet: 9, delving: DELVING_REACH + 1 });
 const CHEST_OFFSET: Readonly<Record<StructureKind, readonly [number, number, number] | null>> = Object.freeze({
-  tower: [-1, 1, -1], camp: [2, 1, -2], shrine: [0, 2, 0], hut: [1, 1, -1], stones: [0, -1, 0], plot: null, hamlet: [-6, 1, -6],
+  tower: [-1, 1, -1], camp: [2, 1, -2], shrine: [0, 2, 0], hut: [1, 1, -1], stones: [0, -1, 0], plot: null, hamlet: [-6, 1, -6], delving: [DELVING_REACH, 1, 0],
 });
 
 /** The share of landmark cells that look for a hamlet site before anything else. */
@@ -77,7 +89,25 @@ function kindFor(biome: number, roll: number): StructureKind | null {
  * wins. `column` is the terrain's height/biome lookup.
  */
 export function planStructure(seed: number, cellX: number, cellZ: number, column: (x: number, z: number) => Readonly<{ height: number; biome: number }>, seaLevel: number, maximumHeight: number): Structure | null {
-  if (hash2(cellX, cellZ, seed + 201) > 0.85) return null;
+  if (hash2(cellX, cellZ, seed + 201) > 0.85) {
+    // A cell with nothing standing in it may still have something under it: an old delving, marked by its headframe.
+    if (hash2(cellX, cellZ, seed + 261) >= DELVING_CHANCE) return null;
+    const edge = DELVING_REACH + 3;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const x = cellX * STRUCTURE_CELL + edge + Math.floor(hash3(cellX, attempt, cellZ, seed + 265) * (STRUCTURE_CELL - edge * 2));
+      const z = cellZ * STRUCTURE_CELL + edge + Math.floor(hash3(cellX, attempt, cellZ, seed + 267) * (STRUCTURE_CELL - edge * 2));
+      const centre = column(x, z);
+      if (centre.biome === OCEAN || centre.biome === RIVER || centre.biome === BEACH || centre.biome === DESERT || centre.height <= seaLevel + 2 || centre.height + 12 >= maximumHeight || centre.height - DELVING_FLOOR < 10) continue;
+      // Only the headframe needs level ground; and no water over the gallery's ends.
+      let level = true;
+      for (let dz = -2; dz <= 2 && level; dz += 1) for (let dx = -2; dx <= 2; dx += 1) if (Math.abs(column(x + dx, z + dz).height - centre.height) > 2) { level = false; break; }
+      for (const dx of [-DELVING_REACH, DELVING_REACH]) { const end = column(x + dx, z); if (end.biome === OCEAN || end.biome === RIVER || end.height <= seaLevel) level = false; }
+      if (!level) continue;
+      const offset = CHEST_OFFSET.delving!;
+      return Object.freeze({ kind: "delving" as const, name: NAMES.delving, x, y: centre.height, z, radius: RADIUS.delving, cellX, cellZ, chest: Object.freeze({ x: x + offset[0], y: delvingFloor(seed, x, centre.height, z) + offset[1], z: z + offset[2] }) });
+    }
+    return null;
+  }
   // Some cells try first for a hamlet, which wants a wide stretch of nearly level green country and seldom finds it.
   if (hash2(cellX, cellZ, seed + 241) < HAMLET_CHANCE) {
     const edge = HAMLET_RADIUS + 2;
@@ -130,6 +160,7 @@ type Put = (x: number, y: number, z: number, id: number) => void;
  */
 export function stampStructure(structure: Structure, seed: number, biome: number, groundAt: (x: number, z: number) => number, put: Put): void {
   if (structure.kind === "hamlet") { stampHamlet(structure, seed, groundAt, put); return; }
+  if (structure.kind === "delving") { stampDelving(structure, seed, biome, groundAt, put); return; }
   const { x: ox, y: oy, z: oz, radius, kind } = structure;
   const at = (dx: number, dy: number, dz: number, id: number): void => put(ox + dx, oy + dy, oz + dz, id);
   const roll = (dx: number, dy: number, dz: number, salt: number): number => hash3(ox + dx, oy + dy, oz + dz, seed + salt);
@@ -221,6 +252,58 @@ export function stampStructure(structure: Structure, seed: number, biome: number
       if (sown < 0.8) at(dx, 1, dz, SUNGRAIN + Math.min(3, Math.floor(roll(dx, 1, dz, 227) * 5)));
     }
   }
+}
+
+/**
+ * An old delving: a little headframe over a hatch, a ladder down a lined shaft, and at its foot a timbered gallery
+ * with a line of track from one working face to the other and a chest by the eastern one.
+ */
+function stampDelving(structure: Structure, seed: number, biome: number, groundAt: (x: number, z: number) => number, put: Put): void {
+  const { x: ox, y: oy, z: oz } = structure;
+  const floor = delvingFloor(seed, ox, oy, oz);
+  const set = (dx: number, y: number, dz: number, id: number): void => put(ox + dx, y, oz + dz, id);
+  const roll = (dx: number, y: number, dz: number, salt: number): number => hash3(ox + dx, y, oz + dz, seed + salt);
+  const masonry = (dx: number, y: number, dz: number): number => roll(dx, y, dz, 269) < 0.35 ? MOSSY_COBBLESTONE : COBBLESTONE;
+  const turf = biome === SNOWY ? DIRT : GRASS;
+  // Seat the headframe's patch of ground.
+  for (let dz = -2; dz <= 2; dz += 1) for (let dx = -2; dx <= 2; dx += 1) {
+    const ground = groundAt(ox + dx, oz + dz);
+    for (let y = ground + 1; y <= oy; y += 1) set(dx, y, dz, y === oy ? turf : DIRT);
+    if (ground > oy) { set(dx, oy, dz, turf); for (let y = oy + 1; y <= ground + 1; y += 1) set(dx, y, dz, AIR); }
+    else set(dx, oy + 1, dz, AIR);
+  }
+  // The gallery: three wide and three high, its floor made good and its line of track down the middle.
+  for (let dx = -DELVING_REACH; dx <= DELVING_REACH; dx += 1) for (let dz = -2; dz <= 0; dz += 1) {
+    set(dx, floor, dz, roll(dx, floor, dz, 271) < 0.3 ? COBBLESTONE : STONE);
+    for (let dy = 1; dy <= 3; dy += 1) set(dx, floor + dy, dz, AIR);
+    if (dz === -1) set(dx, floor + 1, dz, TRACK);
+  }
+  // Timber frames hold the roof up: a post either side and a beam across.
+  for (const dx of [-6, -2, 2, 6]) {
+    for (const dz of [-2, 0]) { set(dx, floor + 1, dz, OAK_FENCE); set(dx, floor + 2, dz, OAK_FENCE); }
+    for (let dz = -2; dz <= 0; dz += 1) set(dx, floor + 3, dz, PLANKS);
+  }
+  set(-4, floor + 1, 0, LANTERN); set(4, floor + 1, 0, LANTERN);
+  // The working faces at either end still show what was being dug for.
+  for (const dx of [-DELVING_REACH - 1, DELVING_REACH + 1]) for (let dz = -2; dz <= 0; dz += 1) for (let dy = 1; dy <= 3; dy += 1) {
+    const r = roll(dx, floor + dy, dz, 273);
+    set(dx, floor + dy, dz, r < 0.3 ? IRON_ORE : r < 0.6 ? COAL_ORE : r < 0.68 ? AMBER_ORE : STONE);
+  }
+  set(DELVING_REACH, floor + 1, 0, CHEST);
+  // The shaft: a ladder on a lined wall from the gallery's south side up to the hatch.
+  for (let y = floor + 1; y <= oy; y += 1) {
+    set(0, y, 1, masonry(0, y, 1));
+    if (y > floor + 3) for (const [dx, dz] of [[1, 0], [-1, 0], [0, -1]] as const) set(dx, y, dz, masonry(dx, y, dz));
+    set(0, y, 0, LADDER + 2);
+  }
+  // The headframe: a stone kerb round the mouth, four posts, a plank roof with a lantern on it, and the hatch.
+  for (let dz = -1; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) {
+    if (dx !== 0 || dz !== 0) set(dx, oy, dz, masonry(dx, oy, dz));
+    if (dx !== 0 && dz !== 0) { set(dx, oy + 1, dz, OAK_FENCE); set(dx, oy + 2, dz, OAK_FENCE); }
+    set(dx, oy + 3, dz, PLANKS);
+  }
+  set(0, oy + 4, 0, LANTERN);
+  set(0, oy + 1, 0, OAK_HATCH);
 }
 
 /**
@@ -317,7 +400,9 @@ function stampHamlet(structure: Structure, seed: number, groundAt: (x: number, z
 
 /** True for columns a tree must keep clear of. */
 export function structureCovers(structure: Structure, x: number, z: number, margin = 4): boolean {
-  return Math.abs(x - structure.x) <= structure.radius + margin && Math.abs(z - structure.z) <= structure.radius + margin;
+  // A delving shows above ground only as its headframe.
+  const radius = structure.kind === "delving" ? 2 : structure.radius;
+  return Math.abs(x - structure.x) <= radius + margin && Math.abs(z - structure.z) <= radius + margin;
 }
 
 type LootEntry = readonly [key: string, chance: number, minimum: number, maximum: number];
@@ -328,6 +413,7 @@ const LOOT: Readonly<Record<StructureKind, readonly LootEntry[]>> = Object.freez
   hut: [["coal", 0.85, 3, 8], ["cooked_haunch", 0.6, 1, 3], ["hide", 0.6, 2, 4], ["iron_ingot", 0.45, 1, 3], ["lantern", 0.4, 1, 2], ["string", 0.5, 2, 4], ["feather", 0.5, 2, 5], ["iron_axe", 0.15, 1, 1], ["apple", 0.5, 1, 3]],
   stones: [["amber_shard", 0.9, 3, 6], ["gold_ingot", 0.6, 1, 3], ["glowstone", 0.5, 1, 2], ["diamond", 0.35, 1, 1], ["quill", 0.4, 1, 3]],
   plot: [],
+  delving: [["track", 0.9, 8, 24], ["trundle", 0.6, 1, 1], ["coal", 0.9, 4, 12], ["torch", 0.8, 4, 12], ["iron_ingot", 0.6, 1, 4], ["bread", 0.6, 1, 3], ["amber_shard", 0.45, 1, 3], ["sporekeg", 0.4, 1, 2], ["lantern", 0.4, 1, 2], ["drive_track", 0.35, 2, 6], ["iron_pickaxe", 0.2, 1, 1]],
   hamlet: [["bread", 0.9, 2, 5], ["apple", 0.8, 2, 5], ["sungrain_seeds", 0.7, 3, 8], ["cooked_rib", 0.5, 1, 3], ["white_wool", 0.6, 2, 5], ["thatch", 0.6, 4, 10], ["lantern", 0.5, 1, 2], ["signpost", 0.4, 1, 3], ["shears", 0.35, 1, 1], ["riding_pad", 0.3, 1, 1], ["chime", 0.3, 1, 2], ["iron_ingot", 0.4, 1, 3], ["amber_shard", 0.4, 1, 3], ["mulch", 0.5, 2, 6]],
 });
 

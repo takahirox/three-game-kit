@@ -2966,3 +2966,108 @@ test("Craftlands trackway: track joins itself into bends and climbs, drive track
   expect(kept).toEqual([[36.5, 66.0625, -163.5, 0]]);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands delvings: a headframe and hatch mark a ladder shaft down to a timbered gallery with a line of track, a cache and ore still in the faces", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        const target = game.snapshot().target?.blockKey ?? null;
+        game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false });
+        return target;
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // The nearest delving on the default seed, and what was built there.
+  const built = await page.evaluate(() => {
+    const delving = game().nearestLandmark("delving")!;
+    game().loadScenario("delving"); game().advance(0.3);
+    const { x, y, z } = delving;
+    const floor = delving.chest!.y - 1;
+    const shaft: string[] = [];
+    for (let level = floor + 1; level <= y; level += 1) { const key = game().blockAt(x, level, z); if (!shaft.includes(key)) shaft.push(key); }
+    const line: string[] = [];
+    for (let dx = -8; dx <= 8; dx += 1) { const key = game().blockAt(x + dx, floor + 1, z - 1); if (!line.includes(key)) line.push(key); }
+    const faces: string[] = [];
+    for (const dx of [-9, 9]) for (let dz = -2; dz <= 0; dz += 1) for (let dy = 1; dy <= 3; dy += 1) faces.push(game().blockAt(x + dx, floor + dy, z + dz));
+    return {
+      delving: { kind: delving.kind, name: delving.name, x, y, z, depth: y - floor },
+      head: [game().blockAt(x, y + 1, z), game().blockAt(x + 1, y + 1, z + 1), game().blockAt(x - 1, y + 2, z - 1), game().blockAt(x, y + 3, z), game().blockAt(x, y + 4, z), game().blockAt(x + 1, y, z)],
+      shaft, lined: ["cobblestone", "mossy_cobblestone"].includes(game().blockAt(x, floor + 8, z + 1)), line,
+      frame: [game().blockAt(x + 2, floor + 1, z - 2), game().blockAt(x + 2, floor + 2, z), game().blockAt(x + 2, floor + 3, z - 1)],
+      gallery: [game().blockAt(x - 5, floor + 2, z - 2), game().blockAt(x + 4, floor + 1, z), game().blockAt(delving.chest!.x, delving.chest!.y, delving.chest!.z)],
+      ores: faces.filter((key) => key === "iron_ore" || key === "coal_ore" || key === "amber_ore").length, faces: faces.every((key) => ["stone", "iron_ore", "coal_ore", "amber_ore"].includes(key)),
+    };
+  });
+  expect(built.delving).toEqual({ kind: "delving", name: "Old Delving", x: 39, y: 66, z: 341, depth: 21 });
+  expect(built.head.slice(0, 5)).toEqual(["oak_hatch", "oak_fence", "oak_fence", "planks", "lantern"]);
+  expect(["cobblestone", "mossy_cobblestone"]).toContain(built.head[5]);
+  expect(built.shaft).toEqual(["ladder_south"]);
+  expect(built.lined).toBe(true);
+  expect(built.line).toEqual(["track"]);
+  expect(built.frame).toEqual(["oak_fence", "oak_fence", "planks"]);
+  expect(built.gallery).toEqual(["air", "lantern", "chest"]);
+  expect(built.faces).toBe(true);
+  expect(built.ores).toBeGreaterThan(4);
+
+  // Coming up to the headframe names it. The hatch opens to a use, and the ladder takes the wayfarer all the way down unhurt.
+  const entered = await page.evaluate(() => {
+    const delving = game().nearestLandmark("delving")!;
+    const { x, y, z } = delving;
+    const floor = delving.chest!.y - 1;
+    game().command("/time set 6000");
+    const target = useAt([x + 0.5, y + 1, z - 1.5], [x + 0.5, y + 1.05, z + 0.5]); game().advance(0.3);
+    const hatch = game().blockAt(x, y + 1, z);
+    const marks = game().snapshot().waymarks.map((mark) => mark.name);
+    game().command(`/tp ${x + 0.5} ${y + 1.2} ${z + 0.5}`);
+    let waited = 0;
+    while (waited < 40 && game().snapshot().player.position.y > floor + 1.05) { game().advance(0.5); waited += 0.5; }
+    const foot = game().snapshot().player.position;
+    return { target, hatch, marks, foot: [Math.floor(foot.x) - x, foot.y - floor, Math.floor(foot.z) - z], health: game().snapshot().player.health, waited, discovered: game().events().filter((event) => event.kind === "discovered").map((event) => event.subject) };
+  });
+  expect(entered.target).toBe("oak_hatch");
+  expect(entered.hatch).toBe("oak_hatch_north_open");
+  expect(entered.marks).toContain("Old Delving");
+  expect(entered.discovered).toEqual(["delving"]);
+  expect(entered.foot).toEqual([0, 1, 0]);
+  expect(entered.health).toBe(20);
+  expect(entered.waited).toBeGreaterThan(2);
+
+  // Its chest holds a delver's cache, and a trundle set on the old line rolls from one working face to the other.
+  const worked = await page.evaluate(() => {
+    const delving = game().nearestLandmark("delving")!;
+    const { x, z } = delving;
+    const floor = delving.chest!.y - 1;
+    const chest = useAt([x + 6.5, floor + 1, z + 0.5], [delving.chest!.x + 0.5, delving.chest!.y + 0.5, z + 0.5]); game().advance(0.3);
+    const screen = game().snapshot().screen;
+    const cache = game().events().filter((event) => event.kind === "cache-opened").map((event) => event.subject);
+    game().press("escape"); game().advance(0.1);
+    game().command("/gamemode creative"); game().give("trundle", 1); game().press("select-9"); game().advance(0.05);
+    game().press(`select-${game().snapshot().hotbar.findIndex((entry) => entry?.key === "trundle") + 1}` as never); game().advance(0.05);
+    useAt([x - 7.5, floor + 1, z + 0.5], [x - 7.5, floor + 1.05, z - 0.5]); game().advance(0.2);
+    useAt([x - 7.5, floor + 1, z + 0.5], [x - 7.5, floor + 1.4, z - 0.5]); game().advance(0.2);
+    const aboard = game().snapshot().aboard !== null;
+    game().setLook(-Math.PI / 2, 0); game().setMove(0, -1); game().advance(9); game().setMove(0, 0); game().advance(0.5);
+    const cart = game().snapshot().trundles[0]!;
+    return { chest, screen, cache, aboard, end: [cart.position.x - x, cart.position.y - floor, cart.position.z - z, cart.speed], stops: game().events().filter((event) => event.kind === "trundle-stopped").length };
+  });
+  expect(worked.chest).toBe("chest");
+  expect(worked.screen).toBe("chest");
+  expect(worked.cache).toEqual(["delving"]);
+  expect(worked.aboard).toBe(true);
+  expect(worked.end).toEqual([9, 1.0625, -0.5, 0]);
+  expect(worked.stops).toBe(1);
+  expect(pageErrors).toEqual([]);
+});

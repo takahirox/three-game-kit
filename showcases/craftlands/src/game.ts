@@ -59,7 +59,7 @@ const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
 });
 const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
-const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch" });
+const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch", delving: "track" });
 
 export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string; icon?: string }>[] = Object.freeze([
   // In the order a new wayfarer is nudged through them; the HUD shows the first one still open as the next goal.
@@ -4000,14 +4000,15 @@ class Game implements CraftlandsGame {
         this.give("bucket", 1); this.give("water_bucket", 1); this.give("lava_bucket", 1);
         break;
       }
-      case "landmark": case "tower": case "camp": case "shrine": case "hut": case "stones": case "plot": case "hamlet": {
+      case "landmark": case "tower": case "camp": case "shrine": case "hut": case "stones": case "plot": case "hamlet": case "delving": {
         // Stand a few steps north of the nearest landmark (of that kind), looking at it.
-        const structure = id === "landmark" ? this.world.nearestStructure(this.spawn.x, this.spawn.z, 3) : this.world.nearestStructure(this.spawn.x, this.spawn.z, id === "hamlet" ? 24 : 8, id);
+        const structure = id === "landmark" ? this.world.nearestStructure(this.spawn.x, this.spawn.z, 3) : this.world.nearestStructure(this.spawn.x, this.spawn.z, id === "hamlet" || id === "delving" ? 24 : 8, id);
         if (structure === null) { player.position = this.spawn; break; }
         const x = structure.x;
         this.loadChunksAround(vec3(x + 0.5, structure.y, structure.z + 0.5), this.simulationDistance, Number.POSITIVE_INFINITY);
         // The first open column north of the footprint: tree crowns make poor vantage points.
-        let z = structure.z - structure.radius - 3;
+        // A delving shows above ground only as its headframe.
+        let z = structure.z - (structure.kind === "delving" ? 2 : structure.radius) - 3;
         for (let step = 0; step < 5 && this.world.topSolid(x, z) !== this.world.generator.column(x, z).height; step += 1) z -= 1;
         lookAt(vec3(structure.x, structure.y + 1, structure.z), vec3(x + 0.5, this.world.topSolid(x, z) + 1, z + 0.5));
         break;
