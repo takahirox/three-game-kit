@@ -224,6 +224,7 @@ type SaveShape = Readonly<{
   readonly armor?: SaveValue;
   readonly lastFall?: SaveValue;
   readonly skiffs?: SaveValue;
+  readonly kegs?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -453,6 +454,7 @@ class Game implements CraftlandsGame {
       armor: this.armor.serialize().map((entry) => [...entry]),
       mobs: serializeMobs(this.mobs) as SaveValue,
       skiffs: this.skiffs.map((skiff) => [skiff.position.x, skiff.position.y, skiff.position.z, skiff.yaw]),
+      kegs: this.kegs.map((keg) => [keg.position.x, keg.position.y, keg.position.z, keg.fuse]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
@@ -507,6 +509,11 @@ class Game implements CraftlandsGame {
     this.bobber = null;
     this.kegs = [];
     this.skiffs = [];
+    // A keg with its fuse lit when the world was saved is still lit when it is opened again.
+    if (Array.isArray(data.kegs)) for (const entry of data.kegs) {
+      if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isFinite(value))) continue;
+      this.kegs.push({ id: this.nextEntityId++, position: vec3(entry[0] as number, entry[1] as number, entry[2] as number), velocity: vec3(0, 0, 0), fuse: Math.max(1, Math.floor(entry[3] as number)) });
+    }
     if (Array.isArray(data.skiffs)) for (const entry of data.skiffs) {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isFinite(value))) continue;
       this.skiffs.push({ id: this.nextEntityId++, position: vec3(entry[0] as number, entry[1] as number, entry[2] as number), velocity: vec3(0, 0, 0), yaw: entry[3] as number });
@@ -1225,12 +1232,16 @@ class Game implements CraftlandsGame {
     if (this.mode === "creative") this.attackCooldown = 8;
   }
 
+  /** Throws out whatever a chest or furnace holds, before the block itself goes. */
+  private spill(x: number, y: number, z: number, id: number, tick: number): void {
+    const entity = id === CHEST ? this.chestAt(x, y, z) : this.world.blockEntities.get(`${x},${y},${z}`);
+    if (entity === undefined) return;
+    const contents = isChestState(entity) ? entity.slots : [entity.input, entity.fuel, entity.output];
+    contents.forEach((slot, index) => { if (slot !== null) this.spawnItem(slot.key, slot.count, slot.damage, vec3(x + 0.5, y + 0.5, z + 0.5), hash3(index, tick, 3, 4) * Math.PI * 2, 0.6); });
+  }
+
   private breakBlock(x: number, y: number, z: number, definition: BlockDefinition, tool: { type: ToolType; tier: number }, tick: number): void {
-    const entity = definition.id === CHEST ? this.chestAt(x, y, z) : this.world.blockEntities.get(`${x},${y},${z}`);
-    if (entity !== undefined) {
-      const contents = isChestState(entity) ? entity.slots : [entity.input, entity.fuel, entity.output];
-      contents.forEach((slot, index) => { if (slot !== null) this.spawnItem(slot.key, slot.count, slot.damage, vec3(x + 0.5, y + 0.5, z + 0.5), hash3(index, tick, 3, 4) * Math.PI * 2, 0.6); });
-    }
+    this.spill(x, y, z, definition.id, tick);
     this.world.set(x, y, z, AIR);
     if (definition.shape === "door") { const other = definition.upper ? y - 1 : y + 1; if (this.world.definition(x, other, z).shape === "door") this.world.set(x, other, z, AIR); }
     this.stats.mined += 1;
@@ -1917,6 +1928,8 @@ class Game implements CraftlandsGame {
       // A keg caught in a blast goes up a moment later rather than being swept away.
       if (id === SPOREKEG) { this.prime(bx, by, bz, 8 + Math.floor(hash3(bx, by, bz, tick) * 20)); continue; }
       const definition = blockById(id);
+      // What a chest or furnace held is thrown clear rather than lost with it.
+      this.spill(bx, by, bz, id, tick);
       this.world.set(bx, by, bz, AIR);
       if (definition.drop !== null && hash3(bx, by, bz, tick + 1) < 0.3) this.spawnItem(definition.drop.key, 1, 0, vec3(bx + 0.5, by + 0.5, bz + 0.5), 0, 0.5);
     }

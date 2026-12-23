@@ -650,6 +650,53 @@ test("Craftlands thornbow and sporekegs: draw, loose, strike, gather the quill, 
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands fuses and stores: a lit keg outlasts a save, and a chest in the blast throws its stores clear", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  // --- A lit keg is still lit after a save and a return, and a chest caught in the blast throws its stores clear ---
+  const stowed = await page.evaluate(() => {
+    const select = (key: string) => { const slot = game().snapshot().inventory.findIndex((stack) => stack?.key === key); game().press(`select-${slot + 1}` as never); game().advance(1 / 60); };
+    const use = () => { game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1); };
+    game().loadScenario("basin"); game().advance(0.2);
+    game().give("chest", 1); game().give("sporekeg", 1); game().give("iron_ingot", 5); game().give("flint", 1); game().advance(1 / 60);
+    select("chest"); game().setLook(0, -0.6); game().advance(1 / 60); use();
+    const chest = game().snapshot().target!;
+    game().setLook(0, -0.45); game().advance(1 / 60); use();
+    const screen = game().snapshot().screen;
+    game().clickSlot("inventory", game().snapshot().inventory.findIndex((stack) => stack?.key === "iron_ingot"), "left", true); game().advance(0.05);
+    const held = (game().snapshot().chest ?? []).reduce((sum, slot) => sum + (slot?.key === "iron_ingot" ? slot.count : 0), 0);
+    game().press("escape"); game().advance(0.05);
+    select("sporekeg"); game().setLook(-0.42, -0.56); game().advance(1 / 60); use();
+    const beside = game().blockAt(chest.x + 1, chest.y, chest.z);
+    select("flint"); game().setLook(-0.42, -0.45); game().advance(1 / 60); use();
+    const here = game().snapshot().player.position;
+    game().command(`/tp ${here.x} ${here.y} ${here.z + 9}`); game().advance(0.1);
+    return { screen, held, beside, lit: game().snapshot().kegs.length, chest: { x: chest.x, y: chest.y, z: chest.z } };
+  });
+  expect(stowed).toMatchObject({ screen: "chest", held: 5, beside: "sporekeg", lit: 1 });
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const burst = await page.evaluate((chest) => {
+    game().advance(0.1);
+    const lit = game().snapshot().kegs.map((keg) => keg.fuse);
+    const before = game().blockAt(chest.x, chest.y, chest.z);
+    game().advance(2.5);
+    const thrown = game().snapshot().items.filter((item) => item.key === "iron_ingot").reduce((sum, item) => sum + item.count, 0);
+    return { lit: lit.length, fuse: lit[0] ?? 0, before, after: game().blockAt(chest.x, chest.y, chest.z), thrown, pocketed: game().inspectInventory()["iron_ingot"] ?? 0 };
+  }, stowed.chest);
+  expect(burst).toMatchObject({ lit: 1, before: "chest", after: "air" });
+  expect(burst.fuse).toBeGreaterThan(0);
+  expect(burst.thrown + burst.pocketed).toBe(5);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands husbandry: creatures follow a treat, pair off and raise young", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
