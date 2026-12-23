@@ -25,7 +25,7 @@ import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
-import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
+import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
@@ -95,6 +95,8 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
   { id: "stilled", title: "Still Water", description: "Ring water with eight wellstones and quiet it with amber", item: "*stilled", icon: "wellstone" },
+  { id: "befriended", title: "Good Company", description: "Feed a snuffler until it takes to you", item: "*befriended", icon: "dewberries" },
+  { id: "nosed", title: "A Nose for It", description: "Dig up what your snuffler has found", item: "*nosed", icon: "iron_ore" },
   { id: "glided", title: "On the Wind", description: "Ride a driftwing through the air", item: "*glided", icon: "driftwing" },
   { id: "crossed", title: "The Other Shore", description: "Sink through a stillpool into the Gloam", item: "*crossed", icon: "gloam_turf" },
   { id: "chute", title: "Hands Free", description: "Let a chute carry something into a chest or a furnace", item: "*chute", icon: "chute" },
@@ -213,6 +215,13 @@ const LOGS: ReadonlySet<number> = new Set(["oak_log", "birch_log", "pine_log", "
 const FOLIAGE: ReadonlySet<number> = new Set(["oak_leaves", "birch_leaves", "pine_leaves", "glowbough_leaves"].map((key) => blockByKey(key)!.id));
 /** How long a stillpool takes to draw the wayfarer under, in ticks, and how bright the Gloam's unending dusk counts as daylight. */
 const STILLPOOL_TICKS = 70;
+/** The odds that a snuffler fed by hand takes to the wayfarer. */
+const FRIEND_CHANCE = 1 / 3;
+/** What a snuffler's nose is good for, best first; how far it reaches sideways and down; and how often it tries. */
+const SCENTS: readonly number[] = Object.freeze([DIAMOND_ORE, GOLD_ORE, AMBER_ORE, IRON_ORE, COAL_ORE]);
+const SCENT_REACH = 7;
+const SCENT_DEPTH = 12;
+const SCENT_TICKS = 600;
 /** A driftwing spread in the air: its level speed and sink in blocks a second, and how much of each a full dive adds. */
 const GLIDE_SPEED = 7.5;
 const GLIDE_SINK = 1.3;
@@ -470,6 +479,9 @@ class Game implements CraftlandsGame {
   private pendingCommands: string[] = [];
   private stepDistance = 0;
   private readonly swelling = new Set<number>();
+  /** Friends that are scrabbling over a find, and the finds already pointed out this session. */
+  private readonly scrabbling = new Set<number>();
+  private readonly scented = new Set<string>();
   /** Positions whose neighbours need a block update (gravity blocks, plant support) on the next tick. */
   private blockUpdates: number[] = [];
 
@@ -1048,6 +1060,7 @@ class Game implements CraftlandsGame {
     if (tick % 40 === 20 && this.chimes.size > 0) for (const key of [...this.chimes.keys()]) { const [cx, cy, cz] = key.split(",").map(Number) as [number, number, number]; if (this.world.isLoaded(cx, cz) && this.world.get(cx, cy, cz) !== CHIME) this.chimes.delete(key); }
     if (this.cookfires.size > 0) this.stepCookfires(tick);
     if (this.shelves.size > 0 && tick % 10 === 5) this.stepShelves();
+    this.stepCompanions(tick);
     if (this.leafWatch.size > 0) this.stepLeaves(tick);
     if (this.hearthTicks > 0) this.hearthTicks -= 1;
     if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
@@ -1758,6 +1771,47 @@ class Game implements CraftlandsGame {
   }
 
   /** A shelf that has come off its wall lets go of what stood on it. */
+  /**
+   * A snuffler at heel tries its nose every ten seconds. If anything worth digging lies within seven blocks of it
+   * sideways and twelve down, it goes and stands over the best of it and scrabbles at the ground for five seconds.
+   */
+  private stepCompanions(tick: number): void {
+    for (const mob of this.mobs) {
+      if (!mob.friend || mob.deadTicks > 0) { this.scrabbling.delete(mob.id); continue; }
+      const scent = mob.scent;
+      if (scent !== null) {
+        if (blockById(this.world.get(scent.x, scent.y, scent.z)).key !== scent.key) { mob.scent = null; this.scrabbling.delete(mob.id); continue; }
+        if (!scent.arrived) continue;
+        if (!this.scrabbling.has(mob.id)) {
+          this.scrabbling.add(mob.id);
+          this.chat(`Your snuffler scrabbles at the ground: ${blockById(this.world.get(scent.x, scent.y, scent.z)).name.toLowerCase()}, ${Math.max(1, Math.floor(mob.position.y) - scent.y)} down`);
+          this.emit("snuffler-found", scent.key, mob.id);
+        }
+        if (tick % 9 === 0) this.renderer?.emitDebris(vec3(mob.position.x - Math.sin(mob.yaw) * 0.5, mob.position.y + 0.1, mob.position.z - Math.cos(mob.yaw) * 0.5), 0x8a5a33, 4, tick);
+        if (tick % 24 === 0) this.emit("snuffle", mob.kind, mob.id);
+        continue;
+      }
+      this.scrabbling.delete(mob.id);
+      if (mob.staying || this.phase !== "playing" || tick % SCENT_TICKS !== (mob.id * 37) % SCENT_TICKS) continue;
+      // Only at heel: while it is catching the wayfarer up it has no nose for anything else.
+      if (Math.hypot(mob.position.x - this.player.position.x, mob.position.z - this.player.position.z) > 6) continue;
+      const mx = Math.floor(mob.position.x); const my = Math.floor(mob.position.y); const mz = Math.floor(mob.position.z);
+      let best: { x: number; y: number; z: number; id: number } | null = null;
+      let bestScore = Infinity;
+      for (let dy = 1; dy >= -SCENT_DEPTH; dy -= 1) for (let dz = -SCENT_REACH; dz <= SCENT_REACH; dz += 1) for (let dx = -SCENT_REACH; dx <= SCENT_REACH; dx += 1) {
+        const id = this.world.get(mx + dx, my + dy, mz + dz);
+        const rank = SCENTS.indexOf(id);
+        if (rank < 0 || this.scented.has(`${mx + dx},${my + dy},${mz + dz}`)) continue;
+        const score = rank * 100 + Math.hypot(dx, dy, dz);
+        if (score < bestScore) { bestScore = score; best = { x: mx + dx, y: my + dy, z: mz + dz, id }; }
+      }
+      if (best === null) continue;
+      this.scented.add(`${best.x},${best.y},${best.z}`);
+      mob.scent = { x: best.x, y: best.y, z: best.z, key: blockById(best.id).key, patience: 420, ticks: 300, arrived: false };
+      this.emit("snuffler-scent", mob.scent.key, mob.id);
+    }
+  }
+
   private stepShelves(): void {
     for (const [key, shelf] of this.shelves) {
       if (!this.world.isLoaded(shelf.x, shelf.z) || this.world.definition(shelf.x, shelf.y, shelf.z).shape === "shelf") continue;
@@ -2052,6 +2106,8 @@ class Game implements CraftlandsGame {
     const above = blockById(this.world.get(x, y + 1, z));
     if (above.shape === "cross" || above.shape === "torch" || above.shape === "crop") { this.world.set(x, y + 1, z, AIR); if (above.drop !== null && this.mode === "survival") this.spawnItem(above.drop.key, 1, 0, vec3(x + 0.5, y + 1.2, z + 0.5), 0, 0.3); }
     this.renderer?.emitDebris(vec3(x + 0.5, y + 0.5, z + 0.5), definition.color, 24, tick);
+    // Dug up on a snuffler's say-so.
+    if (this.scented.delete(`${x},${y},${z}`) && SCENTS.includes(definition.id)) this.pendingObtained.add("*nosed");
     this.emit("block-mined", definition.key, this.stats.mined);
   }
 
@@ -2068,6 +2124,14 @@ class Game implements CraftlandsGame {
     this.swing = 1;
     this.renderer?.emitDebris(vec3(mob.position.x, mob.position.y + MOB_DEFINITIONS[mob.kind].height + 0.25, mob.position.z), 0xff6f91, 9, tick);
     this.emit("mob-fed", mob.kind, mob.id);
+    // One snuffler in three, fed by hand, takes to the hand that fed it.
+    if (mob.kind === "snuffler" && result === "fond" && !mob.friend && this.mobRng(tick, mob.id * 31 + 7) < FRIEND_CHANCE) {
+      mob.friend = true; mob.kept = true;
+      this.renderer?.emitDebris(vec3(mob.position.x, mob.position.y + 1.1, mob.position.z), 0xffc24a, 16, tick);
+      this.pendingObtained.add("*befriended");
+      this.chat("The snuffler has taken to you");
+      this.emit("mob-befriended", mob.kind, mob.id);
+    }
     // A driftling pays for a starbloom with a skein of its silk.
     if (mob.kind === "driftling") this.spawnItem("drift_silk", 1, 0, vec3(mob.position.x, mob.position.y + 0.2, mob.position.z), hash3(mob.id, tick, 3, 11) * Math.PI * 2, 0.8);
     return true;
@@ -2090,6 +2154,11 @@ class Game implements CraftlandsGame {
     }
     if (pressedUse && item?.key === "trundle" && this.setTrundle()) return;
     if (pressedUse && this.handleLoper(tick)) return;
+    // A bare hand on a snuffler that has taken to the wayfarer tells it to wait, or calls it along again.
+    if (pressedUse && slot === null) {
+      const friend = this.mobUnderCrosshair(3.5, (candidate) => candidate.friend && candidate.deadTicks === 0);
+      if (friend !== null) { friend.staying = !friend.staying; friend.scent = null; this.swing = 1; this.dirtySinceSave = true; this.emit(friend.staying ? "mob-stay" : "mob-follow", friend.kind, friend.id); return; }
+    }
     // A peddler under the crosshair lays out their wares.
     if (pressedUse) {
       const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
@@ -2771,6 +2840,7 @@ class Game implements CraftlandsGame {
       if (loper !== null && !loper.saddled && item?.key === "riding_pad") return say(loper.kept || this.mode === "creative" ? "Saddle the loper" : "It shies from the pad: win it with an apple first");
       if (loper !== null && loper.saddled && item?.key !== "apple") return say(this.held.sneak && slot === null ? "Take the pad off" : "Ride the loper");
     }
+    if (slot === null) { const friend = this.mobUnderCrosshair(3.5, (mob) => mob.friend && mob.deadTicks === 0); if (friend !== null) return say(friend.staying ? "Call the snuffler along" : "Tell the snuffler to wait"); }
     if (item?.tool?.type === "shears" && this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : 3.5, (mob) => mob.kind === "tuftram" && mob.age >= 0 && mob.shornTicks === 0) !== null) return say("Clip the fleece");
     if (item !== undefined && this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : TUNING.reach, (mob) => MOB_DEFINITIONS[mob.kind].favourite === item.key && mob.deadTicks === 0) !== null) return say(`Offer ${item.name}`);
     if (item?.key === "angling_rod" && this.bobber !== null) return this.bobber.bite > 0 ? say("Pull!", true) : say(this.bobber.state === "floating" ? "Waiting for a bite" : this.bobber.state === "snagged" ? "Reel in" : "");
@@ -3547,6 +3617,8 @@ class Game implements CraftlandsGame {
     const [sx, sz] = spots.find(([dx, dz]) => !this.world.definition(pool.x + dx, pool.y + 1, pool.z + dz).solid && !this.world.definition(pool.x + dx, pool.y + 2, pool.z + dz).solid) ?? spots[0];
     this.land(vec3(pool.x + sx + 0.5, pool.y + 1, pool.z + sz + 0.5));
     this.wayBack = to === "gloam" ? vec3(pool.x, pool.y, pool.z) : vec3(x, y, z);
+    // A friend at heel comes through too.
+    for (const mob of this.mobs) if (mob.friend && !mob.staying && mob.deadTicks === 0 && Math.hypot(mob.position.x - at.x, mob.position.z - at.z) < 16) { mob.position = vec3(pool.x + sx + 0.5, pool.y + 1, pool.z + sz + 0.5); mob.velocity = vec3(0, 0, 0); mob.fallStart = mob.position.y; mob.scent = null; }
     this.pendingObtained.add("*crossed");
     this.chat(to === "gloam" ? "Still water closes over you, and opens on the Gloam" : "The water lets you up into the waking world");
     this.emit("crossed", to);
@@ -4176,7 +4248,7 @@ class Game implements CraftlandsGame {
       progressFraction: furnace.input === null ? 0 : furnace.progress / ((smeltingFor(furnace.input.key)?.seconds ?? 10) * 60),
     });
     const items: ItemEntitySnapshot[] = this.items.map((item) => Object.freeze({ id: item.id, key: item.key, count: item.count, position: item.position, age: item.age }));
-    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health, young: mob.age < 0, shorn: mob.shornTicks > 0, saddled: mob.saddled, fond: mob.fondTicks > 0 }));
+    const mobs: MobSnapshot[] = this.mobs.map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, position: mob.position, yaw: mob.yaw, headYaw: mob.headYaw, walkPhase: mob.walkPhase, hurtTicks: mob.hurtTicks, deadTicks: mob.deadTicks, swell: mob.swell, sunstruck: mob.sunstruck, health: mob.health, young: mob.age < 0, shorn: mob.shornTicks > 0, saddled: mob.saddled, fond: mob.fondTicks > 0, friend: mob.friend, staying: mob.staying, scrabbling: mob.scent !== null && mob.scent.arrived }));
     const inventory = this.inventory.snapshot();
     return Object.freeze({
       tick: this.tick,

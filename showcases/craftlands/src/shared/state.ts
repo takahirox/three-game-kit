@@ -73,6 +73,10 @@ export interface MobSnapshot {
   readonly saddled: boolean;
   /** Fed and looking for another of its kind. */
   readonly fond: boolean;
+  /** A snuffler that has taken to the wayfarer; whether it has been told to wait; and whether it is scrabbling over a find. */
+  readonly friend: boolean;
+  readonly staying: boolean;
+  readonly scrabbling: boolean;
 }
 
 export interface FurnaceSnapshot { readonly x: number; readonly y: number; readonly z: number; readonly input: SlotValue; readonly fuel: SlotValue; readonly output: SlotValue; readonly burnFraction: number; readonly progressFraction: number; }

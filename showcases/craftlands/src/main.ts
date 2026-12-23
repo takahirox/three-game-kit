@@ -958,6 +958,10 @@ function wireSounds(target: CraftlandsGame): void {
       case "door": case "gate": case "hatch": playSound("dig.wood", 0.7, event.subject === "opened" ? 1.25 : 0.8); break;
       case "tilled": playSound("dig.gravel", 0.8, 0.8); break;
       case "harvested": playSound("dig.grass", 0.8, 1.2); break;
+      case "snuffle": playSound("mob.snuffler", 0.7, pitch(tick, 0.15) * 1.25, mobAt(event.value)); break;
+      case "snuffler-scent": playSound("mob.snuffler", 0.9, 1.5, mobAt(event.value)); break;
+      case "mob-befriended": playSound("mob.snuffler", 0.9, 1.6, mobAt(event.value)); playSound("pop", 0.5, 1.2); break;
+      case "mob-stay": case "mob-follow": playSound("mob.snuffler", 0.6, event.kind === "mob-stay" ? 0.9 : 1.3, mobAt(event.value)); break;
       case "mob-fed": playSound(`mob.${event.subject ?? "snuffler"}`, 0.8, 1.35, mobAt(event.value)); playSound("pop", 0.35, 1.5); break;
       case "mob-born": playSound(`mob.${event.subject ?? "snuffler"}`, 0.9, 1.7, mobAt(event.value)); playSound("pop", 0.5, 1.9); break;
       case "egg-laid": playSound("pop", 0.5, 1.2, mobAt(event.value)); break;

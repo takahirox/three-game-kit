@@ -3917,3 +3917,167 @@ test("Craftlands squalls: the Gloam's air has a hunter that wheels, hangs and st
   expect(await page.evaluate(() => game().snapshot().peaceful)).toBe(true);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands companion: a snuffler fed by hand may take to the wayfarer, keep at heel, wait when told, and nose out what lies buried", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = key === "" ? game.snapshot().hotbar.findIndex((entry) => entry === null) : game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+      // Turns to face the snuffler that has taken to the wayfarer (or, before that, the only one there is); returns how far off it is.
+      face: () => {
+        const game = window.__CRAFTLANDS__!;
+        const mob = game.snapshot().mobs.find((entry) => entry.friend) ?? game.snapshot().mobs.find((entry) => entry.kind === "snuffler")!;
+        const eye = game.snapshot().player.position;
+        const dx = mob.position.x - eye.x; const dz = mob.position.z - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(mob.position.y + 0.4 - (eye.y + 1.62), Math.hypot(dx, dz)));
+        return Math.hypot(dx, dz);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // Dewberries from the hand: every feeding is a one-in-three chance that it stays for good. A scarf marks the one that has.
+  const won = await page.evaluate(() => {
+    const face = (window as unknown as { face: () => number }).face;
+    game().loadScenario("basin"); game().command("/peace on"); game().command("/clear"); game().command("/time set 6000"); game().advance(0.3);
+    game().setLook(0, -0.3); game().advance(0.05);
+    game().command("/spawn snuffler"); game().advance(0.3);
+    game().give("dewberries", 24); game().advance(0.1); hold("dewberries");
+    const friend = () => game().snapshot().mobs.find((mob) => mob.kind === "snuffler")!;
+    const wild = { friend: friend().friend, staying: friend().staying };
+    let feeds = 0;
+    for (let step = 0; step < 600 && !friend().friend; step += 1) {
+      const gap = face(); game().advance(0.05);
+      if (gap < 3 && game().snapshot().prompt?.text === "Offer Dewberries" && !friend().fond) { game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); feeds += 1; }
+      game().advance(0.5);
+    }
+    game().advance(0.2);
+    return { wild, feeds, friend: friend().friend, spent: 24 - (game().inspectInventory()["dewberries"] ?? 0), befriended: game().events().filter((event) => event.kind === "mob-befriended").length, milestone: game().snapshot().milestones.includes("befriended"), said: game().events().some((event) => event.kind === "chat" && event.subject === "The snuffler has taken to you") };
+  });
+  expect(won.wild).toEqual({ friend: false, staying: false });
+  expect(won.friend).toBe(true);
+  expect(won.feeds).toBeGreaterThanOrEqual(1);
+  expect(won.feeds).toBeLessThanOrEqual(12);
+  expect(won.spent).toBe(won.feeds);
+  expect(won.befriended).toBe(1);
+  expect(won.milestone).toBe(true);
+
+  // It keeps at heel: trots after a wayfarer who walks off, and is simply there again beside one who has gone too far to follow.
+  const heel = await page.evaluate(() => {
+    const friend = () => game().snapshot().mobs.find((mob) => mob.friend)!;
+    const gap = () => { const at = game().snapshot().player.position; return Math.hypot(friend().position.x - at.x, friend().position.z - at.z); };
+    game().command("/tp 48.5 66 -160.5"); game().advance(0.1);
+    const left = gap();
+    // (If it has its nose down over something it finishes there first: five seconds at most.)
+    for (let second = 0; second < 16 && gap() > 5; second += 1) game().advance(1);
+    const caught = gap();
+    // Forty blocks off, set down on whatever the ground is there.
+    let top = 110;
+    while (top > 1 && game().blockAt(40, top, -211) === "air") top -= 1;
+    game().command(`/tp 40.5 ${top + 1} -210.5`); game().advance(0.2);
+    const far = gap();
+    game().advance(1.5);
+    return { left, caught, far: far > 22, there: gap(), y: Math.abs(friend().position.y - game().snapshot().player.position.y) };
+  });
+  expect(heel.left).toBeGreaterThan(8);
+  expect(heel.caught).toBeLessThan(5.5);
+  expect(heel.there).toBeLessThan(5);
+  expect(heel.y).toBeLessThan(6);
+
+  // A bare hand tells it to wait, and it waits; the same hand calls it along.
+  const waited = await page.evaluate(() => {
+    const face = (window as unknown as { face: () => number }).face;
+    const friend = () => game().snapshot().mobs.find((mob) => mob.friend)!;
+    game().loadScenario("basin"); game().advance(0.3);
+    for (let second = 0; second < 8 && face() > 3; second += 1) game().advance(1);
+    hold(""); face(); game().advance(0.1);
+    const ask = game().snapshot().prompt?.text ?? null;
+    game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.2);
+    const staying = friend().staying;
+    const post = friend().position;
+    face(); game().advance(0.1);
+    const call = game().snapshot().prompt?.text ?? null;
+    game().command("/tp 47.5 66 -160.5"); game().advance(8);
+    const strayed = Math.hypot(friend().position.x - post.x, friend().position.z - post.z);
+    game().command(`/tp ${post.x + 1.5} 66 ${post.z + 1.5}`); game().advance(0.3);
+    face(); game().advance(0.1);
+    game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.2);
+    const after = friend().staying;
+    game().command("/tp 47.5 66 -160.5"); game().advance(0.1);
+    const gone = () => { const here = game().snapshot().player.position; return Math.hypot(friend().position.x - here.x, friend().position.z - here.z); };
+    for (let second = 0; second < 16 && gone() > 5; second += 1) game().advance(1);
+    const at = game().snapshot().player.position;
+    return { ask, staying, call, strayed, after, came: Math.hypot(friend().position.x - at.x, friend().position.z - at.z), events: game().events().filter((event) => event.kind === "mob-stay" || event.kind === "mob-follow").map((event) => event.kind) };
+  });
+  expect(waited.ask).toBe("Tell the snuffler to wait");
+  expect(waited.staying).toBe(true);
+  expect(waited.call).toBe("Call the snuffler along");
+  expect(waited.strayed).toBeLessThan(0.5);
+  expect(waited.after).toBe(false);
+  expect(waited.came).toBeLessThan(5.5);
+  expect(waited.events).toEqual(["mob-stay", "mob-follow"]);
+
+  // Its nose: of two things buried within reach it goes for the better, stands over it and scrabbles; and it trots clear when the
+  // wayfarer comes with a pick. What is dug up there is dug up on its say-so.
+  const nosed = await page.evaluate(() => {
+    const friend = () => game().snapshot().mobs.find((mob) => mob.friend)!;
+    game().loadScenario("basin"); game().advance(0.3);
+    // The basin's own floor holds nothing: iron three blocks off and three down, a diamond six off and four down.
+    game().command("/setblock 43 62 -168 iron_ore"); game().command("/setblock 46 61 -170 diamond_ore");
+    const start = game().events().length;
+    let over = -1;
+    for (let second = 0; second < 40 && over < 0; second += 1) { game().advance(1); if (friend().scrabbling) over = second; }
+    const stood = friend().position;
+    const scent = game().events().slice(start).filter((event) => event.kind === "snuffler-scent").map((event) => event.subject);
+    const said = game().events().slice(start).filter((event) => event.kind === "chat").map((event) => event.subject);
+    // Walk up with a pick.
+    game().give("diamond_pickaxe", 1); game().advance(0.1); hold("diamond_pickaxe");
+    game().command("/tp 46.5 66 -169.5"); game().advance(0.6);
+    const cleared = { scrabbling: friend().scrabbling, gap: Math.hypot(friend().position.x - 46.5, friend().position.z + 169.5) };
+    game().setLook(0, -Math.PI / 2); game().advance(0.1);
+    game().setHeld({ attack: true });
+    for (let second = 0; second < 20 && game().blockAt(46, 61, -170) === "diamond_ore"; second += 1) game().advance(0.5);
+    game().setHeld({ attack: false }); game().advance(0.5);
+    return { over, stood: [Math.floor(stood.x), Math.floor(stood.z)], scent, said, cleared, dug: game().blockAt(46, 61, -170), milestone: game().snapshot().milestones.includes("nosed"), harmed: friend().health };
+  });
+  expect(nosed.over).toBeGreaterThanOrEqual(0);
+  expect(nosed.scent[0]).toBe("diamond_ore");
+  expect(nosed.stood).toEqual([46, -170]);
+  expect(nosed.said).toContain("Your snuffler scrabbles at the ground: diamond ore, 5 down");
+  expect(nosed.cleared.scrabbling).toBe(false);
+  expect(nosed.cleared.gap).toBeGreaterThan(0.9);
+  expect(nosed.dug).toBe("air");
+  expect(nosed.milestone).toBe(true);
+  expect(nosed.harmed).toBe(8);
+
+  // It is kept with the world, scarf and all, and it comes through a stillpool at the wayfarer's heel.
+  await page.evaluate(() => { game().loadScenario("basin"); game().advance(0.5); game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const kept = await page.evaluate(() => {
+    game().advance(0.3);
+    const friends = game().snapshot().mobs.filter((mob) => mob.friend);
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) game().command(`/setblock ${40 + dx} 65 ${-172 + dz} ${dx === 0 && dz === 0 ? "stillpool" : "wellstone"}`);
+    game().advance(0.2);
+    for (let second = 0; second < 8; second += 1) { const at = game().snapshot().player.position; const mob = game().snapshot().mobs.find((entry) => entry.friend)!; if (Math.hypot(mob.position.x - at.x, mob.position.z - at.z) < 6) break; game().advance(1); }
+    game().command("/tp 40.5 66.2 -171.5"); game().advance(1.6);
+    const snapshot = game().snapshot();
+    const friend = snapshot.mobs.find((mob) => mob.friend)!;
+    return { count: friends.length, kind: friends[0]?.kind, realm: snapshot.realm, beside: Math.hypot(friend.position.x - snapshot.player.position.x, friend.position.z - snapshot.player.position.z) };
+  });
+  expect(kept.count).toBe(1);
+  expect(kept.kind).toBe("snuffler");
+  expect(kept.realm).toBe("gloam");
+  expect(kept.beside).toBeLessThan(4);
+  expect(pageErrors).toEqual([]);
+});

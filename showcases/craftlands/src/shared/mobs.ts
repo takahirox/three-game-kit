@@ -117,6 +117,12 @@ export interface Mob {
   home: Readonly<{ x: number; z: number }> | null;
   /** Ticks a swimmer has spent out of water. */
   dryTicks: number;
+  /** A snuffler that has taken to the wayfarer: it follows them about and noses out what lies buried. */
+  friend: boolean;
+  /** A friend told to wait where it is. */
+  staying: boolean;
+  /** What a friend has caught the scent of: the column it makes for, how long it will try to get there, and how long it has left to scrabble once it has. */
+  scent: { x: number; y: number; z: number; key: string; patience: number; ticks: number; arrived: boolean } | null;
   /** Stoops a squall has made at the wayfarer: after its third it has had enough and goes. */
   passes: number;
 }
@@ -236,6 +242,9 @@ export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
     drift: 0,
     home: null,
     dryTicks: 0,
+    friend: false,
+    staying: false,
+    scent: null,
     passes: 0,
   };
 }
@@ -559,7 +568,40 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       const post = definition.steadfast && mob.home !== null ? mob.home : null;
       const visited = definition.steadfast && player.alive && distance < 4.5;
       const tempted = !definition.hostile && player.alive && player.heldKey !== undefined && player.heldKey !== null && player.heldKey === definition.favourite && distance < 9;
-      if (mob.panicTicks > 0) {
+      if (mob.friend) mob.panicTicks = 0;
+      // No scent is worth letting the wayfarer out of its sight.
+      if (mob.friend && mob.scent !== null && distance > 12) mob.scent = null;
+      if (mob.friend && mob.scent !== null) {
+        // It has the scent of something: straight to the spot over it, then nose down and scrabble.
+        const sx = mob.scent.x + 0.5 - mob.position.x; const sz = mob.scent.z + 0.5 - mob.position.z;
+        if (Math.hypot(sx, sz) > 0.4 && !mob.scent.arrived) {
+          mob.wanderYaw = Math.atan2(-sx, -sz); mob.moving = true; pace = 1.3; mob.wanderTicks = 30;
+          mob.scent.patience -= 1;
+          if (mob.scent.patience <= 0) mob.scent = null;
+        } else if (mob.scent.arrived && player.alive && horizontal < 1.7 && Math.abs(dy) < 2.5) {
+          // The wayfarer has come to see: it trots clear of their pick.
+          mob.wanderYaw = horizontal > 0.3 ? Math.atan2(dx, dz) : mob.yaw + Math.PI;
+          mob.scent = null; mob.moving = true; mob.wanderTicks = 45;
+        } else {
+          mob.scent.arrived = true; mob.moving = false; mob.wanderTicks = 30;
+          mob.scent.ticks -= 1;
+          if (mob.scent.ticks <= 0) mob.scent = null;
+        }
+      } else if (mob.friend && mob.staying) {
+        mob.moving = false; mob.wanderTicks = 40;
+      } else if (mob.friend && player.alive && distance > 4 && mate === null) {
+        // Left far behind it does not walk: it is simply there again, a step or two away.
+        if (distance > 22) {
+          const px = Math.floor(player.position.x); const py = Math.floor(player.position.y + 0.01); const pz = Math.floor(player.position.z);
+          search: for (const dy of [0, 1, -1]) for (let ring = 1; ring <= 2; ring += 1) for (let ox = -ring; ox <= ring; ox += 1) for (let oz = -ring; oz <= ring; oz += 1) {
+            if (Math.max(Math.abs(ox), Math.abs(oz)) !== ring || !standable(world, px + ox, py + dy, pz + oz)) continue;
+            mob.position = vec3(px + ox + 0.5, py + dy, pz + oz + 0.5); mob.velocity = vec3(0, 0, 0); mob.fallStart = mob.position.y;
+            break search;
+          }
+        }
+        mob.wanderYaw = Math.atan2(-dx, -dz); mob.moving = true; mob.wanderTicks = 30;
+        pace = distance > 9 ? 2.3 : 1.3;
+      } else if (mob.panicTicks > 0) {
         // Bolting: keep running, veering every half second.
         pace = 1.9;
         mob.moving = true;
@@ -868,10 +910,10 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   return events;
 }
 
-export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean; readonly shorn?: number; readonly saddled?: boolean; readonly home?: readonly [number, number] }>;
+export type SerializedMob = Readonly<{ readonly id: number; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly health: number; readonly age?: number; readonly rest?: number; readonly kept?: boolean; readonly friend?: boolean; readonly staying?: boolean; readonly shorn?: number; readonly saddled?: boolean; readonly home?: readonly [number, number] }>;
 
 export function serializeMobs(mobs: readonly Mob[]): readonly SerializedMob[] {
-  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}), ...(mob.shornTicks > 0 ? { shorn: mob.shornTicks } : {}), ...(mob.saddled ? { saddled: true } : {}), ...(mob.home !== null ? { home: [mob.home.x, mob.home.z] as const } : {}) }));
+  return mobs.filter((mob) => mob.deadTicks === 0).map((mob) => Object.freeze({ id: mob.id, kind: mob.kind, x: mob.position.x, y: mob.position.y, z: mob.position.z, yaw: mob.yaw, health: mob.health, ...(mob.age < 0 ? { age: mob.age } : {}), ...(mob.restTicks > 0 ? { rest: mob.restTicks } : {}), ...(mob.kept ? { kept: true } : {}), ...(mob.friend ? { friend: true, ...(mob.staying ? { staying: true } : {}) } : {}), ...(mob.shornTicks > 0 ? { shorn: mob.shornTicks } : {}), ...(mob.saddled ? { saddled: true } : {}), ...(mob.home !== null ? { home: [mob.home.x, mob.home.z] as const } : {}) }));
 }
 
 function isMobKind(value: unknown): value is MobKind {
@@ -898,6 +940,9 @@ export function deserializeMobs(data: unknown): Mob[] {
     if (typeof age === "number" && Number.isFinite(age)) mob.age = Math.max(-YOUNG_TICKS, Math.min(0, Math.floor(age)));
     if (typeof rest === "number" && Number.isFinite(rest)) mob.restTicks = Math.max(0, Math.min(REST_TICKS, Math.floor(rest)));
     mob.kept = kept === true;
+    mob.friend = record["friend"] === true && kind === "snuffler";
+    mob.staying = mob.friend && record["staying"] === true;
+    if (mob.friend) mob.kept = true;
     mob.saddled = record["saddled"] === true && kind === "loper";
     if (typeof record["shorn"] === "number" && Number.isFinite(record["shorn"])) mob.shornTicks = Math.max(0, Math.min(SHORN_TICKS, Math.floor(record["shorn"])));
     result.push(mob);

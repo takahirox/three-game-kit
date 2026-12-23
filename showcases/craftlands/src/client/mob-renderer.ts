@@ -29,6 +29,9 @@ export interface MobView {
   readonly young?: boolean;
   readonly shorn?: boolean;
   readonly saddled?: boolean;
+  readonly friend?: boolean;
+  readonly staying?: boolean;
+  readonly scrabbling?: boolean;
 }
 
 export interface PlayerModelView {
@@ -159,6 +162,8 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
     part("earL", "head", [0.13, 0.2, -0.08], [0.1, 0.2, 0.06], [0, 0.08, 0], uniform(T.snufflerSnout), [0, 0, -0.25]),
     part("earR", "head", [-0.13, 0.2, -0.08], [0.1, 0.2, 0.06], [0, 0.08, 0], uniform(T.snufflerSnout), [0, 0, 0.25]),
     part("tail", "body", [0, 0.36, 0.45], [0.08, 0.34, 0.08], [0, 0.15, 0], uniform(T.snufflerSnout), [0.5, 0, 0]),
+    // One that has taken to the wayfarer wears a twist of their scarf.
+    part("scarf", "body", [0, 0.2, -0.36], [0.5, 0.44, 0.14], [0, 0, 0], uniform(T.wayfarerScarf)),
     ...fourLegs(null, 0.15, 0.33, 0.3, 0.14, 0.3, T.snufflerSnout),
   ],
   // Tuftram: a tall shaggy barrel on dark legs with a hump and two swept-back horns.
@@ -417,6 +422,8 @@ class Renderer implements MobRenderer {
       model.parts.get("head")?.scale.setScalar(young ? 1.35 : 1);
       const pad = model.parts.get("pad");
       if (pad !== undefined) pad.visible = view.saddled === true;
+      const scarf = model.parts.get("scarf");
+      if (scarf !== undefined) scarf.visible = view.friend === true;
       const clipped = model.parts.get("clipped");
       if (clipped !== undefined) { const shorn = view.shorn === true; clipped.visible = shorn; const body = model.parts.get("body"); if (body !== undefined) body.visible = !shorn; }
       this.animateLimbs(model, view.deadTicks > 0 ? 0 : view.walkPhase, view.kind === "gloomkin" ? 0.45 : view.kind === "stonewake" ? 0.35 : 1);
@@ -426,7 +433,9 @@ class Renderer implements MobRenderer {
         for (const role of ["armL", "armR"]) { const arm = model.parts.get(role); if (arm !== undefined) arm.rotation.x = -0.1 - lift * 2.7; }
         const upper = model.parts.get("upper"); if (upper !== undefined) upper.rotation.x = 0.1 - lift * 0.28;
       } else if (view.kind === "stonewake") { const upper = model.parts.get("upper"); if (upper !== undefined) upper.rotation.x = 0.1; }
-      this.animateHead(model, view.headYaw - view.yaw, view.headPitch ?? 0);
+      // Scrabbling over a find: nose to the ground, working at it. Told to wait: sat back on its haunches.
+      this.animateHead(model, view.scrabbling === true ? 0 : view.headYaw - view.yaw, view.scrabbling === true ? -0.75 + Math.sin(timeSeconds * 14) * 0.18 : view.headPitch ?? 0);
+      if (view.kind === "snuffler" && view.deadTicks === 0) model.root.rotation.x = view.staying === true ? 0.32 : 0;
       // A sporecap's cap balloons and pulses pale as it gets ready to burst.
       const cap = model.parts.get("cap");
       if (cap !== undefined) { const grow = 1 + Math.min(1, view.swell / 90) * 0.45 + (view.swell > 0 ? Math.sin(timeSeconds * 22) * 0.03 : 0); cap.scale.set(grow, 1 + (grow - 1) * 1.6, grow); }
