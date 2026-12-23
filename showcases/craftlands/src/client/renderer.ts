@@ -62,6 +62,8 @@ export interface CraftlandsRendererInspection {
   readonly farBuilds: number;
   /** Lights left burning under the open sky that the long view shows as points of light. */
   readonly farBeacons: number;
+  /** Every far light that glows by night: beacons, hamlet and camp fires, headframe lanterns, lodestars. */
+  readonly farGlows: number;
   /** Where the haze closes, in blocks from the eye. */
   readonly fogFar: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
@@ -230,6 +232,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly motes: THREE.Points;
   private readonly moteMaterial: THREE.ShaderMaterial;
   private readonly haloMaterial: THREE.ShaderMaterial;
+  private readonly farGlowMaterial: THREE.ShaderMaterial;
   private carriedLight = 0;
   private readonly farMaterial: THREE.ShaderMaterial;
   private far: FarTerrain | null = null;
@@ -485,6 +488,16 @@ class Renderer implements CraftlandsRenderer {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }));
+    // Far lights glow through the same shader, and give way where the cover map says a real chunk is drawn.
+    this.farGlowMaterial = this.mat(new THREE.ShaderMaterial({
+      vertexShader: HALO_VERTEX,
+      fragmentShader: HALO_FRAGMENT,
+      defines: { FAR_GLOW: "" },
+      uniforms: { time: this.lightUniforms.time, day: this.haloMaterial.uniforms["day"]!, fogNear: this.lightUniforms.fogNear, fogFar: this.lightUniforms.fogFar, strength: { value: 1 }, cover: { value: this.coverTexture }, coverOrigin: this.farMaterial.uniforms["coverOrigin"]! },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
     this.motes = new THREE.Points(moteGeometry, this.moteMaterial);
     this.motes.frustumCulled = false;
     this.motes.renderOrder = 7;
@@ -698,11 +711,11 @@ class Renderer implements CraftlandsRenderer {
       for (let cellZ = Math.floor(z0 / STRUCTURE_CELL); cellZ <= Math.floor((z1 - 1) / STRUCTURE_CELL); cellZ += 1) for (let cellX = Math.floor(x0 / STRUCTURE_CELL); cellX <= Math.floor((x1 - 1) / STRUCTURE_CELL); cellX += 1) {
         const structure = world.generator.structureInCell(cellX, cellZ);
         if (structure === null || structure.x < x0 || structure.x >= x1 || structure.z < z0 || structure.z >= z1) continue;
-        if (structure.kind === "tower" || structure.kind === "hamlet" || structure.kind === "shrine" || structure.kind === "hut" || structure.kind === "spire") found.push({ kind: structure.kind, x: structure.x, y: structure.y, z: structure.z, salt: structure.x * 31 + structure.z });
+        if (structure.kind === "tower" || structure.kind === "hamlet" || structure.kind === "shrine" || structure.kind === "hut" || structure.kind === "spire" || structure.kind === "camp" || structure.kind === "delving") found.push({ kind: structure.kind, x: structure.x, y: structure.y, z: structure.z, salt: structure.x * 31 + structure.z });
       }
       return found;
     };
-    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS, marks, { skyline: (cx, cz) => world.skyline(cx, cz), describe: (id) => this.describeFar(id) }, (x, z, deck) => world.generator.surveyIsle(x, z, deck));
+    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS, marks, { skyline: (cx, cz) => world.skyline(cx, cz), describe: (id) => this.describeFar(id) }, (x, z, deck) => world.generator.surveyIsle(x, z, deck), this.farGlowMaterial);
     this.farStale.clear();
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
@@ -786,7 +799,7 @@ class Renderer implements CraftlandsRenderer {
       grass: parts(TILE.grassTop), leaves: parts(TILE.leaves), birch: mean(TILE.birchLeaves, [0.92, 0.59, 0.22]), pine: mean(TILE.pineLeaves, [0.24, 0.51, 0.43]),
       sand: mean(TILE.sand), stone: mean(TILE.stone), snow: mean(TILE.snow), dirt: mean(TILE.dirt), water: mean(TILE.water),
       masonry: mean(TILE.cobblestone), thatch: mean(TILE.thatch), planks: mean(TILE.planks), sandstone: mean(TILE.sandstoneSide),
-      gloamTurf: mean(TILE.gloamTurfTop), duskstone: mean(TILE.duskstone), glowbough: mean(TILE.glowboughLeaves), duskBricks: mean(TILE.duskBricks), lodestar: [1, 0.93, 0.72],
+      gloamTurf: mean(TILE.gloamTurfTop), duskstone: mean(TILE.duskstone), glowbough: mean(TILE.glowboughLeaves), duskBricks: mean(TILE.duskBricks), lodestar: mean(TILE.glowstone),
     };
   }
 
@@ -1863,6 +1876,7 @@ class Renderer implements CraftlandsRenderer {
       farRemembered: this.far?.remembered ?? 0,
       farBuilds: this.far?.builds ?? 0,
       farBeacons: this.far?.beacons ?? 0,
+      farGlows: this.far?.glows ?? 0,
       fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),

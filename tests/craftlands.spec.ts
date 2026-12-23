@@ -5233,7 +5233,7 @@ test("Craftlands long view: the land beyond the loaded chunks is drawn from its 
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
-  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, tiles: r.farTiles, pending: r.farPending, triangles: r.farTriangles, marks: r.farMarks, fogFar: r.fogFar }; });
+  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, tiles: r.farTiles, pending: r.farPending, triangles: r.farTriangles, marks: r.farMarks, glows: r.farGlows, fogFar: r.fogFar }; });
 
   // The survey is the generator's own answer: the same height and biome a chunk would be built from, kept nowhere.
   const agrees = await page.evaluate(async () => {
@@ -5257,6 +5257,9 @@ test("Craftlands long view: the land beyond the loaded chunks is drawn from its 
   expect(far.triangles).toBeGreaterThan(2000);
   // The watchtower and the trapper's hut near spawn stand in it, with whatever else is tall enough for 640 blocks round.
   expect(far.marks).toBeGreaterThanOrEqual(2);
+  // Among them a camp's fire, a hamlet's or a headframe's lantern: lights that glow across the dark.
+  expect(far.glows).toBeGreaterThanOrEqual(1);
+  expect(far.glows).toBeLessThanOrEqual(far.marks);
   const near = await page.evaluate(() => ["tower", "hut"].map((kind) => { const found = game().nearestLandmark(kind as never)!; const at = game().snapshot().player.position; return Math.max(Math.abs(found.x - at.x), Math.abs(found.z - at.z)); }));
   for (const distance of near) expect(distance).toBeLessThan(500);
   expect(await page.evaluate(() => game().inspectOptions().far)).toBe(1);
@@ -5290,6 +5293,8 @@ test("Craftlands long view: the land beyond the loaded chunks is drawn from its 
   expect(dusk.tiles).toBeLessThanOrEqual(81 + 36);
   expect(dusk.triangles).toBeGreaterThan(20_000);
   expect(dusk.marks).toBeGreaterThan(3);
+  // Every spire carries its lodestar's glow.
+  expect(dusk.glows).toBe(dusk.marks);
   expect(dusk.fogFar).toBe(420);
   // With it off, the Gloam keeps its near haze.
   await page.evaluate(() => game().setOption("far", 0));
@@ -5600,7 +5605,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
-  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, pending: r.farPending, remembered: r.farRemembered, builds: r.farBuilds, beacons: r.farBeacons }; });
+  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, pending: r.farPending, remembered: r.farRemembered, builds: r.farBuilds, beacons: r.farBeacons, glows: r.farGlows }; });
   const away = (home: { x: number; y: number; z: number }) => page.evaluate((home) => { game().command(`/tp ${home.x + 220.5} ${home.y + 30} ${home.z + 60.5}`); for (let i = 0; i < 5; i += 1) game().advance(1); }, home);
 
   // A tower of sandstone with a brick cap, and a long wall of red wool beside it, raised where the wayfarer starts.
@@ -5632,6 +5637,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect(remembered.tower).toMatchObject({ top: home.y + 24, topKey: "bricks", beacon: home.y + 25 });
   expect(remembered.wall).toMatchObject({ top: home.y + 10, topKey: "red_wool", beacon: 0 });
   expect(left.beacons).toBe(1);
+  expect(left.glows).toBeGreaterThanOrEqual(1);
   // Beside the wall the ground is remembered as it lies, with nothing standing on it taller than a tree.
   expect(remembered.beside!.top).toBeLessThan(home.y + 12);
   expect(remembered.beside!.topKey).not.toBe("red_wool");

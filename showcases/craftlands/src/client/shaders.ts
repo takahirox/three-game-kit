@@ -434,6 +434,10 @@ uniform float day;
 uniform float fogNear;
 uniform float fogFar;
 uniform float strength;
+#ifdef FAR_GLOW
+uniform sampler2D cover;
+uniform vec2 coverOrigin;
+#endif
 varying vec2 vCorner;
 varying vec3 vTint;
 void main() {
@@ -450,6 +454,11 @@ void main() {
   float near = smoothstep(0.5, 2.2, distance);
   float far = 1.0 - smoothstep(fogNear * 0.75, fogFar * 0.95, distance);
   vTint = tint * (halo.w * strength * flicker * dark * dark * near * far);
+#ifdef FAR_GLOW
+  // A light in the long view gives way, like the land it stands on, where its real chunk is drawn.
+  vec2 chunk = floor((modelMatrix * vec4(position, 1.0)).xz / 16.0) - coverOrigin;
+  if (chunk.x >= 0.0 && chunk.y >= 0.0 && chunk.x < 64.0 && chunk.y < 64.0 && texture2D(cover, (chunk + 0.5) / 64.0).r > 0.5) vTint = vec3(0.0);
+#endif
 }`;
 
 export const HALO_FRAGMENT = /* glsl */ `

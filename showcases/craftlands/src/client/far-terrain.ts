@@ -61,7 +61,7 @@ export interface FarMemory {
 }
 
 /** A landmark that stands tall enough to be made out from afar: where it stands, and what kind it is. */
-export interface FarMark { readonly kind: "tower" | "hamlet" | "shrine" | "hut" | "spire"; readonly x: number; readonly y: number; readonly z: number; readonly salt: number; }
+export interface FarMark { readonly kind: "tower" | "hamlet" | "shrine" | "hut" | "spire" | "camp" | "delving"; readonly x: number; readonly y: number; readonly z: number; readonly salt: number; }
 
 export interface FarTerrain {
   /** Moves the long view to stand round the eye, building tiles for at most `budgetMs` of this frame. */
@@ -75,6 +75,8 @@ export interface FarTerrain {
   readonly builds: number;
   /** Lights left burning in the open that the tiles show as points of light. */
   readonly beacons: number;
+  /** Every far light that glows by night: those beacons, hamlet and camp fires, headframe lanterns, lodestars. */
+  readonly glows: number;
   setVisible(visible: boolean): void;
   readonly tiles: number;
   readonly pending: number;
@@ -84,7 +86,12 @@ export interface FarTerrain {
   dispose(): void;
 }
 
-interface Tile { readonly mesh: THREE.Mesh | null; readonly step: number; readonly triangles: number; readonly marks: number; readonly remembered: number; readonly builds: number; readonly beacons: number; }
+interface Tile { readonly mesh: THREE.Mesh | null; readonly step: number; readonly triangles: number; readonly marks: number; readonly remembered: number; readonly builds: number; readonly beacons: number; readonly glow: THREE.Mesh | null; readonly glows: number; }
+
+/** A far light's glow: how wide it spreads (blocks), and the colours of flame and of a lodestar. */
+const GLOW_REACH = 7;
+const FLAME_GLOW: Rgb = [1, 0.62, 0.26];
+const STAR_GLOW: Rgb = [1, 0.74, 0.36];
 
 const unpack = (hex: number): Rgb => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 const GRASS_TINTS = BIOME_GRASS.map(unpack);
@@ -92,7 +99,7 @@ const FOLIAGE_TINTS = BIOME_FOLIAGE.map(unpack);
 /** How thickly each biome is wooded, as the generator sows it. */
 const WOODED: readonly number[] = [0, 0, 0.004, 0.055, 0.05, 0, 0.022, 0.012, 0, 0, 0.014];
 
-export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, survey: (x: number, z: number) => number, seed: number, palette: FarPalette, radius: number, marksIn: (x0: number, z0: number, x1: number, z1: number) => readonly FarMark[] = () => [], memory: FarMemory | null = null, isles: ((x: number, z: number, deck: 0 | 1) => number) | null = null): FarTerrain {
+export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, survey: (x: number, z: number) => number, seed: number, palette: FarPalette, radius: number, marksIn: (x0: number, z0: number, x1: number, z1: number) => readonly FarMark[] = () => [], memory: FarMemory | null = null, isles: ((x: number, z: number, deck: 0 | 1) => number) | null = null, glowMaterial: THREE.Material | null = null): FarTerrain {
   const tiles = new Map<string, Tile>();
   let queue: { tx: number; tz: number; step: number }[] = [];
   /** Tiles on show that are known to be out of date. */
@@ -105,12 +112,48 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
   let remembered = 0;
   let builds = 0;
   let beacons = 0;
+  let glows = 0;
   let disposed = false;
+
+  /** The glows of a tile's far lights, as eye-facing cards for the halo shader: [x, y, z, r, g, b, reach, flicker] each, in world blocks. */
+  const toGlow = (lights: readonly number[]): THREE.Mesh | null => {
+    const count = lights.length / 8;
+    if (count === 0 || glowMaterial === null) return null;
+    const positions = new Float32Array(count * 12); const corners = new Float32Array(count * 8); const params = new Float32Array(count * 16); const tints = new Float32Array(count * 12);
+    const indices = new Uint16Array(count * 6);
+    for (let light = 0; light < count; light += 1) {
+      for (let corner = 0; corner < 4; corner += 1) {
+        const v = light * 4 + corner;
+        positions[v * 3] = lights[light * 8]!; positions[v * 3 + 1] = lights[light * 8 + 1]!; positions[v * 3 + 2] = lights[light * 8 + 2]!;
+        corners[v * 2] = corner === 0 || corner === 3 ? -1 : 1; corners[v * 2 + 1] = corner < 2 ? -1 : 1;
+        // Reach, open to the sky (so no glow by day), flicker, power.
+        params[v * 4] = lights[light * 8 + 6]!; params[v * 4 + 1] = 1; params[v * 4 + 2] = lights[light * 8 + 7]!; params[v * 4 + 3] = 1.5;
+        tints[v * 3] = lights[light * 8 + 3]!; tints[v * 3 + 1] = lights[light * 8 + 4]!; tints[v * 3 + 2] = lights[light * 8 + 5]!;
+      }
+      indices.set([light * 4, light * 4 + 1, light * 4 + 2, light * 4, light * 4 + 2, light * 4 + 3], light * 6);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("corner", new THREE.BufferAttribute(corners, 2));
+    geometry.setAttribute("halo", new THREE.BufferAttribute(params, 4));
+    geometry.setAttribute("tint", new THREE.BufferAttribute(tints, 3));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.computeBoundingSphere();
+    geometry.boundingSphere!.radius += GLOW_REACH + 2;
+    const mesh = new THREE.Mesh(geometry, glowMaterial);
+    mesh.matrixAutoUpdate = false;
+    mesh.renderOrder = 11;
+    mesh.visible = visible;
+    scene.add(mesh);
+    return mesh;
+  };
 
   const drop = (key: string): void => {
     const tile = tiles.get(key);
     if (tile === undefined) return;
     if (tile.mesh !== null) { scene.remove(tile.mesh); tile.mesh.geometry.dispose(); }
+    if (tile.glow !== null) { scene.remove(tile.glow); tile.glow.geometry.dispose(); }
+    glows -= tile.glows;
     triangles -= tile.triangles;
     marks -= tile.marks;
     remembered -= tile.remembered;
@@ -217,14 +260,17 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       }
     }
     const standing = marksIn(x0, z0, x0 + FAR_TILE, z0 + FAR_TILE);
+    const lights: number[] = [];
     for (const mark of standing) {
       if (mark.kind !== "spire") continue;
       const cx = mark.x - x0; const cz = mark.z - z0; const top = mark.y + 14 + (mark.salt % 5);
       box(cx - 1, cz - 1, cx + 2, cz + 2, mark.y, top, palette.duskBricks, palette.duskBricks, 0);
       box(cx - 0.5, cz - 0.5, cx + 1.5, cz + 1.5, top, top + 2, palette.lodestar, palette.lodestar, SELF_LIT);
+      lights.push(mark.x + 0.5, top + 1, mark.z + 0.5, STAR_GLOW[0], STAR_GLOW[1], STAR_GLOW[2], GLOW_REACH * 1.3, 0.02);
     }
-    if (indices.length === 0) return { mesh: null, step, triangles: 0, marks: standing.length, remembered: 0, builds: 0, beacons: 0 };
-    return { mesh: toMesh(positions, normals, tints, indices, x0, z0), step, triangles: indices.length / 3, marks: standing.length, remembered: 0, builds: 0, beacons: 0 };
+    const halo = toGlow(lights);
+    if (indices.length === 0) return { mesh: null, step, triangles: 0, marks: standing.length, remembered: 0, builds: 0, beacons: 0, glow: halo, glows: lights.length / 8 };
+    return { mesh: toMesh(positions, normals, tints, indices, x0, z0), step, triangles: indices.length / 3, marks: standing.length, remembered: 0, builds: 0, beacons: 0, glow: halo, glows: lights.length / 8 };
   };
 
   /** One tile's cells as geometry: a top to each cell (runs of open water drawn as one), and a wall wherever a neighbour stands lower. */
@@ -387,6 +433,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       quad(bx, top, az, bx, foot, az, ax, foot, az, ax, top, az, 0, 0, -1, colour[0], colour[1], colour[2], 0);
       quad(ax, top, bz, ax, foot, bz, bx, foot, bz, bx, top, bz, 0, 0, 1, colour[0], colour[1], colour[2], 0);
     };
+    const lights: number[] = [];
     // A light left burning under the open sky is a point of light from afar, whatever the hour.
     for (let cursor = 0; cursor + 2 < beacons.length; cursor += 3) {
       const i = beacons[cursor]!; const j = beacons[cursor + 1]!; const y = beacons[cursor + 2]!;
@@ -399,6 +446,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       quad(mx + half - x0, y + 1.5, mz - half - z0, mx + half - x0, y, mz - half - z0, mx - half - x0, y, mz - half - z0, mx - half - x0, y + 1.5, mz - half - z0, 0, 0, -1, BEACON_LIGHT[0], BEACON_LIGHT[1], BEACON_LIGHT[2], SELF_LIT);
       quad(mx - half - x0, y + 1.5, mz + half - z0, mx - half - x0, y, mz + half - z0, mx + half - x0, y, mz + half - z0, mx + half - x0, y + 1.5, mz + half - z0, 0, 0, 1, BEACON_LIGHT[0], BEACON_LIGHT[1], BEACON_LIGHT[2], SELF_LIT);
       tileBeacons += 1;
+      lights.push(mx, y + 0.8, mz, FLAME_GLOW[0], FLAME_GLOW[1], FLAME_GLOW[2], GLOW_REACH, 0.06);
     }
     const standing = marksIn(x0, z0, x0 + FAR_TILE, z0 + FAR_TILE);
     for (const mark of standing) {
@@ -407,9 +455,12 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       else if (mark.kind === "shrine") block(mark.x, mark.z, 2, 2, foot, mark.y + 5, palette.sandstone, palette.sandstone);
       else if (mark.kind === "hut") block(mark.x, mark.z, 2, 2, foot, mark.y + 5, palette.planks, palette.thatch);
       else if (mark.kind === "hamlet") for (const [dx, dz] of [[-6, -5], [6, -4], [-5, 6]] as const) block(mark.x + dx, mark.z + dz, 2, 2, foot, mark.y + 5, palette.planks, palette.thatch);
+      // The fire a hamlet or a camp keeps, and the lantern in a delving's headframe, where the land is still as it was made.
+      const fire = mark.kind === "hamlet" ? [2, 1.6, 2] as const : mark.kind === "camp" ? [0, 1.6, 0] as const : mark.kind === "delving" ? [0, 4.5, 0] as const : null;
+      if (fire !== null && (memory === null || memory.skyline((mark.x + fire[0]) >> 4, (mark.z + fire[2]) >> 4) === undefined)) lights.push(mark.x + fire[0] + 0.5, mark.y + fire[1], mark.z + fire[2] + 0.5, FLAME_GLOW[0], FLAME_GLOW[1], FLAME_GLOW[2], GLOW_REACH, 0.08);
     }
     const mesh = toMesh(positions, normals, tints, indices, x0, z0);
-    return { mesh, step, triangles: indices.length / 3, marks: standing.length, remembered: tileRemembered, builds: tileBuilds, beacons: tileBeacons };
+    return { mesh, step, triangles: indices.length / 3, marks: standing.length, remembered: tileRemembered, builds: tileBuilds, beacons: tileBeacons, glow: toGlow(lights), glows: lights.length / 8 };
   };
 
   const plan = (tx: number, tz: number): void => {
@@ -451,6 +502,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
         remembered += built.remembered;
         builds += built.builds;
         beacons += built.beacons;
+        glows += built.glows;
       } while (queue.length > 0 && performance.now() - started < budgetMs);
     },
     clear(): void {
@@ -473,7 +525,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     setVisible(next: boolean): void {
       if (next === visible) return;
       visible = next;
-      for (const tile of tiles.values()) if (tile.mesh !== null) tile.mesh.visible = next;
+      for (const tile of tiles.values()) { if (tile.mesh !== null) tile.mesh.visible = next; if (tile.glow !== null) tile.glow.visible = next; }
     },
     get tiles() { return tiles.size; },
     get pending() { return queue.length; },
@@ -482,6 +534,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     get remembered() { return remembered; },
     get builds() { return builds; },
     get beacons() { return beacons; },
+    get glows() { return glows; },
     dispose(): void {
       if (disposed) return;
       for (const key of [...tiles.keys()]) drop(key);
