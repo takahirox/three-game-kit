@@ -104,6 +104,8 @@ uniform float alphaTest;
 uniform float liquid;
 uniform float time;
 uniform vec4 carried;
+uniform vec4 burst;
+uniform vec3 burstColor;
 uniform sampler2D shadowMap;
 uniform mat4 shadowMatrix;
 uniform float shadowStrength;
@@ -173,10 +175,10 @@ void main() {
   float hemi = 0.72 + 0.28 * n.y;
   float facing = max(dot(n, sunDir), 0.0);
   float visible = facing > 0.0 ? sunVisibility(vWorld, n) : 1.0;
-  // Under a passing cloud the sun is all but taken away, and a little of the sky's fill with it.
+  // Under a passing cloud about half the sun is taken away, and a little of the sky's fill with it.
   float clouded = cloudShadowAt(vWorld);
-  visible *= 1.0 - 0.85 * clouded;
-  vec3 skyLit = (ambientColor * hemi * (1.0 - 0.16 * clouded) + sunColor * facing * visible) * sky;
+  visible *= 1.0 - 0.5 * clouded;
+  vec3 skyLit = (ambientColor * hemi * (1.0 - 0.06 * clouded) + sunColor * facing * visible) * sky;
   if (vWet > 0.5) {
     // Under water the sun arrives as a moving net, drawn on the block art's own pixel grid.
     vec3 texel = (floor(vWorld * 16.0 + n * 0.5) + 0.5) / 16.0;
@@ -187,6 +189,13 @@ void main() {
   // Lamp light fills in where daylight is missing rather than stacking on top of it, and bright
   // surfaces roll off softly instead of clipping.
   vec3 lighting = skyLit + torchColor * block * (1.0 - 0.8 * clamp(dot(skyLit, vec3(0.3333)), 0.0, 1.0));
+  if (burst.w > 0.002) {
+    // A skyflare's burst washes what lies open to the sky under it in its own colour for a moment.
+    vec3 toBurst = burst.xyz - vWorld;
+    float away = length(toBurst);
+    float near = max(0.0, 1.0 - away / 56.0);
+    lighting += burstColor * burst.w * near * near * (0.3 + 0.7 * max(dot(n, toBurst / max(away, 0.001)), 0.0)) * vLight.x;
+  }
   vec3 over = max(lighting - 0.82, 0.0);
   lighting = lighting - over + over / (1.0 + over * 2.2);
   lighting = max(lighting, lightFloor);
@@ -456,7 +465,7 @@ void main() {
   float hemi = 0.72 + 0.28 * n.y;
   float facing = max(dot(n, sunDir), 0.0);
   float clouded = cloudShadowAt(vWorld);
-  vec3 lighting = ambientColor * hemi * (1.0 - 0.16 * clouded) + sunColor * facing * (1.0 - 0.85 * clouded);
+  vec3 lighting = ambientColor * hemi * (1.0 - 0.06 * clouded) + sunColor * facing * (1.0 - 0.5 * clouded);
   vec3 over = max(lighting - 0.82, 0.0);
   lighting = lighting - over + over / (1.0 + over * 2.2);
   lighting = max(lighting, lightFloor);

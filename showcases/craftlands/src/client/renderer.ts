@@ -69,6 +69,10 @@ export interface CraftlandsRendererInspection {
   readonly cloudShadow: number;
   /** Cookfires near enough that their smoke is drawn. */
   readonly smoking: number;
+  /** Glowing sparks let go since the renderer was made (skyflare trails and bursts). */
+  readonly sparks: number;
+  /** How strongly the last skyflare burst still lights the land, 1 as it opens to 0. */
+  readonly burstGlow: number;
   /** The birds wheeling far overhead: skeins in the cells round the eye, birds in them, and how plainly they show (0 by night, in rain, in the Gloam). */
   readonly skeins: Readonly<{ readonly flocks: number; readonly birds: number; readonly strength: number }>;
   /** Block faces in the loaded chunks that look into water, and so are lit with caustics. */
@@ -101,12 +105,15 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   readonly flames: ParticleEmitter;
   readonly smoke: ParticleEmitter;
   readonly leafFall: ParticleEmitter;
+  readonly sparks: ParticleEmitter;
   readonly disposed: boolean;
   readonly screenshotReady: boolean;
   readonly atlasCanvas: HTMLCanvasElement;
   attachWorld(world: World): void;
   setCamera(eye: Vec3, yaw: number, pitch: number): void;
   emitDebris(position: Vec3, color: number, count: number, seed: number): void;
+  /** Sparks that glow: a burst thrown out all round (`reach` scales how far), or with `trail` a few that hang where they were left. */
+  emitSparks(position: Vec3, color: number, count: number, seed: number, trail: boolean, reach?: number): void;
   prepare(snapshot: CraftlandsSnapshot, events: readonly CraftlandsEvent[]): void;
   resize(width?: number, height?: number): void;
   setRenderDistance(chunks: number): void;
@@ -186,6 +193,8 @@ const GLOAM_FAR_REACH = 420;
 /** A cookfire or working furnace as the smoke sees it: where the smoke leaves it, and whether the sky is open straight above. */
 interface Fire { readonly x: number; readonly y: number; readonly z: number; readonly open: boolean }
 /** How far off a cookfire's smoke is still drawn, and how often (in frames) each fire lets a puff go. */
+/** How long the land under a skyflare's burst stays washed in its colour. */
+const BURST_GLOW_SECONDS = 0.8;
 const SMOKE_REACH = 56;
 const SMOKE_EVERY = 0.16;
 /** Leaves let go: how often the crowns round the eye are tried, how many columns a try looks down, and how far out. */
@@ -242,6 +251,7 @@ class Renderer implements CraftlandsRenderer {
   readonly flames: ParticleEmitter;
   readonly smoke: ParticleEmitter;
   readonly leafFall: ParticleEmitter;
+  readonly sparks: ParticleEmitter;
   readonly atlasCanvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -251,7 +261,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly cutoutMaterial: THREE.ShaderMaterial;
   private readonly waterMaterial: THREE.ShaderMaterial;
   private readonly skyUniforms: { zenithColor: { value: THREE.Color }; horizonColor: { value: THREE.Color }; sunDir: { value: THREE.Vector3 }; glowColor: { value: THREE.Color }; fogTint: { value: THREE.Color }; fogTintMix: { value: number } };
-  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; lightFloor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number }; carried: { value: THREE.Vector4 }; cloudShadow: { value: THREE.Vector3 } };
+  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; lightFloor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number }; carried: { value: THREE.Vector4 }; cloudShadow: { value: THREE.Vector3 }; burst: { value: THREE.Vector4 }; burstColor: { value: THREE.Color } };
   private readonly skyDome: THREE.Mesh;
   private readonly skyMaterial: THREE.ShaderMaterial;
   /** Worker pool for streaming chunks (absent in test mode, where meshing stays inline and deterministic). */
@@ -280,6 +290,10 @@ class Renderer implements CraftlandsRenderer {
   private cloudShadows = false;
   private skeins: Skeins | null = null;
   private smoking = 0;
+  private sparksEmitted = 0;
+  private burstFresh = false;
+  private burstAt = -1;
+  private burstGlow = 0;
   private smokeAt = 0;
   private readonly puff = puffTexture();
   private readonly speck = speckTexture();
@@ -418,7 +432,7 @@ class Renderer implements CraftlandsRenderer {
     this.shadowCamera.layers.set(SHADOW_LAYER);
     this.shadowMaterial = this.mat(new THREE.ShaderMaterial({ vertexShader: SHADOW_VERTEX, fragmentShader: SHADOW_FRAGMENT, uniforms: { atlas: { value: this.atlas } }, side: THREE.DoubleSide, colorWrite: false }));
     this.shadowUniforms = { shadowMap: { value: this.shadowTarget.depthTexture }, shadowMatrix: { value: new THREE.Matrix4() }, shadowStrength: { value: 0 }, shadowTexel: { value: 1 / SHADOW_SIZE } };
-    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, lightFloor: { value: DARK_FLOOR.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 }, carried: { value: new THREE.Vector4(0, 0, 0, 0) }, cloudShadow: { value: new THREE.Vector3(0, 0.5, CLOUD_HEIGHT) } };
+    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, lightFloor: { value: DARK_FLOOR.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 }, carried: { value: new THREE.Vector4(0, 0, 0, 0) }, cloudShadow: { value: new THREE.Vector3(0, 0.5, CLOUD_HEIGHT) }, burst: { value: new THREE.Vector4(0, 0, 0, 0) }, burstColor: { value: new THREE.Color(1, 1, 1) } };
     // The uniform objects are shared by reference, so one update per frame reaches every material.
     const chunkMaterial = (alphaTest: number, transparent: boolean, doubleSide: boolean): THREE.ShaderMaterial => this.mat(new THREE.ShaderMaterial({
       vertexShader: CHUNK_VERTEX,
@@ -637,6 +651,22 @@ class Renderer implements CraftlandsRenderer {
       blending: "normal",
       renderOrder: 12,
       texture: this.puff,
+    });
+    // Sparks: square points of light thrown out all round, that slow, sink a little and wink out. A skyflare's burst and its trail.
+    this.sparks = createParticleEmitter(this.scene, {
+      capacity: 1400,
+      seed: 41,
+      shape: { kind: "sphere", radius: 0.15 },
+      speed: [6.5, 12],
+      lifetimeMs: [1100, 2100],
+      size: [0.13, 0.22],
+      sizeOverLife: [{ time: 0, value: 1 }, { time: 0.7, value: 0.8 }, { time: 1, value: 0.2 }],
+      opacityOverLife: [{ time: 0, value: 1 }, { time: 0.65, value: 0.9 }, { time: 1, value: 0 }],
+      acceleration: { x: 0, y: -3.2, z: 0 },
+      drag: 1.45,
+      blending: "additive",
+      renderOrder: 13,
+      texture: this.speck,
     });
     // Leaves that have let go: single specks that sink slowly, turning, and drift the way the smoke leans.
     this.leafFall = createParticleEmitter(this.scene, {
@@ -1101,6 +1131,13 @@ class Renderer implements CraftlandsRenderer {
     this.eye = eye;
     this.yaw = yaw;
     this.pitch = pitch;
+  }
+
+  emitSparks(position: Vec3, color: number, count: number, seed: number, trail: boolean, reach = 1): void {
+    if (this.isDisposed) return;
+    // A full burst lights the land under it; the clock is read at the next frame.
+    if (!trail && count >= 60) { this.lightUniforms.burst.value.set(position.x, position.y, position.z, 0); this.lightUniforms.burstColor.value.setHex(color); this.burstFresh = true; }
+    this.sparksEmitted += this.sparks.emit(count, { position: { x: position.x, y: position.y, z: position.z }, color, seed: (seed * 2246822519 + count) >>> 0, ...(trail ? { speed: [0, 0.5] as const, lifetimeMs: [350, 700] as const, size: [0.08, 0.13] as const } : reach !== 1 ? { speed: [6.5 * reach, 12 * reach] as const } : {}) });
   }
 
   emitDebris(position: Vec3, color: number, count: number, seed: number): void {
@@ -1828,6 +1865,11 @@ class Renderer implements CraftlandsRenderer {
       }
       // A night the aurora is out on is a clear one: the cloud thins to let it be seen.
       this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast - 0.3 * this.aurora;
+      if (this.burstFresh) { this.burstFresh = false; this.burstAt = snapshot.time; }
+      // The wash of a burst is brightest as it opens and gone in under a second.
+      const sinceBurst = this.burstAt < 0 || snapshot.time < this.burstAt ? 1 : (snapshot.time - this.burstAt) / BURST_GLOW_SECONDS;
+      this.burstGlow = sinceBurst >= 1 ? 0 : (1 - sinceBurst) ** 2;
+      light.burst.value.w = this.burstGlow * (0.8 - 0.55 * day);
       // The sheet's shade on the land: none in the Gloam, which has no clouds to throw it, and eased under an overcast that has dimmed the sun already.
       light.cloudShadow.value.set(this.cloudShadows && !gloam ? 1 - 0.6 * overcast : 0, 1 - (this.cloudMaterial.uniforms["coverage"]!.value as number), CLOUD_HEIGHT);
       this.updatePrecipitation(snapshot.weather.rain, underwater);
@@ -2035,6 +2077,8 @@ class Renderer implements CraftlandsRenderer {
       farGlows: this.far?.glows ?? 0,
       cloudShadow: this.lightUniforms.cloudShadow.value.x,
       smoking: this.smoking,
+      sparks: this.sparksEmitted,
+      burstGlow: this.burstGlow,
       skeins: Object.freeze({ flocks: this.skeins?.flocks ?? 0, birds: this.skeins?.birds ?? 0, strength: this.skeins?.strength ?? 0 }),
       wetFaces: [...this.chunks.values()].reduce((sum, entry) => sum + entry.wet, 0),
       leavesShed: this.shed,

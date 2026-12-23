@@ -1936,7 +1936,7 @@ test("Craftlands honing: a whetstone trades levels and amber for a finer edge", 
   await page.keyboard.type("red e");
   const narrowed = await page.evaluate(() => ({ shown: [...document.querySelectorAll<HTMLElement>("#recipe-grid .slot:not([hidden])")].map((slot) => slot.dataset["key"]), screen: game().snapshot().screen }));
   expect(narrowed.screen).toBe("inventory");
-  expect(narrowed.shown.sort()).toEqual(["red_dye", "red_rug", "red_wool"]);
+  expect(narrowed.shown.sort()).toEqual(["red_dye", "red_rug", "red_skyflare", "red_wool"]);
   await page.keyboard.press("Escape");
   await page.evaluate(() => { game().advance(0.1); game().command("/gamemode creative"); game().advance(0.1); game().press("inventory"); game().advance(0.2); });
   await page.locator("#store-search").click();
@@ -5777,5 +5777,89 @@ test("Craftlands air and water: cloud shadows come and go with the option, the w
   });
   expect(await count("splash")).toBe(splashes + 1);
   expect(await emitted()).toBeGreaterThanOrEqual(before + 8);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands skyflares: dye, spore powder and a stick make two; one climbs from the hand and bursts overhead, sooner under a ceiling, and a wet fuse does not take", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // One recipe and one item to a dye, each with a tile of its own.
+  const made = await page.evaluate(async () => {
+    const { RECIPES } = await import("/showcases/craftlands/src/shared/recipes.ts");
+    const { DYES } = await import("/showcases/craftlands/src/shared/blocks.ts");
+    const { itemByKey } = await import("/showcases/craftlands/src/shared/items.ts");
+    const recipes = RECIPES.filter((recipe: { result: { key: string; count: number } }) => recipe.result.key.endsWith("_skyflare"));
+    return { dyes: DYES.length, recipes: recipes.length, counts: [...new Set(recipes.map((recipe: { result: { count: number } }) => recipe.result.count))], tiles: new Set(DYES.map((dye: { key: string }) => itemByKey(`${dye.key}_skyflare`)?.tile)).size };
+  });
+  expect(made.recipes).toBe(made.dyes);
+  expect(made.counts).toEqual([2]);
+  expect(made.tiles).toBe(made.dyes);
+
+  await page.evaluate(() => { game().loadScenario("basin"); game().command("/peace on"); game().command("/weather clear"); game().advance(0.3); });
+  const fire = (pitch: number) => page.evaluate((pitch) => { game().setLook(0, pitch); game().advance(0.05); game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.05); }, pitch);
+  const flares = () => page.evaluate(() => ({
+    lit: game().events().filter((event) => event.kind === "skyflare-lit").length,
+    bursts: game().events().filter((event) => event.kind === "skyflare-burst").map((event) => event.value ?? -1),
+    damp: game().events().filter((event) => event.kind === "skyflare-damp").length,
+    held: game().inspectInventory()!["red_skyflare"] ?? 0,
+    sparks: game().inspectRenderer()!.sparks,
+    prompt: game().snapshot().prompt?.text ?? null,
+  }));
+
+  // In the open: the prompt offers it, one leaves the pack, it trails sparks on the way up and bursts well overhead.
+  await page.evaluate(() => { game().give("red_skyflare", 3); game().press(`select-${game().snapshot().hotbar.findIndex((entry) => entry?.key === "red_skyflare") + 1}` as never); game().setLook(0, 0.6); game().advance(0.1); });
+  expect((await flares()).prompt).toBe("Send the skyflare up");
+  await fire(0.6);
+  let seen = await flares();
+  expect(seen.lit).toBe(1);
+  expect(seen.held).toBe(2);
+  expect(seen.bursts).toEqual([]);
+  await page.evaluate(() => { for (let i = 0; i < 4; i += 1) game().advance(0.5); });
+  seen = await flares();
+  expect(seen.bursts.length).toBe(1);
+  expect(seen.bursts[0]).toBeGreaterThan(10);
+  expect(seen.bursts[0]).toBeLessThan(30);
+  expect(seen.sparks).toBeGreaterThan(96);
+  expect(await page.evaluate(() => game().snapshot().milestones.includes("skyflare"))).toBe(true);
+  // The burst washes the land in its colour from the frame that first shows it, and for under a second.
+  const glow = () => page.evaluate(() => new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()!.burstGlow)))));
+  await glow();
+  await page.evaluate(() => { for (let i = 0; i < 2; i += 1) game().advance(0.5); });
+  expect(await glow()).toBe(0);
+  await fire(0.6);
+  let brightest = 0;
+  for (let step = 0; step < 30 && brightest === 0; step += 1) { await page.evaluate(() => game().advance(0.1)); brightest = await glow(); }
+  expect(brightest).toBeGreaterThan(0.5);
+  await page.evaluate(() => { for (let i = 0; i < 2; i += 1) game().advance(0.5); });
+  expect(await glow()).toBe(0);
+  await page.evaluate(() => game().give("red_skyflare", 1));
+
+  // Under a ceiling it bursts against the stone, a few blocks up.
+  await page.evaluate(() => { for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) game().command(`/setblock ${40 + dx} 71 ${-168 + dz} stone`); game().advance(0.1); });
+  await fire(1.5);
+  await page.evaluate(() => { for (let i = 0; i < 2; i += 1) game().advance(0.5); });
+  seen = await flares();
+  expect(seen.held).toBe(1);
+  expect(seen.bursts.length).toBe(3);
+  expect(seen.bursts[2]).toBeLessThan(6);
+
+  // With the wayfarer's head under water the fuse will not take, and the skyflare is kept.
+  await page.evaluate(() => {
+    for (const y of [66, 67, 68]) for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) game().command(`/setblock ${50 + dx} ${y} ${-168 + dz} ${dx === 0 && dz === 0 ? "water" : "glass"}`);
+    game().command("/tp 50.5 66 -167.5"); game().advance(0.5);
+  });
+  expect(await page.evaluate(() => game().snapshot().player.eyeInWater)).toBe(true);
+  expect((await flares()).prompt).toBe("The fuse is wet");
+  await fire(1.2);
+  seen = await flares();
+  expect(seen.damp).toBe(1);
+  expect(seen.lit).toBe(3);
+  expect(seen.held).toBe(1);
   expect(pageErrors).toEqual([]);
 });

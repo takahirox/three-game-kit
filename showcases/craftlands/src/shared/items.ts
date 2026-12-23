@@ -9,6 +9,8 @@ export const ITEM_TILE = Object.freeze({
   woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124, emberStew: 125, rawFinlet: 126, cookedFinlet: 127,
   glowpear: 314, driftSilk: 318, driftwing: 319, ribbonCrisp: 326, jar: 334,
   hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268, trundle: 297,
+  /** Skyflares: eight tiles from here, in the order of `DYES`. */
+  skyflare: 340,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -153,6 +155,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("chart", "Wayfinder's Chart", ITEM_TILE.chart, 0xe6d3a3, { maxStack: 1 }),
   material("skiff", "Skiff", ITEM_TILE.skiff, 0xc79a5a, { maxStack: 1, fuel: 20 }),
   material("trundle", "Trundle", ITEM_TILE.trundle, 0xc8955a, { maxStack: 1 }),
+  ...DYES.map((dye, index) => material(`${dye.key}_skyflare`, `${dye.name} Skyflare`, ITEM_TILE.skyflare + index, dye.color, { maxStack: 16 })),
   material("bowl", "Bowl", ITEM_TILE.bowl, 0x9a7b4f, { fuel: 5 }),
   material("jar", "Jar", ITEM_TILE.jar, 0xbfe3d0, { maxStack: 16 }),
   material("amber_shard", "Amber Shard", ITEM_TILE.amberShard, 0xf2a93a),

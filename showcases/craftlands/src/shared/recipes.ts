@@ -121,6 +121,8 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "purple_dye", count: 2 }, ["RB"], { R: ["red_dye"], B: ["blue_dye"] }),
   shaped({ key: "teal_dye", count: 2 }, ["GB"], { G: ["green_dye"], B: ["blue_dye"] }),
   ...DYES.map((dye) => shaped({ key: `${dye.key}_wool`, count: 1 }, ["WD"], { W: ["white_wool"], D: [`${dye.key}_dye`] })),
+  // Skyflares: a charge of spore powder under a pinch of dye, on a stick to stand it by.
+  ...DYES.map((dye) => shaped({ key: `${dye.key}_skyflare`, count: 2 }, ["DP", " S"], { D: [`${dye.key}_dye`], P: ["spore_powder"], S: ["stick"] })),
   // Amberwork: thread to carry a signal, a lever and a tread plate to give one, a lamp to show it.
   shaped({ key: "amber_thread", count: 6 }, ["SAS"], { S: ["string"], A: ["amber_shard"] }),
   shaped({ key: "lever", count: 1 }, ["S", "C"], { S: ["stick"], C: ["cobblestone"] }),

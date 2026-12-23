@@ -1124,6 +1124,14 @@ function wireSounds(target: CraftlandsGame): void {
       case "wake-hurl": playSound("dig.stone", 0.9, 0.6, mobAt(Number(event.subject))); break;
       case "boulder-burst": playSound("dig.stone", 1, 0.5); playSound("fall", 0.6, 0.7); break;
       case "hearth-return": playSound("levelup", 0.6, 0.7); break;
+      case "skyflare-lit": playSound("fall", 0.5, 1.9); playSound("dig.cloth", 0.35, 2.2); break;
+      case "skyflare-damp": playSound("click", 0.3, 0.6); break;
+      case "skyflare-burst": {
+        // The crack comes late, by the distance, and a crackle of sparks after it.
+        const far = event.value ?? 20;
+        window.setTimeout(() => { playSound("explode", Math.max(0.2, 0.75 - far / 120), 1.9 + (far % 5) * 0.05); for (let crackle = 0; crackle < 5; crackle += 1) window.setTimeout(() => playSound("pop", Math.max(0.08, 0.3 - far / 200), 1.6 + crackle * 0.17), 140 + crackle * 85); }, far * 3);
+        break;
+      }
       case "hearth-cold": playSound("click", 0.3, 0.6); break;
       case "lever": playSound("click", 0.7, event.subject === "on" ? 0.85 : 0.65); break;
       case "relay": case "relay-set": {

@@ -25,7 +25,7 @@ import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
-import { GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
+import { DYES, GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
 import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
@@ -110,6 +110,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "shelf", title: "Pride of Place", description: "Stand something on a shelf", item: "*shelved", icon: "shelf" },
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
+  { id: "skyflare", title: "Colour Overhead", description: "Send a skyflare up", item: "*skyflare", icon: "red_skyflare" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 /** Harm that armour cannot meet. */
@@ -258,6 +259,19 @@ const GLOAM_DAYLIGHT = 0.5;
 const LEAF_REACH = 5;
 /** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
 const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "dead_bush"].map((key) => blockByKey(key)?.id ?? -1).filter((id) => id >= 0)]);
+/** A skyflare in flight: where it is, how it is moving, how many ticks of climb it has left, and the colour it will burst in. */
+interface Flare { x: number; y: number; z: number; vx: number; vy: number; vz: number; ticks: number; readonly colour: number; readonly seed: number }
+/** How fast a skyflare leaves the hand (blocks a second), how quickly its climb slackens, and how long it climbs before it bursts. */
+const FLARE_SPEED = 19;
+const FLARE_DRAG = 7;
+const FLARE_CLIMB_TICKS = 62;
+/** Which colour each skyflare bursts in: its dye's, brightened so it shows against a night sky. */
+const SKYFLARE_COLOURS: ReadonlyMap<string, number> = new Map(DYES.map((dye) => [`${dye.key}_skyflare`, dye.key === "black" ? 0xd8d8e6 : tintToward(dye.color, 0xffffff, 0.25)]));
+function tintToward(colour: number, toward: number, amount: number): number {
+  const channel = (shift: number): number => Math.round(((colour >> shift) & 255) * (1 - amount) + ((toward >> shift) & 255) * amount);
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0);
+}
+
 /** How many things a cookfire takes at once, how far from the wayfarer one is still drawn, and how much slower than a furnace it cooks. */
 /** How far above a loper's feet the rider's own feet hang. */
 const MOUNT_SEAT = 0.55;
@@ -438,6 +452,8 @@ class Game implements CraftlandsGame {
   private quills: Quill[] = [];
   private skiffs: Skiff[] = [];
   private trundles: Trundle[] = [];
+  /** Skyflares on their way up. They are not kept in a save: one that was climbing when the world was left is simply spent. */
+  private flares: Flare[] = [];
   /** Id of the trundle the wayfarer is sitting in, if any. */
   private aboard: number | null = null;
   private bobber: Bobber | null = null;
@@ -571,7 +587,7 @@ class Game implements CraftlandsGame {
       const renderer = this.renderer;
       features.push(
         feature("craftlands.camera", "Publishes the first-person eye transform each presentation frame", { kind: "system", id: "craftlands.camera.view", domain: "client-presentation", phase: "camera-view", priority: 0, run: () => renderer.setCamera(this.eyePosition(), this.player.yaw, this.player.pitch) }),
-        createParticleFeature({ emitters: [renderer.debris, renderer.flames, renderer.smoke, renderer.leafFall] }),
+        createParticleFeature({ emitters: [renderer.debris, renderer.flames, renderer.smoke, renderer.leafFall, renderer.sparks] }),
         createRenderingFeature({ renderer }),
       );
     }
@@ -793,6 +809,7 @@ class Game implements CraftlandsGame {
       this.kegs.push({ id: this.nextEntityId++, position: vec3(entry[0] as number, entry[1] as number, entry[2] as number), velocity: vec3(0, 0, 0), fuse: Math.max(1, Math.floor(entry[3] as number)) });
     }
     this.trundles = [];
+    this.flares = [];
     if (Array.isArray(data.trundles)) for (const entry of data.trundles) {
       if (!Array.isArray(entry) || entry.length !== 5 || !entry.every((value) => typeof value === "number" && Number.isFinite(value)) || this.trundles.length >= 1024) continue;
       const [tx, ty, tz, ts, speed] = entry as number[];
@@ -862,6 +879,7 @@ class Game implements CraftlandsGame {
     this.quills = [];
     this.skiffs = [];
     this.trundles = [];
+    this.flares = [];
     this.riding = null; this.mounted = null; this.aboard = null;
     this.bobber = null;
     this.kegs = [];
@@ -1106,6 +1124,7 @@ class Game implements CraftlandsGame {
 
     this.stepSkiffs();
     this.stepTrundles(tick);
+    this.stepFlares(tick);
     this.stepMovement(tick);
     this.stepSurvival(tick);
     this.updateTarget();
@@ -2396,6 +2415,7 @@ class Game implements CraftlandsGame {
     if (armorOf(item?.key) !== null && !this.targetAnswersUse() && this.don()) return;
     if (item?.key === "bucket" && this.scoop()) return;
     if (item?.key === "hearthstone" && !this.targetAnswersUse()) { this.hearthReturn(tick); return; }
+    if (item !== undefined && SKYFLARE_COLOURS.has(item.key) && !this.targetAnswersUse()) { this.sendSkyflare(item.key, tick); return; }
     const target = this.target;
     if (target !== null) {
       const blockId = blockByKey(target.blockKey)?.id;
@@ -3139,6 +3159,7 @@ class Game implements CraftlandsGame {
     if (this.aboard === null && this.riding === null && this.mounted === null && this.trundleUnderCrosshair(4) !== null) return say("Climb into the trundle");
     if (item?.key === "trundle" && this.target !== null && isTrack(this.world.get(this.target.x, this.target.y, this.target.z))) return say("Set the trundle on the track");
     if (item?.key === "jar" && this.firefliesOut()) return say("Sweep the jar through the fireflies");
+    if (item !== undefined && SKYFLARE_COLOURS.has(item.key) && !this.targetAnswersUse()) return say(this.player.eyeInWater ? "The fuse is wet" : "Send the skyflare up");
     if (this.mounted === null && this.riding === null && this.aboard === null && this.mobUnderCrosshair(3.5, (mob) => mob.kind === "paddleback") !== null) return say(item?.key === "ribbonweed" ? "Offer the ribbonweed and take hold" : "It would tow you for ribbonweed");
     const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
     if (peddler !== null) return say(`Barter with ${peddlerName(peddler.home?.x ?? peddler.position.x, peddler.home?.z ?? peddler.position.z, this.world.seed)}`);
@@ -3462,6 +3483,52 @@ class Game implements CraftlandsGame {
     this.renderer?.emitDebris(vec3(x + 0.5, y + 0.6, z + 0.5), 0xf6a531, 50, tick);
     this.emit("wake-roused", String(mob.id));
     this.updateTarget();
+  }
+
+  /**
+   * Sets a skyflare off from the hand: it climbs the way the wayfarer looks, leaning well toward the sky whatever
+   * that way is, and bursts at the top of its climb or against whatever it meets first. A wet fuse does not take.
+   */
+  private sendSkyflare(key: string, tick: number): void {
+    const eye = this.eyePosition();
+    if (this.player.eyeInWater || this.world.definition(Math.floor(eye.x), Math.floor(eye.y), Math.floor(eye.z)).fluid === "water") { this.emit("skyflare-damp", key); return; }
+    if (this.flares.length >= 32) return;
+    if (this.mode === "survival" && this.inventory.take(this.selectedSlot, 1) <= 0) return;
+    const yaw = this.player.yaw; const pitch = this.player.pitch;
+    let dx = -Math.sin(yaw) * Math.cos(pitch) * 0.5; let dy = Math.sin(pitch) * 0.5 + 1; let dz = -Math.cos(yaw) * Math.cos(pitch) * 0.5;
+    const length = Math.hypot(dx, dy, dz);
+    dx /= length; dy = Math.max(0.45, dy / length); dz /= length;
+    this.flares.push({ x: eye.x + dx * 0.5, y: eye.y + dy * 0.5, z: eye.z + dz * 0.5, vx: dx * FLARE_SPEED, vy: dy * FLARE_SPEED, vz: dz * FLARE_SPEED, ticks: FLARE_CLIMB_TICKS + Math.floor(hash3(tick, this.selectedSlot, 5, 61) * 14), colour: SKYFLARE_COLOURS.get(key)!, seed: (tick * 2654435761) >>> 0 });
+    this.swing = 1;
+    this.pendingObtained.add("*skyflare");
+    this.emit("skyflare-lit", key);
+  }
+
+  /** Carries every skyflare up a tick, trailing sparks, and bursts those whose climb is done or cut short. */
+  private stepFlares(tick: number): void {
+    if (this.flares.length === 0) return;
+    const spent: Flare[] = [];
+    for (const flare of this.flares) {
+      const nx = flare.x + flare.vx * DT; const ny = flare.y + flare.vy * DT; const nz = flare.z + flare.vz * DT;
+      const into = this.world.definition(Math.floor(nx), Math.floor(ny), Math.floor(nz));
+      flare.ticks -= 1;
+      if (into.solid || into.fluid !== undefined && into.liquid || ny >= HEIGHT + 24 || flare.ticks <= 0) { spent.push(flare); continue; }
+      flare.x = nx; flare.y = ny; flare.z = nz;
+      flare.vy -= FLARE_DRAG * DT;
+      if (tick % 2 === 0) this.renderer?.emitSparks(vec3(flare.x, flare.y, flare.z), 0xffc878, 1, (flare.seed + flare.ticks) >>> 0, true);
+    }
+    if (spent.length === 0) return;
+    this.flares = this.flares.filter((flare) => !spent.includes(flare));
+    for (const flare of spent) {
+      const at = vec3(flare.x, flare.y, flare.z);
+      // Three in ten burst with a pale heart, and three more throw a second, lighter ring.
+      const style = hash3(flare.seed & 0xffff, flare.ticks, 9, 67);
+      this.renderer?.emitSparks(at, flare.colour, 96, flare.seed, false);
+      if (style < 0.3) this.renderer?.emitSparks(at, 0xfff3d6, 30, flare.seed + 1, false, 0.45);
+      else if (style < 0.6) this.renderer?.emitSparks(at, tintToward(flare.colour, 0xffffff, 0.55), 48, flare.seed + 2, false, 1.35);
+      const p = this.player.position;
+      this.emit("skyflare-burst", `${flare.colour}`, Math.round(Math.hypot(at.x - p.x, at.y - p.y, at.z - p.z)));
+    }
   }
 
   /** The hearthstone carries its holder back to camp, then lies cold for a while. */
