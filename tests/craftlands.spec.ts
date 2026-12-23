@@ -5,6 +5,8 @@ declare global {
   function game(): Handle;
   // The daybreak test's daystar: where it stands.
   var star: [number, number, number];
+  // The sea-bed test's stand of ribbonweed: its root and its height.
+  var stand: { x: number; y: number; z: number; tall: number };
   // The gamepad test's hand-moved pad and its helpers.
   var pad: { connected: boolean; axes: number[]; buttons: { pressed: boolean; value: number }[] };
   function tap(index: number): void;
@@ -1142,7 +1144,7 @@ test("Craftlands tonics: draughts from a bowl quicken, harden, mend and let the 
     return { spent, held, after: game().snapshot().player.air, under: game().snapshot().player.eyeInWater };
   });
   expect(dived.under).toBe(true);
-  expect(dived.spent).toBeLessThan(250);
+  expect(dived.spent).toBeLessThan(760);
   expect(dived.after).toBeGreaterThanOrEqual(dived.held);
   await page.evaluate(() => { game().press("save"); game().advance(0.1); });
   await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
@@ -4301,5 +4303,183 @@ test("Craftlands daybreak: a daystar kindled high over the Gloam, and kept compa
   expect(dusk.said).toBe("The dusk settles back over the Gloam");
   expect(dusk.dawn).toBe(0);
   expect(dusk.daylight).toBeCloseTo(0.5, 5);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands sea bed: ribbonweed stands in the water it grows in, and a barge lies sunk where the sea is deep", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        const target = game.snapshot().target?.blockKey ?? null;
+        game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false });
+        return target;
+      },
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  // Three fronds twist into string, a frond crisps over a fire, and it rots down with the rest of the greenery.
+  const made = await page.evaluate(async () => {
+    const { matchRecipe, smeltingFor } = await import("/showcases/craftlands/src/shared/recipes.ts" as string);
+    return {
+      string: matchRecipe(["ribbonweed", "ribbonweed", "ribbonweed", null, null, null, null, null, null], 3)?.result ?? null,
+      mulch: matchRecipe(["ribbonweed", "rushes", "ribbonweed", null], 2)?.result ?? null,
+      crisp: smeltingFor("ribbonweed")?.output ?? null,
+    };
+  });
+  expect(made.string).toMatchObject({ key: "string", count: 2 });
+  expect(made.mulch).toMatchObject({ key: "mulch", count: 2 });
+  expect(made.crisp).toMatchObject({ key: "ribbon_crisp", count: 1 });
+
+  // A barge on the bed of the nearest deep water: plank hull, strongbox and a lumen block under a scrap of deck,
+  // and not a pocket of air in it. It is made out from the surface, straight overhead.
+  const barge = await page.evaluate(() => {
+    game().command("/gamemode creative"); game().advance(0.1); game().press("fly-toggle"); game().advance(0.1);
+    const found = game().nearestLandmark("barge")!;
+    game().command(`/tp ${found.x + 0.5} 64 ${found.z + 0.5}`); game().advance(0.6);
+    const count: Record<string, number> = {};
+    for (let dy = 0; dy <= 3; dy += 1) for (let dx = -5; dx <= 5; dx += 1) for (let dz = -5; dz <= 5; dz += 1) { const key = game().blockAt(found.x + dx, found.y + dy, found.z + dz); count[key] = (count[key] ?? 0) + 1; }
+    const snapshot = game().snapshot();
+    return {
+      depth: 62 - found.y, count, chest: game().blockAt(found.chest!.x, found.chest!.y, found.chest!.z),
+      discovered: game().events().filter((event) => event.kind === "discovered").map((event) => event.subject),
+      marks: snapshot.waymarks.map((mark) => mark.name), cache: [found.chest!.x, found.chest!.y, found.chest!.z],
+    };
+  });
+  expect(barge.depth).toBeGreaterThanOrEqual(7);
+  expect(barge.chest).toBe("chest");
+  expect(barge.count["planks"]).toBeGreaterThanOrEqual(24);
+  expect(barge.count["glowstone"]).toBe(1);
+  expect(barge.count["oak_log"]).toBeGreaterThanOrEqual(4);
+  expect(barge.count["air"] ?? 0).toBe(0);
+  expect(barge.discovered).toContain("barge");
+  expect(barge.marks).toContain("Sunken Barge");
+
+  // Its strongbox opens under water like any other.
+  const cache = await page.evaluate(([x, y, z]) => {
+    game().command("/gamemode survival"); game().advance(0.05);
+    game().command(`/tp ${x! + 0.5} ${y! + 1.2} ${z! + 0.5}`); game().advance(0.2);
+    game().setLook(0, -Math.PI / 2 + 0.01); game().advance(0.1);
+    const prompt = game().snapshot().prompt?.text ?? null;
+    const target = game().snapshot().target?.blockKey ?? null;
+    game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.2);
+    const held = (game().snapshot().chest ?? []).filter((slot) => slot !== null).map((slot) => slot!.key);
+    game().press("escape"); game().advance(0.1);
+    return { prompt, target, held, wet: game().snapshot().player.eyeInWater };
+  }, barge.cache);
+  expect(cache.target).toBe("chest");
+  expect(cache.wet).toBe(true);
+  expect(cache.held.length).toBeGreaterThanOrEqual(3);
+  expect(cache.held.filter((key) => !["iron_ingot", "gold_ingot", "amber_shard", "string", "glowstone", "bucket", "angling_rod", "deepbreath_tonic", "diamond", "chart"].includes(key))).toEqual([]);
+
+  // Ribbonweed: a stand of it rooted in the bed with water over its head. A wayfarer among it is in the water still.
+  const stand = await page.evaluate(([bx, , bz]) => {
+    game().command("/gamemode creative"); game().advance(0.05);
+    let best: { x: number; y: number; z: number; tall: number } | null = null;
+    for (let dx = -24; dx <= 24 && (best === null || best.tall < 3); dx += 1) for (let dz = -24; dz <= 24; dz += 1) for (let y = 40; y < 62; y += 1) {
+      if (game().blockAt(bx! + dx, y, bz! + dz) !== "ribbonweed" || game().blockAt(bx! + dx, y - 1, bz! + dz) === "ribbonweed") continue;
+      let tall = 1; while (game().blockAt(bx! + dx, y + tall, bz! + dz) === "ribbonweed") tall += 1;
+      if (best === null || tall > best.tall) best = { x: bx! + dx, y, z: bz! + dz, tall };
+    }
+    const found = best!;
+    Object.assign(window, { stand: found });
+    game().command(`/tp ${found.x + 0.5} ${found.y} ${found.z + 0.5}`); game().advance(0.3);
+    const inside = game().snapshot().player;
+    return { ...found, bed: game().blockAt(found.x, found.y - 1, found.z), over: game().blockAt(found.x, found.y + found.tall, found.z), inWater: inside.inWater, eyeInWater: inside.eyeInWater };
+  }, barge.cache);
+  expect(stand.tall).toBeGreaterThanOrEqual(3);
+  expect(["sand", "gravel", "dirt", "clay"]).toContain(stand.bed);
+  expect(stand.over).toBe("water");
+  expect(stand.inWater).toBe(true);
+  expect(stand.eyeInWater).toBe(true);
+
+  // A bucket dipped at it takes water and leaves the weed. Struck, a frond comes away and its water stays; cut at the root, the stand above it goes too.
+  const cut = await page.evaluate(() => {
+    const { x, y, z, tall } = stand;
+    game().command("/gamemode survival"); game().advance(0.05);
+    game().give("bucket", 1); game().advance(0.1); hold("bucket");
+    const top: [number, number, number] = [x + 0.5, y + tall - 0.5, z + 0.5];
+    const aimed = useAt([x + 0.5, y + tall + 0.3, z + 2.5], top); game().advance(0.2);
+    const bucket = { aimed, block: game().blockAt(x, y + tall - 1, z), full: game().inspectInventory()["water_bucket"] ?? 0 };
+    // The top frond, by hand.
+    const strike = (at: [number, number, number]) => {
+      const eye = game().snapshot().player.position;
+      game().setLook(Math.atan2(-(at[0] - eye.x), -(at[2] - eye.z)), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(at[0] - eye.x, at[2] - eye.z))); game().advance(0.1);
+      const target = game().snapshot().target?.blockKey ?? null;
+      game().setHeld({ attack: true }); game().advance(0.4); game().setHeld({ attack: false }); game().advance(0.1);
+      return target;
+    };
+    game().command(`/tp ${x + 0.5} ${y + tall - 1.3} ${z + 2.5}`); game().advance(0.2);
+    const struck = strike(top);
+    const after = game().blockAt(x, y + tall - 1, z);
+    // The root.
+    game().command(`/tp ${x + 0.5} ${y - 0.3} ${z + 2.5}`); game().advance(0.2);
+    let clear = true;
+    for (let dz = 1; dz <= 2; dz += 1) for (let dy = 0; dy <= 1; dy += 1) if (game().blockAt(x, y + dy, z + dz) !== "water") clear = false;
+    const rooted = clear ? strike([x + 0.5, y + 0.5, z + 0.5]) : "skipped";
+    game().advance(0.5);
+    const column = Array.from({ length: tall }, (_, dy) => game().blockAt(x, y + dy, z));
+    // Gather what came away: on the bed, and then whatever has floated up.
+    game().command(`/tp ${x + 0.5} ${y} ${z + 0.5}`); game().advance(1.5);
+    for (let up = y + 2; up <= 62; up += 2) { game().command(`/tp ${x + 0.5} ${up} ${z + 0.5}`); game().advance(0.8); }
+    return { bucket, struck, after, rooted, clear, column, gathered: game().inspectInventory()["ribbonweed"] ?? 0, alive: game().snapshot().phase === "playing" };
+  });
+  expect(cut.alive).toBe(true);
+  expect(cut.bucket.block).toBe("ribbonweed");
+  expect(cut.bucket.full).toBe(1);
+  expect(cut.struck).toBe("ribbonweed");
+  expect(cut.after).toBe("water");
+  if (cut.clear) {
+    expect(cut.rooted).toBe("ribbonweed");
+    expect(cut.column.every((key) => key === "water")).toBe(true);
+    expect(cut.gathered).toBeGreaterThanOrEqual(stand.tall - 1);
+  }
+
+  // It is planted the way it grows: on a bed under water, with water over it; not on dry land, not in water one block deep.
+  const planted = await page.evaluate(() => {
+    const { x, y, z } = stand;
+    game().give("ribbonweed", 4); game().advance(0.1); hold("ribbonweed");
+    const have = () => game().inspectInventory()["ribbonweed"] ?? 0;
+    const before = have();
+    // Back where it was cut, set on the bed.
+    useAt([x + 0.5, y + 0.2, z + 1.5], [x + 0.5, y - 0.01, z + 0.5]); game().advance(0.2);
+    const again = game().blockAt(x, y, z);
+    // And another on top of it.
+    useAt([x + 0.5, y + 1.1, z + 0.5], [x + 0.5, y + 0.5, z + 0.5]); game().advance(0.2);
+    const stacked = game().blockAt(x, y + 1, z);
+    const spent = before - have();
+    // A puddle one block deep on the basin floor, and the dry floor beside it.
+    game().loadScenario("basin"); game().advance(0.2);
+    game().command("/setblock 42 65 -170 air"); game().command("/setblock 42 64 -170 stone"); game().command("/setblock 42 65 -170 water"); game().advance(0.2);
+    hold("ribbonweed");
+    const mid = have();
+    useAt([42.5, 66, -167.5], [42.5, 65.05, -169.6]); game().advance(0.2);
+    const puddle = game().blockAt(42, 65, -170);
+    useAt([40.5, 66, -167.5], [40.5, 66.0, -169.5]); game().advance(0.2);
+    const dry = game().blockAt(40, 66, -170);
+    return { again, stacked, spent, puddle, dry, kept: have() - mid };
+  });
+  expect(planted.again).toBe("ribbonweed");
+  expect(planted.stacked).toBe("ribbonweed");
+  expect(planted.spent).toBe(2);
+  expect(planted.puddle).toBe("water");
+  expect(planted.dry).toBe("air");
+  expect(planted.kept).toBe(0);
   expect(pageErrors).toEqual([]);
 });

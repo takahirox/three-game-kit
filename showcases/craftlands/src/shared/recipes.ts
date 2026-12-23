@@ -23,7 +23,7 @@ export type Recipe = ShapedRecipe | ShapelessRecipe;
 export const LOGS = ["oak_log", "birch_log", "pine_log"] as const;
 const P = ["planks"] as const;
 const S = ["stick"] as const;
-const GREENS = ["sungrain_seeds", "rushes", "dandelion", "poppy", "sapling", "dewberries", "dead_bush"] as const;
+const GREENS = ["sungrain_seeds", "rushes", "dandelion", "poppy", "sapling", "dewberries", "dead_bush", "ribbonweed"] as const;
 const C = ["cobblestone"] as const;
 const I = ["iron_ingot"] as const;
 const D = ["diamond"] as const;
@@ -103,6 +103,8 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "shears", count: 1 }, [" I", "I "], { I: ["iron_ingot"] }),
   shaped({ key: "riding_pad", count: 1 }, ["HWH", "H H"], { H: ["hide"], W: ["white_wool"] }),
   shaped({ key: "cookfire", count: 1 }, [" S ", "SLS", "CCC"], { S, L: ["oak_log", "birch_log", "pine_log"], C }),
+  // Ribbonweed, split and twisted: two lengths of string from three fronds.
+  shaped({ key: "string", count: 2 }, ["RRR"], { R: ["ribbonweed"] }),
   // Mulch: any three bits of greenery, rotted down.
   shapeless({ key: "mulch", count: 2 }, [GREENS, GREENS, GREENS]),
   // Tonics: a bowl and the two things that give each its virtue.
@@ -170,6 +172,7 @@ export const SMELTING: readonly SmeltingRecipe[] = Object.freeze([
   { input: "raw_rib", output: { key: "cooked_rib", count: 1 }, seconds: 10, xp: 0.35 },
   { input: "raw_fowl", output: { key: "cooked_fowl", count: 1 }, seconds: 10, xp: 0.35 },
   { input: "raw_finlet", output: { key: "cooked_finlet", count: 1 }, seconds: 8, xp: 0.35 },
+  { input: "ribbonweed", output: { key: "ribbon_crisp", count: 1 }, seconds: 5, xp: 0.1 },
   { input: "cactus", output: { key: "green_dye", count: 1 }, seconds: 10, xp: 0.2 },
 ].map((recipe) => Object.freeze({ ...recipe, output: Object.freeze({ ...recipe.output }) })));
 

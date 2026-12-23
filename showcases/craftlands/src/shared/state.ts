@@ -246,7 +246,7 @@ export const TUNING = Object.freeze({
   creativeReach: 5.5,
   maximumHealth: 20,
   maximumHunger: 20,
-  maximumAir: 300,
+  maximumAir: 900,
   regenIntervalTicks: 60 * 4,
   starveIntervalTicks: 60 * 4,
   pickupRadius: 1.5,

@@ -1439,6 +1439,35 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   ], { P: 0xcfe0ff, W: 0xf4f8ff, H: 0xfff2a8, G: 0x4f9a94, L: 0x6fc7b8 }, { shade: 0.04 }),
   [TILE.duskBricks]: (px, py, noise) => bricks(px, py, noise, 0x5c5876, 0x38354c),
   [TILE.glowboughPlanks]: (px, py, noise) => planks(px, py, noise, 0xc9d6dc, 0x8f9fae),
+  // Ribbonweed: three fronds that sway once over the height of a tile, so a stand of it joins from cell to cell.
+  [TILE.ribbonweed]: (px, py, noise) => {
+    for (const [root, phase, wide] of [[3, 0, 2], [8, 2.1, 3], [12, 4.2, 2]] as const) {
+      const lean = Math.round(Math.sin((py / 16) * Math.PI * 2 + phase) * 1.4);
+      const from = root + lean;
+      if (px < from || px >= from + wide) continue;
+      if (px === from) return solid(0x1f6f5a, 0.9 + noise * 0.15);
+      return (py + root) % 5 === 0 ? solid(0x8fe0b0, 0.95 + noise * 0.1) : solid(px === from + wide - 1 && wide > 2 ? 0x57c08c : 0x2f9a72, 0.92 + noise * 0.14);
+    }
+    return CLEAR;
+  },
+  [ITEM_TILE.ribbonCrisp]: item([
+    "................",
+    "................",
+    "................",
+    "....DDDD........",
+    "...DGGGLD.......",
+    "...DGLGGGDD.....",
+    "....DGGLGGGD....",
+    ".....DGGGLGGD...",
+    "......DLGGGGD...",
+    ".....DGGGLGD....",
+    "....DGGLGGD.....",
+    "....DGGGGD......",
+    ".....DDDD.......",
+    "................",
+    "................",
+    "................",
+  ], { D: 0x2a4a34, G: 0x4f8a5a, L: 0x9ac878 }),
   // A daystar: a four-rayed star in a dusk-brick cage, slate and dim until it is kindled, then white gold.
   ...Object.fromEntries(([[TILE.daystar, false], [TILE.daystarLit, true]] as const).map(([tile, lit]) => [tile, (px: number, py: number, noise: number): Pixel => {
     const cx = Math.abs(px - 7.5); const cy = Math.abs(py - 7.5);

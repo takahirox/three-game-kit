@@ -8,7 +8,7 @@ import {
 } from "./blocks.js";
 import { hash2, hash3 } from "./noise.js";
 
-export type StructureKind = "tower" | "camp" | "shrine" | "hut" | "stones" | "plot" | "hamlet" | "delving" | "court" | "spire";
+export type StructureKind = "tower" | "camp" | "shrine" | "hut" | "stones" | "plot" | "hamlet" | "delving" | "court" | "spire" | "barge";
 
 export interface Structure {
   readonly kind: StructureKind;
@@ -28,10 +28,13 @@ export interface LootStack { readonly key: string; readonly count: number; }
 
 /** Landmarks are rolled once per cell of this many blocks; footprints never cross a cell border. */
 export const STRUCTURE_CELL = 72;
+/** A cell of open sea has a barge on its bed a little over half the time, where the water is at least this deep. */
+const BARGE_CHANCE = 0.55;
+const BARGE_DEPTH = 7;
 const MARGIN = 8;
 
 const NAMES: Readonly<Record<StructureKind, string>> = Object.freeze({
-  tower: "Old Watchtower", camp: "Wayfarer Camp", shrine: "Dune Shrine", hut: "Trapper's Hut", stones: "Standing Stones", plot: "Overgrown Plot", hamlet: "Hamlet", delving: "Old Delving", court: "Quiet Court", spire: "Lodestar Spire",
+  tower: "Old Watchtower", camp: "Wayfarer Camp", shrine: "Dune Shrine", hut: "Trapper's Hut", stones: "Standing Stones", plot: "Overgrown Plot", hamlet: "Hamlet", delving: "Old Delving", court: "Quiet Court", spire: "Lodestar Spire", barge: "Sunken Barge",
 });
 
 /** A delving's gallery runs this many blocks east and west of the foot of its shaft. */
@@ -61,9 +64,9 @@ function hamletName(seed: number, x: number, z: number): string {
   const tail = NAME_TAILS[Math.floor(hash2(x, z, seed + 247) * NAME_TAILS.length)]!;
   return `${head}${tail}`;
 }
-const RADIUS: Readonly<Record<StructureKind, number>> = Object.freeze({ tower: 2, camp: 3, shrine: 3, hut: 3, stones: 4, plot: 3, hamlet: 9, delving: DELVING_REACH + 1, court: 4, spire: 2 });
+const RADIUS: Readonly<Record<StructureKind, number>> = Object.freeze({ tower: 2, camp: 3, shrine: 3, hut: 3, stones: 4, plot: 3, hamlet: 9, delving: DELVING_REACH + 1, court: 4, spire: 2, barge: 5 });
 const CHEST_OFFSET: Readonly<Record<StructureKind, readonly [number, number, number] | null>> = Object.freeze({
-  tower: [-1, 1, -1], camp: [2, 1, -2], shrine: [0, 2, 0], hut: [1, 1, -1], stones: [0, -1, 0], plot: null, hamlet: [-6, 1, -6], delving: [DELVING_REACH, 1, 0], court: [3, 1, -2], spire: [0, 1, -1],
+  tower: [-1, 1, -1], camp: [2, 1, -2], shrine: [0, 2, 0], hut: [1, 1, -1], stones: [0, -1, 0], plot: null, hamlet: [-6, 1, -6], delving: [DELVING_REACH, 1, 0], court: [3, 1, -2], spire: [0, 1, -1], barge: [2, 1, 0],
 });
 
 /** The share of landmark cells that look for a hamlet site before anything else. */
@@ -170,7 +173,56 @@ export function planStructure(seed: number, cellX: number, cellZ: number, column
       chest: offset === null ? null : Object.freeze({ x: x + offset[0], y: centre.height + offset[1], z: z + offset[2] }),
     });
   }
+  // Nothing ashore; but a cell of open sea may have something lying on its bed.
+  if (hash2(cellX, cellZ, seed + 301) < BARGE_CHANCE) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const x = cellX * STRUCTURE_CELL + MARGIN + Math.floor(hash3(cellX, attempt, cellZ, seed + 303) * (STRUCTURE_CELL - MARGIN * 2));
+      const z = cellZ * STRUCTURE_CELL + MARGIN + Math.floor(hash3(cellX, attempt, cellZ, seed + 305) * (STRUCTURE_CELL - MARGIN * 2));
+      const centre = column(x, z);
+      if (centre.biome !== OCEAN || centre.height > seaLevel - BARGE_DEPTH || centre.height < 24) continue;
+      const along = bargeAlongX(seed, x, z);
+      let level = true;
+      for (let b = -2; b <= 2 && level; b += 1) for (let a = -5; a <= 5; a += 1) {
+        const other = column(x + (along ? a : b), z + (along ? b : a));
+        if (other.biome !== OCEAN || Math.abs(other.height - centre.height) > 2) { level = false; break; }
+      }
+      if (!level) continue;
+      const offset = CHEST_OFFSET.barge!;
+      return Object.freeze({ kind: "barge" as const, name: NAMES.barge, x, y: centre.height, z, radius: RADIUS.barge, cellX, cellZ, chest: Object.freeze({ x: x + (along ? offset[0] : offset[2]), y: centre.height + offset[1], z: z + (along ? offset[2] : offset[0]) }) });
+    }
+  }
   return null;
+}
+
+/** Which way a sunken barge lies: bow to the east, or bow to the south. */
+function bargeAlongX(seed: number, x: number, z: number): boolean { return hash2(x, z, seed + 307) < 0.5; }
+
+/**
+ * A flat-bottomed barge on the sea bed, settled into the silt: a plank floor pointed at both ends, low sides
+ * with strakes missing, a snapped mast, and under a scrap of deck at the stern its strongbox and a lumen
+ * block that still burns, which is how it is found from the surface. Nothing is cleared: the water stays.
+ */
+function stampBarge(structure: Structure, seed: number, groundAt: (x: number, z: number) => number, put: Put): void {
+  const { x: ox, y: oy, z: oz } = structure;
+  const along = bargeAlongX(seed, ox, oz);
+  const at = (a: number, dy: number, b: number, id: number): void => put(ox + (along ? a : b), oy + dy, oz + (along ? b : a), id);
+  const roll = (a: number, b: number, salt: number): number => hash3(ox + a, oy, oz + b, seed + salt);
+  for (let a = -4; a <= 4; a += 1) for (let b = -1; b <= 1; b += 1) {
+    if (Math.abs(a) === 4 && b !== 0) continue;
+    // Silt has drifted in under the hull wherever the bed dips away from it.
+    const ground = groundAt(ox + (along ? a : b), oz + (along ? b : a));
+    for (let y = ground + 1; y < oy; y += 1) put(ox + (along ? a : b), y, oz + (along ? b : a), GRAVEL);
+    // The floor, with a board gone here and there (never under the strongbox or the lamp).
+    if (roll(a, b, 311) >= 0.12 || (b === 0 && a >= 2)) at(a, 0, b, PLANKS);
+    if (b !== 0 && Math.abs(a) <= 3 && roll(a, b, 313) < 0.72) at(a, 1, b, PLANKS);
+  }
+  at(-4, 1, 0, LOG); at(4, 1, 0, LOG);
+  // The mast went by the board: a stump, and the rest of it lying off to one side.
+  at(-1, 1, 0, LOG); at(-1, 2, 0, LOG);
+  if (roll(0, 0, 315) < 0.6) at(-1, 3, 0, OAK_FENCE);
+  for (let a = -3; a <= 0; a += 1) { const ground = groundAt(ox + (along ? a : 3), oz + (along ? 3 : a)); if (ground <= oy + 1) put(ox + (along ? a : 3), ground + 1, oz + (along ? 3 : a), LOG); }
+  // The stern: a scrap of deck over the strongbox and the lamp.
+  for (let a = 2; a <= 3; a += 1) for (let b = -1; b <= 1; b += 1) { at(a, 1, b, b === 0 ? (a === 2 ? CHEST : GLOWSTONE) : PLANKS); if (roll(a, b, 317) < 0.8) at(a, 2, b, OAK_SLAB); }
 }
 
 type Put = (x: number, y: number, z: number, id: number) => void;
@@ -183,6 +235,7 @@ export function stampStructure(structure: Structure, seed: number, biome: number
   if (structure.kind === "hamlet") { stampHamlet(structure, seed, groundAt, put); return; }
   if (structure.kind === "delving") { stampDelving(structure, seed, biome, groundAt, put); return; }
   if (structure.kind === "court" || structure.kind === "spire") { stampGloam(structure, seed, groundAt, put); return; }
+  if (structure.kind === "barge") { stampBarge(structure, seed, groundAt, put); return; }
   const { x: ox, y: oy, z: oz, radius, kind } = structure;
   const at = (dx: number, dy: number, dz: number, id: number): void => put(ox + dx, oy + dy, oz + dz, id);
   const roll = (dx: number, dy: number, dz: number, salt: number): number => hash3(ox + dx, oy + dy, oz + dz, seed + salt);
@@ -488,6 +541,7 @@ const LOOT: Readonly<Record<StructureKind, readonly LootEntry[]>> = Object.freez
   stones: [["amber_shard", 0.9, 3, 6], ["gold_ingot", 0.6, 1, 3], ["glowstone", 0.5, 1, 2], ["diamond", 0.35, 1, 1], ["quill", 0.4, 1, 3]],
   plot: [],
   court: [["amber_shard", 0.9, 2, 5], ["glowpear", 0.8, 2, 5], ["drift_silk", 0.75, 2, 4], ["water_bucket", 0.6, 1, 1], ["starbloom", 0.6, 2, 4], ["wellstone", 0.5, 2, 6], ["lantern", 0.4, 1, 2], ["diamond", 0.25, 1, 2], ["driftwing", 0.2, 1, 1]],
+  barge: [["iron_ingot", 0.8, 2, 6], ["gold_ingot", 0.6, 1, 4], ["amber_shard", 0.6, 2, 5], ["string", 0.7, 2, 6], ["glowstone", 0.5, 1, 3], ["bucket", 0.45, 1, 1], ["angling_rod", 0.35, 1, 1], ["deepbreath_tonic", 0.5, 1, 2], ["diamond", 0.3, 1, 2], ["chart", 0.25, 1, 1]],
   spire: [["amber_shard", 0.8, 2, 4], ["gold_ingot", 0.65, 1, 4], ["glowstone", 0.55, 1, 3], ["drift_silk", 0.5, 1, 3], ["iron_ingot", 0.5, 2, 5], ["glowpear", 0.5, 1, 3], ["diamond", 0.35, 1, 2]],
   delving: [["track", 0.9, 8, 24], ["trundle", 0.6, 1, 1], ["coal", 0.9, 4, 12], ["torch", 0.8, 4, 12], ["iron_ingot", 0.6, 1, 4], ["bread", 0.6, 1, 3], ["amber_shard", 0.45, 1, 3], ["sporekeg", 0.4, 1, 2], ["lantern", 0.4, 1, 2], ["drive_track", 0.35, 2, 6], ["iron_pickaxe", 0.2, 1, 1]],
   hamlet: [["bread", 0.9, 2, 5], ["apple", 0.8, 2, 5], ["sungrain_seeds", 0.7, 3, 8], ["cooked_rib", 0.5, 1, 3], ["white_wool", 0.6, 2, 5], ["thatch", 0.6, 4, 10], ["lantern", 0.5, 1, 2], ["signpost", 0.4, 1, 3], ["shears", 0.35, 1, 1], ["riding_pad", 0.3, 1, 1], ["chime", 0.3, 1, 2], ["iron_ingot", 0.4, 1, 3], ["amber_shard", 0.4, 1, 3], ["mulch", 0.5, 2, 6]],

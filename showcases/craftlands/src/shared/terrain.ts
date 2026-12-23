@@ -3,7 +3,7 @@
  * (seed, x, z) so any runtime — browser or a future authoritative server — generates identical chunks.
  */
 import {
-  AIR, AMBER_ORE, BASALT, DUSKSTONE, GLOAM_TURF, GLOWBOUGH_LEAVES, GLOWBOUGH_LOG, STARBLOOM, WISPGRASS, RUSHES, RUSH_STALK, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
+  AIR, AMBER_ORE, BASALT, DUSKSTONE, GLOAM_TURF, GLOWBOUGH_LEAVES, GLOWBOUGH_LOG, STARBLOOM, WISPGRASS, RIBBONWEED, RUSHES, RUSH_STALK, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, EMBERCAP, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, PINE_LEAVES, PINE_LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
 } from "./blocks.js";
 import { fbm2, hash2, hash3, valueNoise3 } from "./noise.js";
 import { STRUCTURE_CELL, planStructure, stampStructure, structureCovers, structureLoot, type LootStack, type Structure, type StructureKind } from "./structures.js";
@@ -413,6 +413,13 @@ export class TerrainGenerator {
       if (height + 1 >= HEIGHT) continue;
       const top = blocks[chunkIndex(lx, height, lz)];
       const above = chunkIndex(lx, height + 1, lz);
+      // Ribbonweed: stands of it on the beds of seas and rivers, wherever the water is deep enough to close over it.
+      if (blocks[above] === WATER && height <= SEA_LEVEL - 3 && (top === SAND || top === GRAVEL || top === DIRT || top === CLAY)
+        && fbm2(x * 0.085, z * 0.085, this.seed + 61, 2) > 0.56 && hash2(x, z, this.seed + 62) < 0.28) {
+        const tall = Math.min(SEA_LEVEL - height - 1, 1 + Math.floor(hash2(x, z, this.seed + 63) * (biome === BIOME.river ? 2 : 6)));
+        for (let y = 1; y <= tall && blocks[chunkIndex(lx, height + y, lz)] === WATER; y += 1) blocks[chunkIndex(lx, height + y, lz)] = RIBBONWEED;
+        continue;
+      }
       if (blocks[above] !== AIR) continue;
       const roll = hash2(x, z, this.seed + 13);
       // Rushes: clumps on dry ground at the waterline, wherever a neighbouring column is under water.

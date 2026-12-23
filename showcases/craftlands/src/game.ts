@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { CHIME, CHUTE, CONTRARY, COOKFIRE, DAYSTAR, DAYSTAR_LIT, DUSKSTONE, GLOAM_TURF, GLOWSTONE, GLOWLAMP_LIT, STILLPOOL, WELLSTONE, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
+import { CHIME, CHUTE, CONTRARY, COOKFIRE, DAYSTAR, DAYSTAR_LIT, DUSKSTONE, GLOAM_TURF, GLOWSTONE, RIBBONWEED, GLOWLAMP_LIT, STILLPOOL, WELLSTONE, SHUNT, SHUNT_ARM, SHUNT_DIRECTIONS, WAKE_IDOL, chuteWay, shuntDirection } from "./shared/blocks.js";
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
@@ -59,7 +59,7 @@ const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
 });
 const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
-const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch", delving: "track", court: "wellstone", spire: "dusk_bricks" });
+const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch", delving: "track", court: "wellstone", spire: "dusk_bricks", barge: "planks" });
 
 export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string; icon?: string }>[] = Object.freeze([
   // In the order a new wayfarer is nudged through them; the HUD shows the first one still open as the next goal.
@@ -1616,7 +1616,7 @@ class Game implements CraftlandsGame {
     if (this.mode === "creative") { player.air = TUNING.maximumAir; return; }
     if (player.eyeInWater) {
       if (!this.effects.has("deepbreath")) player.air -= 1;
-      if (player.air <= 0) { player.air = 0; if (tick % 20 === 0) this.hurt(2, "drowning", 0); }
+      if (player.air <= 0) { player.air = 0; if (tick % 60 === 0) this.hurt(2, "drowning", 0); }
     } else player.air = Math.min(TUNING.maximumAir, player.air + 4);
     if (player.hunger >= 18 && player.health < TUNING.maximumHealth && tick - player.lastDamageTick > 60 && tick - player.regenTick >= (player.hunger >= 20 && player.saturation > 0 ? 30 : TUNING.regenIntervalTicks)) {
       player.regenTick = tick;
@@ -2106,7 +2106,8 @@ class Game implements CraftlandsGame {
 
   private breakBlock(x: number, y: number, z: number, definition: BlockDefinition, tool: { type: ToolType; tier: number }, tick: number): void {
     this.spill(x, y, z, definition.id, tick);
-    this.world.set(x, y, z, AIR);
+    // A plant that grew in water leaves its water behind.
+    this.world.set(x, y, z, definition.fluid === "water" && !definition.liquid ? WATER : AIR);
     if (LOGS.has(definition.id)) this.watchLeaves(x, y, z, tick);
     if (definition.shape === "door") { const other = definition.upper ? y - 1 : y + 1; if (this.world.definition(x, other, z).shape === "door") this.world.set(x, other, z, AIR); }
     this.stats.mined += 1;
@@ -2307,7 +2308,7 @@ class Game implements CraftlandsGame {
     }
     if (hit === null) return false;
     const definition = blockById(hit.id);
-    if (definition.fluid === null) return false;
+    if (definition.fluid === null || !definition.liquid) return false;
     this.swing = 1;
     this.world.set(hit.x, hit.y, hit.z, AIR);
     this.swapHeld(definition.fluid === "water" ? "water_bucket" : "lava_bucket");
@@ -2321,13 +2322,13 @@ class Game implements CraftlandsGame {
   /** A full bucket sets a source against the targeted face, washing away loose cover and small plants. */
   private pour(target: TargetSnapshot, fluid: Fluid): void {
     const into = this.world.definition(target.x, target.y, target.z);
-    const direct = into.replaceable || into.fluid !== null;
+    const direct = into.replaceable || into.liquid;
     const x = direct ? target.x : target.x + target.normal.x;
     const y = direct ? target.y : target.y + target.normal.y;
     const z = direct ? target.z : target.z + target.normal.z;
     const cell = this.world.definition(x, y, z);
     // Its own kind tops up to a source, a thin flow of the other kind is displaced, anything solid refuses.
-    if (!(cell.fluid === fluid || (cell.fluid !== null && cell.level > 0) || this.fluidCanEnter(x, y, z))) { this.emit("place-rejected", `${fluid}_bucket`); return; }
+    if (!((cell.liquid && (cell.fluid === fluid || cell.level > 0)) || this.fluidCanEnter(x, y, z))) { this.emit("place-rejected", `${fluid}_bucket`); return; }
     if (cell.fluid !== null) this.world.set(x, y, z, fluidId(fluid, 0)); else this.fluidEnter(x, y, z, fluidId(fluid, 0));
     this.dirtySinceSave = true;
     this.swapHeld("bucket");
@@ -2584,6 +2585,8 @@ class Game implements CraftlandsGame {
     else if (!existing.replaceable) return;
     const below = blockById(this.world.get(x, y - 1, z));
     const blocked = (): void => { this.emit("place-blocked", base.key); };
+    // Ribbonweed is planted in still water, on a bed or on more of itself, with water left over its head.
+    if (base.id === RIBBONWEED && (existing.id !== WATER || this.world.definition(x, y + 1, z).fluid !== "water" || !(isFullCube(below) || below.id === RIBBONWEED))) { blocked(); return; }
     if (!merging) switch (base.shape) {
       case "slab": {
         if ((base.amber !== null || base.rug) && !isFullCube(below)) { blocked(); return; }
@@ -2614,7 +2617,7 @@ class Game implements CraftlandsGame {
         break;
       }
       case "crop": if (below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
-      case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK))) { blocked(); return; } break;
+      case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK)) && !(definition.id === RIBBONWEED && below.id === RIBBONWEED)) { blocked(); return; } break;
       case "lantern": if (!below.solid) { blocked(); return; } break;
       case "track": if (!isFullCube(below)) { blocked(); return; } break;
       case "chute": {
@@ -3373,7 +3376,8 @@ class Game implements CraftlandsGame {
     const key = `${structure.cellX},${structure.cellZ}`;
     if (this.discovered.has(key)) return;
     const reach = structure.radius + 6;
-    if (Math.abs(position.x - structure.x - 0.5) > reach || Math.abs(position.z - structure.z - 0.5) > reach || Math.abs(position.y - structure.y) > 12) return;
+    // What lies on the sea bed is made out from a skiff overhead.
+    if (Math.abs(position.x - structure.x - 0.5) > reach || Math.abs(position.z - structure.z - 0.5) > reach || Math.abs(position.y - structure.y) > (structure.kind === "barge" ? 28 : 12)) return;
     this.discovered.add(key);
     this.waymarkTick = -1;
     this.dirtySinceSave = true;
@@ -3562,7 +3566,7 @@ class Game implements CraftlandsGame {
 
   /** Removes a block that lost its footing, leaving its item behind in survival. */
   private pop(x: number, y: number, z: number, definition: BlockDefinition, drop = true): void {
-    this.world.set(x, y, z, AIR);
+    this.world.set(x, y, z, definition.fluid === "water" && !definition.liquid ? WATER : AIR);
     if (drop && definition.drop !== null && this.mode === "survival") this.spawnItem(definition.drop.key, 1, 0, vec3(x + 0.5, y + 0.2, z + 0.5), 0, 0.3);
   }
 
@@ -3570,6 +3574,8 @@ class Game implements CraftlandsGame {
     const id = this.world.get(x, y, z);
     if (id === AIR) return;
     const definition = blockById(id);
+    // Ribbonweed wants something to root in (a bed, or more of itself) and water over its head.
+    if (id === RIBBONWEED && (!(isFullCube(this.world.definition(x, y - 1, z)) || this.world.get(x, y - 1, z) === RIBBONWEED) || this.world.definition(x, y + 1, z).fluid !== "water")) { this.pop(x, y, z, definition); return; }
     if (definition.fluid !== null) { this.scheduleFluid(x, y, z, definition.fluid); return; }
     const pointing = shuntDirection(id);
     if (pointing >= 0) {
