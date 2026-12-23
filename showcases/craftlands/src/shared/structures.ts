@@ -4,11 +4,11 @@
  * runtime stamps identical blocks and rolls identical caches.
  */
 import {
-  AIR, BED, CHEST, COBBLESTONE, COBBLESTONE_SLAB, COOKFIRE, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLOWSTONE, GRASS, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_SLAB, PLANKS, SAND, SANDSTONE, SANDSTONE_SLAB, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, TILLED_SOIL_WET, WAKE_IDOL, WATER, WOOL,
+  AIR, BED, CHEST, COBBLESTONE, COBBLESTONE_SLAB, COOKFIRE, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLASS_PANE, GLOWSTONE, GRASS, GRAVEL, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_GATE, OAK_SLAB, PLANKS, RUG, SAND, SANDSTONE, SANDSTONE_SLAB, SIGNPOST, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, THATCH_SLAB, THATCH_STAIRS, TILLED_SOIL_WET, WAKE_IDOL, WATER, WHETSTONE, WOOL,
 } from "./blocks.js";
 import { hash2, hash3 } from "./noise.js";
 
-export type StructureKind = "tower" | "camp" | "shrine" | "hut" | "stones" | "plot";
+export type StructureKind = "tower" | "camp" | "shrine" | "hut" | "stones" | "plot" | "hamlet";
 
 export interface Structure {
   readonly kind: StructureKind;
@@ -31,12 +31,31 @@ export const STRUCTURE_CELL = 72;
 const MARGIN = 8;
 
 const NAMES: Readonly<Record<StructureKind, string>> = Object.freeze({
-  tower: "Old Watchtower", camp: "Wayfarer Camp", shrine: "Dune Shrine", hut: "Trapper's Hut", stones: "Standing Stones", plot: "Overgrown Plot",
+  tower: "Old Watchtower", camp: "Wayfarer Camp", shrine: "Dune Shrine", hut: "Trapper's Hut", stones: "Standing Stones", plot: "Overgrown Plot", hamlet: "Hamlet",
 });
-const RADIUS: Readonly<Record<StructureKind, number>> = Object.freeze({ tower: 2, camp: 3, shrine: 3, hut: 3, stones: 4, plot: 3 });
+
+/** A hamlet is far the widest landmark: a well, three cottages, a field and a fire, all within this many blocks of the well. */
+const HAMLET_RADIUS = 9;
+/** How far the ground of a hamlet site may rise or fall from the well's level. */
+const HAMLET_ROLL = 4;
+/** Where a hamlet's signpost stands, relative to its well: beside the path at the southern edge. */
+export const HAMLET_SIGN: readonly [number, number] = Object.freeze([1, 8]) as readonly [number, number];
+const NAME_HEADS = ["Amber", "Dew", "Moss", "Rush", "Thorn", "Ember", "Fen", "Pip", "Wil", "Stone", "Loper", "Tuft"] as const;
+const NAME_TAILS = ["ford", "stead", "wick", "mere", "holt", "by", "field", "hollow", "well", "rest"] as const;
+
+/** Every hamlet has a name of its own, the same on every visit. */
+function hamletName(seed: number, x: number, z: number): string {
+  const head = NAME_HEADS[Math.floor(hash2(x, z, seed + 245) * NAME_HEADS.length)]!;
+  const tail = NAME_TAILS[Math.floor(hash2(x, z, seed + 247) * NAME_TAILS.length)]!;
+  return `${head}${tail}`;
+}
+const RADIUS: Readonly<Record<StructureKind, number>> = Object.freeze({ tower: 2, camp: 3, shrine: 3, hut: 3, stones: 4, plot: 3, hamlet: 9 });
 const CHEST_OFFSET: Readonly<Record<StructureKind, readonly [number, number, number] | null>> = Object.freeze({
-  tower: [-1, 1, -1], camp: [2, 1, -2], shrine: [0, 2, 0], hut: [1, 1, -1], stones: [0, -1, 0], plot: null,
+  tower: [-1, 1, -1], camp: [2, 1, -2], shrine: [0, 2, 0], hut: [1, 1, -1], stones: [0, -1, 0], plot: null, hamlet: [-6, 1, -6],
 });
+
+/** The share of landmark cells that look for a hamlet site before anything else. */
+const HAMLET_CHANCE = 0.6;
 
 /** Biome ids as terrain.ts numbers them; kept local so this module stays free of a circular import. */
 const OCEAN = 0, BEACH = 1, PLAINS = 2, FOREST = 3, BIRCH = 4, DESERT = 5, SNOWY = 6, MOUNTAINS = 7, RIVER = 8;
@@ -59,6 +78,26 @@ function kindFor(biome: number, roll: number): StructureKind | null {
  */
 export function planStructure(seed: number, cellX: number, cellZ: number, column: (x: number, z: number) => Readonly<{ height: number; biome: number }>, seaLevel: number, maximumHeight: number): Structure | null {
   if (hash2(cellX, cellZ, seed + 201) > 0.85) return null;
+  // Some cells try first for a hamlet, which wants a wide stretch of nearly level green country and seldom finds it.
+  if (hash2(cellX, cellZ, seed + 241) < HAMLET_CHANCE) {
+    const edge = HAMLET_RADIUS + 2;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const x = cellX * STRUCTURE_CELL + edge + Math.floor(hash3(cellX, attempt, cellZ, seed + 243) * (STRUCTURE_CELL - edge * 2));
+      const z = cellZ * STRUCTURE_CELL + edge + Math.floor(hash3(cellX, attempt, cellZ, seed + 249) * (STRUCTURE_CELL - edge * 2));
+      const centre = column(x, z);
+      if ((centre.biome !== PLAINS && centre.biome !== BIRCH && centre.biome !== FOREST) || centre.height <= seaLevel + 1 || centre.height + 12 >= maximumHeight) continue;
+      let level = true;
+      // Sampled every other column: the ground may roll gently, since each building is seated on its own level.
+      for (let dz = -HAMLET_RADIUS - 1; dz <= HAMLET_RADIUS + 1 && level; dz += 2) for (let dx = -HAMLET_RADIUS - 1; dx <= HAMLET_RADIUS + 1; dx += 2) {
+        const other = column(x + dx, z + dz);
+        if (Math.abs(other.height - centre.height) > HAMLET_ROLL || other.biome === OCEAN || other.biome === RIVER || other.biome === BEACH) { level = false; break; }
+      }
+      if (!level) continue;
+      // The chest stands on the floor of the north-west cottage, which is seated at the height of its own middle.
+      const offset = CHEST_OFFSET.hamlet!;
+      return Object.freeze({ kind: "hamlet" as const, name: hamletName(seed, x, z), x, y: centre.height, z, radius: HAMLET_RADIUS, cellX, cellZ, chest: Object.freeze({ x: x + offset[0], y: column(x - 5, z - 5).height + offset[1], z: z + offset[2] }) });
+    }
+  }
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const x = cellX * STRUCTURE_CELL + MARGIN + Math.floor(hash3(cellX, attempt, cellZ, seed + 203) * (STRUCTURE_CELL - MARGIN * 2));
     const z = cellZ * STRUCTURE_CELL + MARGIN + Math.floor(hash3(cellX, attempt, cellZ, seed + 205) * (STRUCTURE_CELL - MARGIN * 2));
@@ -90,6 +129,7 @@ type Put = (x: number, y: number, z: number, id: number) => void;
  * natural surface height of a column, used to seat the footprint on uneven ground.
  */
 export function stampStructure(structure: Structure, seed: number, biome: number, groundAt: (x: number, z: number) => number, put: Put): void {
+  if (structure.kind === "hamlet") { stampHamlet(structure, seed, groundAt, put); return; }
   const { x: ox, y: oy, z: oz, radius, kind } = structure;
   const at = (dx: number, dy: number, dz: number, id: number): void => put(ox + dx, oy + dy, oz + dz, id);
   const roll = (dx: number, dy: number, dz: number, salt: number): number => hash3(ox + dx, oy + dy, oz + dz, seed + salt);
@@ -183,6 +223,98 @@ export function stampStructure(structure: Structure, seed: number, biome: number
   }
 }
 
+/**
+ * A hamlet follows the lie of the land instead of flattening it: each building levels only its own patch at the
+ * height of its middle, the ground a step outside eases toward it, and the gravel ways run over whatever lies between.
+ */
+function stampHamlet(structure: Structure, seed: number, groundAt: (x: number, z: number) => number, put: Put): void {
+  const { x: ox, z: oz, radius } = structure;
+  const roll = (dx: number, dz: number, salt: number): number => hash3(ox + dx, salt, oz + dz, seed + 251);
+  /** Surface heights after seating, by column; a column not listed keeps its natural height. */
+  const surface = new Map<string, number>();
+  const seated = new Set<string>();
+  const top = (dx: number, dz: number): number => surface.get(`${dx},${dz}`) ?? groundAt(ox + dx, oz + dz);
+  const set = (dx: number, y: number, dz: number, id: number): void => put(ox + dx, y, oz + dz, id);
+  const reshape = (dx: number, dz: number, target: number): void => {
+    const ground = top(dx, dz);
+    for (let y = ground + 1; y <= target; y += 1) set(dx, y, dz, y === target ? GRASS : DIRT);
+    if (ground > target) { set(dx, target, dz, GRASS); for (let y = target + 1; y <= ground + 1; y += 1) set(dx, y, dz, AIR); }
+    else set(dx, target + 1, dz, AIR);
+    surface.set(`${dx},${dz}`, target);
+  };
+  /** Levels the square of ground within `half` of (cx, cz) at the height of its middle and eases the ring outside it; returns that height. */
+  const seat = (cx: number, cz: number, half: number): number => {
+    const level = groundAt(ox + cx, oz + cz);
+    for (let dz = -half - 1; dz <= half + 1; dz += 1) for (let dx = -half - 1; dx <= half + 1; dx += 1) {
+      const key = `${cx + dx},${cz + dz}`;
+      if (Math.abs(dx) <= half && Math.abs(dz) <= half) { reshape(cx + dx, cz + dz, level); seated.add(key); }
+      else if (!seated.has(key)) reshape(cx + dx, cz + dz, Math.max(level - 1, Math.min(level + 1, top(cx + dx, cz + dz))));
+    }
+    return level;
+  };
+  const pave = (dx: number, dz: number): void => { const y = top(dx, dz); set(dx, y, dz, roll(dx, dz, 1) < 0.25 ? COBBLESTONE : GRAVEL); set(dx, y + 1, dz, AIR); };
+  const post = (dx: number, dz: number): void => { const y = top(dx, dz); set(dx, y + 1, dz, OAK_FENCE); set(dx, y + 2, dz, OAK_FENCE); set(dx, y + 3, dz, LANTERN); };
+
+  // Three cottages, each five by five under a pitched thatch roof, with its door toward the east-west way.
+  const cottage = (cx: number, cz: number, doorSouth: boolean): number => {
+    const level = seat(cx, cz, 3);
+    for (let dz = -2; dz <= 2; dz += 1) for (let dx = -2; dx <= 2; dx += 1) {
+      const corner = Math.abs(dx) === 2 && Math.abs(dz) === 2;
+      const wall = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+      set(cx + dx, level, cz + dz, PLANKS);
+      // A footing of cobbles under the walls, in case the ground falls away beside them.
+      if (wall) set(cx + dx, level - 1, cz + dz, COBBLESTONE);
+      for (let dy = 1; dy <= 3; dy += 1) set(cx + dx, level + dy, cz + dz, corner ? LOG : wall ? PLANKS : AIR);
+      for (let dy = 4; dy <= 6; dy += 1) set(cx + dx, level + dy, cz + dz, AIR);
+    }
+    const front = doorSouth ? 2 : -2;
+    set(cx, level + 1, cz + front, OAK_DOOR + (doorSouth ? 0 : 2)); set(cx, level + 2, cz + front, OAK_DOOR + (doorSouth ? 0 : 2) + 8);
+    set(cx - 2, level + 2, cz, GLASS_PANE); set(cx + 2, level + 2, cz, GLASS_PANE); set(cx, level + 2, cz - front, GLASS_PANE);
+    // The roof's ridge runs east and west; stairs climb to it from both eaves, and planks fill the gables.
+    for (let dx = -3; dx <= 3; dx += 1) {
+      for (let rise = 0; rise < 3; rise += 1) { set(cx + dx, level + 3 + rise, cz - 3 + rise, THATCH_STAIRS + 2); set(cx + dx, level + 3 + rise, cz + 3 - rise, THATCH_STAIRS); }
+      set(cx + dx, level + 6, cz, THATCH_SLAB);
+    }
+    for (const gable of [-2, 2]) { for (let dz = -1; dz <= 1; dz += 1) set(cx + gable, level + 4, cz + dz, PLANKS); set(cx + gable, level + 5, cz, PLANKS); }
+    return level;
+  };
+  // Inside: a bed each; the first keeps the hamlet's chest, the second a furnace and workbench, the third a whetstone.
+  const first = cottage(-5, -5, true);
+  set(-6, first + 1, -6, CHEST); set(-4, first + 1, -6, BED); set(-5, first + 1, -5, RUG + 1); set(-6, first + 1, -4, LANTERN);
+  const second = cottage(5, -5, true);
+  set(4, second + 1, -6, FURNACE); set(5, second + 1, -6, CRAFTING_TABLE); set(6, second + 1, -6, BED); set(5, second + 1, -5, RUG + 6); set(4, second + 1, -4, LANTERN);
+  const third = cottage(-5, 5, false);
+  set(-6, third + 1, 6, BED); set(-4, third + 1, 6, WHETSTONE); set(-5, third + 1, 5, RUG + 4); set(-4, third + 1, 4, LANTERN);
+
+  // The field: sungrain round a water hole, fenced, with a gate toward the well.
+  const field = seat(5, 5, 2);
+  for (let dz = 3; dz <= 7; dz += 1) for (let dx = 3; dx <= 7; dx += 1) {
+    const rim = dx === 3 || dx === 7 || dz === 3 || dz === 7;
+    if (rim) { set(dx, field + 1, dz, dx === 5 && dz === 3 ? OAK_GATE : OAK_FENCE); continue; }
+    if (dx === 5 && dz === 5) { set(dx, field, dz, WATER); continue; }
+    set(dx, field, dz, TILLED_SOIL_WET);
+    set(dx, field + 1, dz, SUNGRAIN + Math.min(3, 1 + Math.floor(roll(dx, dz, 2) * 3)));
+  }
+
+  // The well: a stone ring round two blocks of water, under a little thatch roof on four posts.
+  const well = seat(0, 0, 1);
+  for (let dz = -1; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) {
+    if (dx === 0 && dz === 0) { set(0, well, 0, WATER); set(0, well - 1, 0, WATER); set(0, well - 2, 0, COBBLESTONE); continue; }
+    set(dx, well - 1, dz, COBBLESTONE); set(dx, well, dz, COBBLESTONE); set(dx, well + 1, dz, roll(dx, dz, 3) < 0.4 ? MOSSY_COBBLESTONE : COBBLESTONE);
+    if (dx !== 0 && dz !== 0) { set(dx, well + 2, dz, OAK_FENCE); set(dx, well + 3, dz, OAK_FENCE); }
+  }
+  for (let dz = -1; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) set(dx, well + 4, dz, THATCH_SLAB);
+
+  // Two gravel ways cross at the well and run out to the edges, with a spur to each door and to the gate.
+  for (let d = -radius; d <= radius; d += 1) if (Math.abs(d) > 1) { pave(d, 0); pave(0, d); }
+  for (const [x, from, to] of [[-5, -2, -1], [5, -2, -1], [-5, 1, 2], [5, 1, 2]] as const) for (let z = from; z <= to; z += 1) pave(x, z);
+
+  // A cookfire with two seats, lantern posts by the ways, and a signpost at the southern end.
+  { const y = top(2, 2); set(2, y, 2, COBBLESTONE); set(2, y + 1, 2, COOKFIRE); set(1, top(1, 2) + 1, 2, COBBLESTONE_SLAB); set(2, top(2, 1) + 1, 1, COBBLESTONE_SLAB); }
+  for (const [dx, dz] of [[1, -8], [-1, 7], [8, 1], [-8, -1]] as const) post(dx, dz);
+  set(HAMLET_SIGN[0], top(HAMLET_SIGN[0], HAMLET_SIGN[1]) + 1, HAMLET_SIGN[1], SIGNPOST);
+}
+
 /** True for columns a tree must keep clear of. */
 export function structureCovers(structure: Structure, x: number, z: number, margin = 4): boolean {
   return Math.abs(x - structure.x) <= structure.radius + margin && Math.abs(z - structure.z) <= structure.radius + margin;
@@ -196,6 +328,7 @@ const LOOT: Readonly<Record<StructureKind, readonly LootEntry[]>> = Object.freez
   hut: [["coal", 0.85, 3, 8], ["cooked_haunch", 0.6, 1, 3], ["hide", 0.6, 2, 4], ["iron_ingot", 0.45, 1, 3], ["lantern", 0.4, 1, 2], ["string", 0.5, 2, 4], ["feather", 0.5, 2, 5], ["iron_axe", 0.15, 1, 1], ["apple", 0.5, 1, 3]],
   stones: [["amber_shard", 0.9, 3, 6], ["gold_ingot", 0.6, 1, 3], ["glowstone", 0.5, 1, 2], ["diamond", 0.35, 1, 1], ["quill", 0.4, 1, 3]],
   plot: [],
+  hamlet: [["bread", 0.9, 2, 5], ["apple", 0.8, 2, 5], ["sungrain_seeds", 0.7, 3, 8], ["cooked_rib", 0.5, 1, 3], ["white_wool", 0.6, 2, 5], ["thatch", 0.6, 4, 10], ["lantern", 0.5, 1, 2], ["signpost", 0.4, 1, 3], ["shears", 0.35, 1, 1], ["riding_pad", 0.3, 1, 1], ["chime", 0.3, 1, 2], ["iron_ingot", 0.4, 1, 3], ["amber_shard", 0.4, 1, 3], ["mulch", 0.5, 2, 6]],
 });
 
 /** The cache a landmark's chest holds the first time it is opened: 27 slots, mostly empty. */

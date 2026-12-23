@@ -2437,3 +2437,66 @@ test("Craftlands chimes: a chime steps up its scale when used, rings when knocke
   expect(wired.again).toBe(2);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands hamlets: a named hamlet keeps a well, three thatched cottages, a field and a fire, and two peddlers come out to meet the wayfarer", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // The nearest hamlet on the default seed, found the same way every time.
+  const built = await page.evaluate(() => {
+    const hamlet = game().nearestLandmark("hamlet")!;
+    game().loadScenario("hamlet"); game().advance(0.3);
+    const { x, y, z } = hamlet;
+    // Anything that stands on the lie of the land is looked for up and down its column.
+    const inColumn = (dx: number, dz: number, wanted: (key: string) => boolean): string | null => { for (let dy = -6; dy <= 8; dy += 1) { const key = game().blockAt(x + dx, y + dy, z + dz); if (wanted(key)) return key; } return null; };
+    const floor = hamlet.chest!.y - 1;
+    return {
+      hamlet: { kind: hamlet.kind, name: hamlet.name, radius: hamlet.radius, x, z },
+      well: [game().blockAt(x, y, z), game().blockAt(x, y - 1, z), game().blockAt(x, y + 4, z), game().blockAt(x + 1, y + 2, z + 1)],
+      cottage: { floor: game().blockAt(x - 5, floor, z - 5), door: game().blockAt(x - 5, floor + 1, z - 3), top: game().blockAt(x - 5, floor + 2, z - 3), corner: game().blockAt(x - 7, floor + 2, z - 7), pane: game().blockAt(x - 7, floor + 2, z - 5), eave: game().blockAt(x - 5, floor + 3, z - 8), ridge: game().blockAt(x - 5, floor + 6, z - 5), chest: game().blockAt(hamlet.chest!.x, hamlet.chest!.y, hamlet.chest!.z), bed: game().blockAt(x - 4, floor + 1, z - 6) },
+      others: [inColumn(5, -3, (key) => key.startsWith("oak_door")), inColumn(-5, 3, (key) => key.startsWith("oak_door")), inColumn(4, -6, (key) => key === "furnace"), inColumn(-4, 6, (key) => key === "whetstone")],
+      field: [inColumn(4, 4, (key) => key.startsWith("sungrain")) !== null, inColumn(5, 5, (key) => key === "water"), inColumn(5, 3, (key) => key.startsWith("oak_gate")), inColumn(3, 3, (key) => key === "oak_fence")],
+      yard: [inColumn(2, 2, (key) => key === "cookfire"), inColumn(1, 8, (key) => key === "signpost"), inColumn(8, 1, (key) => key === "lantern"), inColumn(0, 5, (key) => key === "gravel" || key === "cobblestone") !== null],
+    };
+  });
+  expect(built.hamlet).toEqual({ kind: "hamlet", name: "Stoneby", radius: 9, x: -314, z: -57 });
+  expect(built.well).toEqual(["water", "water", "thatch_slab", "oak_fence"]);
+  expect(built.cottage).toEqual({ floor: "planks", door: "oak_door", top: "oak_door_north_upper", corner: "oak_log", pane: "glass_pane", eave: "thatch_stairs_south", ridge: "thatch_slab", chest: "chest", bed: "bed" });
+  expect(built.others).toEqual(["oak_door", "oak_door_south", "furnace", "whetstone"]);
+  expect(built.field).toEqual([true, "water", "oak_gate", "oak_fence"]);
+  expect(built.yard).toEqual(["cookfire", "signpost", "lantern", true]);
+
+  // Coming up to it: it is named on the ribbon, two peddlers take their posts, its signpost bids welcome, and its chest holds a cache.
+  const met = await page.evaluate(() => {
+    const hamlet = game().nearestLandmark("hamlet")!;
+    game().advance(1.5);
+    const snapshot = game().snapshot();
+    const peddlers = snapshot.mobs.filter((mob) => mob.kind === "peddler");
+    game().command(`/tp ${hamlet.chest!.x + 1.5} ${hamlet.chest!.y} ${hamlet.chest!.z + 2.5}`); game().advance(0.2);
+    const at = game().snapshot().player.position;
+    const dx = hamlet.chest!.x + 0.5 - at.x; const dz = hamlet.chest!.z + 0.5 - at.z;
+    game().setLook(Math.atan2(-dx, -dz), Math.atan2(hamlet.chest!.y + 0.5 - (at.y + 1.62), Math.hypot(dx, dz))); game().advance(0.2);
+    const target = game().snapshot().target?.blockKey;
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.2);
+    return {
+      marks: snapshot.waymarks.map((mark) => mark.name), peddlers: peddlers.length,
+      apart: peddlers.length === 2 ? Math.hypot(peddlers[0]!.position.x - peddlers[1]!.position.x, peddlers[0]!.position.z - peddlers[1]!.position.z) > 1 : false,
+      signs: snapshot.signs.map((sign) => sign.lines), milestone: snapshot.milestones.includes("hamlet"),
+      target, screen: game().snapshot().screen, cache: game().events().filter((event) => event.kind === "cache-opened").map((event) => event.subject),
+    };
+  });
+  expect(met.marks).toContain("Stoneby");
+  expect(met.peddlers).toBe(2);
+  expect(met.apart).toBe(true);
+  expect(met.signs).toEqual([["Welcome to", "Stoneby"]]);
+  expect(met.milestone).toBe(true);
+  expect(met.target).toBe("chest");
+  expect(met.screen).toBe("chest");
+  expect(met.cache).toEqual(["hamlet"]);
+  expect(pageErrors).toEqual([]);
+});

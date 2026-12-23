@@ -40,6 +40,7 @@ import {
 import { BIOME, BIOME_NAMES, CHUNK, HEIGHT, SEA_LEVEL, stampTree, treeKindFor } from "./shared/terrain.js";
 import { World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
+import { HAMLET_SIGN } from "./shared/structures.js";
 
 const MAX_STEPS = 1_200;
 const ACTIONS: readonly Action[] = Object.freeze([
@@ -57,7 +58,7 @@ const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
 });
 const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
-const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain" });
+const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch" });
 
 export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string; icon?: string }>[] = Object.freeze([
   // In the order a new wayfarer is nudged through them; the HUD shows the first one still open as the next goal.
@@ -84,6 +85,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "stonefall", title: "Stonefall", description: "Bring a stonewake down and take its heart", item: "wakeheart" },
   { id: "tonic", title: "First Draught", description: "Mix a tonic in a bowl and drink it", item: "*tonic", icon: "fleetfoot_tonic" },
   { id: "sign", title: "Wayside Words", description: "Plant a signpost and write on it", item: "*sign", icon: "signpost" },
+  { id: "hamlet", title: "Among Friends", description: "Find a hamlet", item: "*hamlet", icon: "thatch" },
   { id: "chime", title: "First Notes", description: "Set a chime ringing", item: "*chime", icon: "chime" },
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
@@ -2747,6 +2749,18 @@ class Game implements CraftlandsGame {
     this.toastQueue.push(Object.freeze({ title: structure.name, description: "", item: LANDMARK_ICON[structure.kind], label: "Discovered" }));
     if (this.mode === "survival") this.addXp(6);
     if (structure.kind === "camp" || structure.kind === "hut") this.postPeddler(structure);
+    if (structure.kind === "hamlet") {
+      // Two peddlers keep the hamlet, and its signpost bids the wayfarer welcome by name.
+      this.postPeddler(structure, 2); this.postPeddler(structure, 5);
+      // The post stands on whatever the ground does there, so look for it up and down its column.
+      const sx = structure.x + HAMLET_SIGN[0]; const sz = structure.z + HAMLET_SIGN[1];
+      for (let sy = structure.y - 5; sy <= structure.y + 6; sy += 1) {
+        if (this.world.definition(sx, sy, sz).shape !== "sign") continue;
+        if (!this.signs.has(`${sx},${sy},${sz}`)) this.signs.set(`${sx},${sy},${sz}`, { x: sx, y: sy, z: sz, lines: tidySignText(`Welcome to\n${structure.name}`) });
+        break;
+      }
+      this.pendingObtained.add("*hamlet");
+    }
     this.emit("discovered", structure.kind);
   }
 
@@ -3078,8 +3092,8 @@ class Game implements CraftlandsGame {
   }
 
   /** Sets a peddler down beside a newly found camp or hut, where they stay. */
-  private postPeddler(structure: Structure): void {
-    for (let ring = 2; ring <= structure.radius + 3; ring += 1) for (let step = 0; step < 8; step += 1) {
+  private postPeddler(structure: Structure, nearest = 2): void {
+    for (let ring = nearest; ring <= structure.radius + 3; ring += 1) for (let step = 0; step < 8; step += 1) {
       const angle = (step / 8) * Math.PI * 2 + ring;
       const x = Math.floor(structure.x + 0.5 + Math.cos(angle) * ring);
       const z = Math.floor(structure.z + 0.5 + Math.sin(angle) * ring);
@@ -3675,9 +3689,9 @@ class Game implements CraftlandsGame {
         this.give("bucket", 1); this.give("water_bucket", 1); this.give("lava_bucket", 1);
         break;
       }
-      case "landmark": case "tower": case "camp": case "shrine": case "hut": case "stones": case "plot": {
+      case "landmark": case "tower": case "camp": case "shrine": case "hut": case "stones": case "plot": case "hamlet": {
         // Stand a few steps north of the nearest landmark (of that kind), looking at it.
-        const structure = id === "landmark" ? this.world.nearestStructure(this.spawn.x, this.spawn.z, 3) : this.world.nearestStructure(this.spawn.x, this.spawn.z, 8, id);
+        const structure = id === "landmark" ? this.world.nearestStructure(this.spawn.x, this.spawn.z, 3) : this.world.nearestStructure(this.spawn.x, this.spawn.z, id === "hamlet" ? 24 : 8, id);
         if (structure === null) { player.position = this.spawn; break; }
         const x = structure.x;
         this.loadChunksAround(vec3(x + 0.5, structure.y, structure.z + 0.5), this.simulationDistance, Number.POSITIVE_INFINITY);

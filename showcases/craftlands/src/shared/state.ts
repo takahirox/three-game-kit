@@ -11,7 +11,7 @@ export type Action =
   | "select-1" | "select-2" | "select-3" | "select-4" | "select-5" | "select-6" | "select-7" | "select-8" | "select-9"
   | "next-slot" | "previous-slot" | "drop" | "inventory" | "escape" | "start" | "continue" | "respawn" | "save" | "quit" | "toggle-perspective" | "toggle-debug" | "toggle-hud" | "chat" | "fly-toggle";
 export type WeatherKind = "clear" | "rain";
-export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs" | "homestead" | "basin" | "landmark" | "tower" | "camp" | "shrine" | "hut" | "stones" | "plot";
+export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs" | "homestead" | "basin" | "landmark" | "tower" | "camp" | "shrine" | "hut" | "hamlet" | "stones" | "plot";
 
 export interface HeldInput { readonly attack: boolean; readonly use: boolean; readonly sprint: boolean; readonly sneak: boolean; readonly jump: boolean; }
 export interface MoveInput { readonly x: number; readonly z: number; }
