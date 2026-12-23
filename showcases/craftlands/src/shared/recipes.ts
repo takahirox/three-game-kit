@@ -23,6 +23,7 @@ export type Recipe = ShapedRecipe | ShapelessRecipe;
 export const LOGS = ["oak_log", "birch_log", "pine_log"] as const;
 const P = ["planks"] as const;
 const S = ["stick"] as const;
+const GREENS = ["sungrain_seeds", "rushes", "dandelion", "poppy", "sapling", "dewberries", "dead_bush"] as const;
 const C = ["cobblestone"] as const;
 const I = ["iron_ingot"] as const;
 const D = ["diamond"] as const;
@@ -87,6 +88,8 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "skiff", count: 1 }, ["P P", "PPP"], { P: ["planks"] }),
   shaped({ key: "bowl", count: 4 }, ["P P", " P "], { P: ["planks"] }),
   shapeless({ key: "ember_stew", count: 1 }, [["bowl"], ["embercap"], ["embercap"]]),
+  // Mulch: any three bits of greenery, rotted down.
+  shapeless({ key: "mulch", count: 2 }, [GREENS, GREENS, GREENS]),
   // Tonics: a bowl and the two things that give each its virtue.
   ...TONICS.map((tonic) => shapeless({ key: tonic.key, count: 1 }, [["bowl"], ...tonic.ingredients.map((ingredient) => [ingredient])])),
   shaped({ key: "basalt_bricks", count: 4 }, ["BB", "BB"], { B: ["basalt"] }),

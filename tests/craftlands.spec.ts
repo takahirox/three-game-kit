@@ -11,6 +11,8 @@ declare global {
   function read(): Record<string, string>;
   function use(): void;
   // The tonic test's helpers.
+  // The forestry test's helper.
+  function crown(): number;
   function drink(key: string): void;
   function walk(): number;
   function fall(): number;
@@ -209,13 +211,14 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(bitten.events).toContain("mob-attack");
   await page.evaluate(() => { game().give("diamond_sword", 1); const slot = game().snapshot().inventory.findIndex((x) => x?.key === "diamond_sword"); game().press(`select-${slot + 1}` as never); game().setMode("creative"); game().advance(0.05); });
   await page.evaluate(() => {
-    for (let swing = 0; swing < 12; swing += 1) {
-      const s = game().snapshot();
-      const gloomkin = s.mobs.find((mob) => mob.kind === "gloomkin" && mob.deadTicks === 0);
+    // The gloomkin that bit is the one to fell. A blow knocks it back and, with the wayfarer now beyond harm, it loses
+    // interest and wanders, so each swing comes from just above it, straight down: nothing stands between.
+    const prey = [...game().snapshot().mobs].filter((mob) => mob.kind === "gloomkin" && mob.deadTicks === 0).sort((a, b) => a.health - b.health || Math.hypot(a.position.x - game().snapshot().player.position.x, a.position.z - game().snapshot().player.position.z) - Math.hypot(b.position.x - game().snapshot().player.position.x, b.position.z - game().snapshot().player.position.z))[0]!.id;
+    for (let swing = 0; swing < 16; swing += 1) {
+      const gloomkin = game().snapshot().mobs.find((mob) => mob.id === prey && mob.deadTicks === 0);
       if (gloomkin === undefined) break;
-      const eye = { x: s.player.position.x, y: s.player.position.y + s.player.eyeHeight, z: s.player.position.z };
-      const dx = gloomkin.position.x - eye.x; const dy = gloomkin.position.y + 1 - eye.y; const dz = gloomkin.position.z - eye.z;
-      game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+      game().command(`/tp ${gloomkin.position.x} ${gloomkin.position.y + 2.4} ${gloomkin.position.z}`);
+      game().setLook(0, -1.55);
       game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(0.6);
     }
   });
@@ -1183,6 +1186,104 @@ test("Craftlands signposts: a planted board asks for its words, shows them, keep
   await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
   await page.click('.title [data-hud-action="continue"]');
   expect(await page.evaluate(() => { game().advance(0.2); return game().snapshot().signs.map((sign) => sign.lines); })).toEqual([["Mind", "the", "stonewake", "!"]]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands forestry: a felled trunk sheds its leaves, and mulch brings on turf, crops, bushes and saplings", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__!, use: () => { const handle = window.__CRAFTLANDS__!; handle.setHeld({ use: true }); handle.advance(0.1); handle.setHeld({ use: false }); handle.advance(0.1); } }); });
+  await page.click('[data-hud-action="start"]');
+
+  // A tree raised on the basin floor: a trunk of four logs under a crown of leaves, with one leaf block far off on its own.
+  const raised = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    const set = (x: number, y: number, z: number, key: string) => game().command(`/setblock ${x} ${y} ${z} ${key}`);
+    for (let y = 66; y < 70; y += 1) set(44, y, -172, "oak_log");
+    for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) for (let y = 69; y <= 70; y += 1) if (!(dx === 0 && dz === 0 && y === 69)) set(44 + dx, y, -172 + dz, "oak_leaves");
+    set(44, 71, -172, "oak_leaves");
+    set(36, 66, -172, "oak_leaves");
+    game().advance(8);
+    const crown = () => { let leaves = 0; for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) for (let y = 69; y <= 71; y += 1) if (game().blockAt(44 + dx, y, -172 + dz) === "oak_leaves") leaves += 1; return leaves; };
+    Object.assign(window, { crown });
+    return { leaves: crown(), fell: game().events().filter((event) => event.kind === "leaf-fell").length };
+  });
+  // Standing leaves stay put while the trunk stands.
+  expect(raised).toEqual({ leaves: 50, fell: 0 });
+
+  // Take the foot of the trunk: the crown still hangs from the logs above. Take the rest: every leaf withers, and some leave fruit or a sapling.
+  const undercut = await page.evaluate(() => { game().command("/setblock 44 66 -172 air"); game().advance(5); return { leaves: crown(), fell: game().events().filter((event) => event.kind === "leaf-fell").length }; });
+  expect(undercut).toEqual({ leaves: 50, fell: 0 });
+  const felled = await page.evaluate(() => {
+    for (let y = 67; y < 70; y += 1) game().command(`/setblock 44 ${y} -172 air`);
+    game().advance(1);
+    const partway = crown();
+    game().advance(6);
+    const drops = game().snapshot().items.map((item) => item.key);
+    return { partway, leaves: crown(), fell: game().events().filter((event) => event.kind === "leaf-fell").length, drops: [...new Set(drops)].sort(), lone: game().blockAt(36, 66, -172) };
+  });
+  expect(felled.partway).toBeGreaterThan(0);
+  expect(felled.partway).toBeLessThan(50);
+  expect(felled.leaves).toBe(0);
+  expect(felled.fell).toBe(50);
+  expect(felled.drops.length).toBeGreaterThan(0);
+  for (const key of felled.drops) expect(["apple", "sapling"]).toContain(key);
+  // Leaves nowhere near the felled trunk are never looked at.
+  expect(felled.lone).toBe("oak_leaves");
+
+  // Three bits of greenery rot down to two handfuls of mulch.
+  const rotted = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return [matchRecipe(["rushes", "poppy", "sungrain_seeds", null], 2)?.result ?? null, matchRecipe(["rushes", "rushes", null, null], 2)?.result ?? null];
+  });
+  expect(rotted).toEqual([{ key: "mulch", count: 2 }, null]);
+
+  // Mulch on bare turf brings up grass; on a young crop it brings it on; on a green bush it ripens the berries.
+  const spread = await page.evaluate(() => {
+    const set = (x: number, y: number, z: number, key: string) => game().command(`/setblock ${x} ${y} ${z} ${key}`);
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) set(40 + dx, 65, -170 + dz, "grass_block");
+    game().give("mulch", 8); game().advance(0.1);
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "mulch") + 1}` as never); game().setLook(0, -0.6); game().advance(0.1);
+    const prompt = game().snapshot().prompt?.text;
+    use();
+    let sprouted = 0;
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) if (game().blockAt(40 + dx, 66, -170 + dz) !== "air") sprouted += 1;
+    const afterTurf = game().inspectInventory()!["mulch"];
+    // A crop on tilled soil, then a bush, each set where the crosshair rests.
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) set(40 + dx, 66, -170 + dz, "air");
+    set(40, 65, -170, "tilled_soil"); set(40, 66, -170, "sungrain_crop"); game().advance(0.1);
+    use();
+    const crop = game().blockAt(40, 66, -170);
+    set(40, 65, -170, "grass_block"); set(40, 66, -170, "dewberry_bush"); game().advance(0.1);
+    use();
+    const bush = game().blockAt(40, 66, -170);
+    // Stone takes no mulch, and none is spent on it.
+    set(40, 66, -170, "air"); set(40, 65, -170, "stone"); game().advance(0.1);
+    const before = game().inspectInventory()!["mulch"];
+    use();
+    return { prompt, sprouted, afterTurf, crop, bush, wasted: before - (game().inspectInventory()!["mulch"] ?? 0), left: game().inspectInventory()!["mulch"], centre: game().blockAt(40, 66, -170) };
+  });
+  expect(spread.prompt).toBe("Spread mulch");
+  expect(spread.sprouted).toBeGreaterThanOrEqual(3);
+  expect(spread.afterTurf).toBe(7);
+  expect(["sungrain_crop_1", "sungrain_crop_2"]).toContain(spread.crop);
+  expect(spread.bush).toBe("dewberry_bush_ripe");
+  expect(spread.wasted).toBe(0);
+  expect(spread.left).toBe(5);
+
+  // A mulched sapling shoots up into a tree before long.
+  const grown = await page.evaluate(() => {
+    game().command("/setblock 40 65 -170 grass_block"); game().command("/setblock 40 66 -170 sapling"); game().give("mulch", 20); game().advance(0.1);
+    let spent = 0;
+    while (game().blockAt(40, 66, -170) === "sapling" && spent < 20) { use(); spent += 1; }
+    return { spent, trunk: game().blockAt(40, 66, -170), above: game().blockAt(40, 68, -170) };
+  });
+  expect(grown.spent).toBeLessThan(20);
+  expect(grown.trunk).toMatch(/_log$/);
+  expect(grown.above).toMatch(/_log$/);
   expect(pageErrors).toEqual([]);
 });
 

@@ -873,6 +873,8 @@ function wireSounds(target: CraftlandsGame): void {
       case "ate": playSound("burp", 0.7, 1); break;
       case "eating": playSound("eat", 1, pitch(tick, 0.05)); break;
       case "drinking": playSound("splash", 0.35, 1.9); break;
+      case "leaf-fell": if (tick % 3 === 0) playSound("dig.grass", 0.18, 1.5 * pitch(tick, 0.3)); break;
+      case "mulched": playSound("dig.grass", 0.6, 0.8); playSound("pop", 0.3, 1.4); break;
       case "drank": playSound("pop", 0.6, 0.8); playSound("orb", 0.5, 0.7); break;
       case "effect-ended": playSound("click", 0.35, 0.5); break;
       case "item-collected": playSound("pop", 0.7, pitch(tick, 0.2) * 1.1); break;

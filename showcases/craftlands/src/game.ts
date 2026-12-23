@@ -176,6 +176,11 @@ const CATCHES: readonly (readonly [number, string, number, number])[] = [
 /** A lit sporekeg, loose in the world until its fuse runs out. `position` is the middle of its underside. */
 interface Keg { id: number; position: Vec3; velocity: Vec3; fuse: number; }
 const KEG_FUSE_TICKS = 80;
+/** Trunks hold leaves up: foliage further than this many steps through other foliage from any log withers. */
+const LOGS: ReadonlySet<number> = new Set(["oak_log", "birch_log", "pine_log"].map((key) => blockByKey(key)!.id));
+const FOLIAGE: ReadonlySet<number> = new Set(["oak_leaves", "birch_leaves", "pine_leaves"].map((key) => blockByKey(key)!.id));
+const LEAF_REACH = 5;
+const SIX: readonly (readonly [number, number, number])[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const KEG_RADIUS = 3.6;
 
 /** A small boat: `position` is the middle of the hull's underside. */
@@ -240,6 +245,7 @@ type SaveShape = Readonly<{
   readonly plates?: SaveValue;
   readonly effects?: SaveValue;
   readonly signs?: SaveValue;
+  readonly leaves?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -305,6 +311,8 @@ class Game implements CraftlandsGame {
   private bobber: Bobber | null = null;
   private kegs: Keg[] = [];
   private boulders: Boulder[] = [];
+  /** Leaves near a felled log, each waiting its turn to be checked for a trunk still holding it up. */
+  private readonly leafWatch = new Map<string, { x: number; y: number; z: number; due: number }>();
   /** What is written on each signpost, keyed by its cell. */
   private readonly signs = new Map<string, { x: number; y: number; z: number; lines: string[] }>();
   /** The signpost the sign screen is writing on. */
@@ -487,6 +495,7 @@ class Game implements CraftlandsGame {
       kegs: this.kegs.map((keg) => [keg.position.x, keg.position.y, keg.position.z, keg.fuse]),
       plates: [...this.plates.values()].map((plate) => [plate.x, plate.y, plate.z]),
       effects: [...this.effects].map(([kind, ticks]) => [kind, ticks]),
+      leaves: [...this.leafWatch.values()].slice(0, 4096).map((leaf) => [leaf.x, leaf.y, leaf.z, Math.max(0, leaf.due - this.tick)]),
       signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => [sign.x, sign.y, sign.z, sign.lines.join("\n")]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
@@ -542,6 +551,12 @@ class Game implements CraftlandsGame {
     this.bobber = null;
     this.kegs = [];
     this.skiffs = [];
+    this.leafWatch.clear();
+    if (Array.isArray(data.leaves)) for (const entry of data.leaves) {
+      if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.leafWatch.size >= 4096) continue;
+      const [lx, ly, lz, wait] = entry as number[];
+      this.leafWatch.set(`${lx},${ly},${lz}`, { x: lx!, y: ly!, z: lz!, due: this.tick + Math.max(0, Math.min(400, wait!)) });
+    }
     this.signs.clear();
     if (Array.isArray(data.signs)) for (const entry of data.signs) {
       if (!Array.isArray(entry) || entry.length !== 4 || typeof entry[3] !== "string" || ![entry[0], entry[1], entry[2]].every((value) => typeof value === "number" && Number.isInteger(value))) continue;
@@ -623,6 +638,7 @@ class Game implements CraftlandsGame {
     this.boulders = [];
     this.effects.clear();
     this.signs.clear();
+    this.leafWatch.clear();
     this.writingAt = null;
     this.hearthTicks = 0;
     this.plates.clear();
@@ -861,6 +877,7 @@ class Game implements CraftlandsGame {
     this.stepBoulders(tick);
     this.stepEffects(tick);
     if (tick % 40 === 0 && this.signs.size > 0) this.pruneSigns();
+    if (this.leafWatch.size > 0) this.stepLeaves(tick);
     if (this.hearthTicks > 0) this.hearthTicks -= 1;
     if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
     // The wares fold away if the peddler is lost sight of or left behind.
@@ -1189,6 +1206,90 @@ class Game implements CraftlandsGame {
     }
   }
 
+  /** A log that goes leaves the foliage around it to be looked over, a few leaves at a time. */
+  private watchLeaves(x: number, y: number, z: number, tick: number): void {
+    if (this.leafWatch.size > 6000) return;
+    for (let dx = -LEAF_REACH; dx <= LEAF_REACH; dx += 1) for (let dy = -LEAF_REACH; dy <= LEAF_REACH; dy += 1) for (let dz = -LEAF_REACH; dz <= LEAF_REACH; dz += 1) {
+      const lx = x + dx; const ly = y + dy; const lz = z + dz;
+      if (!FOLIAGE.has(this.world.get(lx, ly, lz))) continue;
+      const key = `${lx},${ly},${lz}`;
+      if (!this.leafWatch.has(key)) this.leafWatch.set(key, { x: lx, y: ly, z: lz, due: tick + 30 + Math.floor(hash3(lx, ly, lz, tick) * 170) });
+    }
+  }
+
+  /** Whether a trunk is within reach of a leaf, stepping through touching foliage. */
+  private leafHeld(x: number, y: number, z: number): boolean {
+    const seen = new Set<number>();
+    let frontier: (readonly [number, number, number])[] = [[x, y, z]];
+    for (let step = 1; step <= LEAF_REACH && frontier.length > 0; step += 1) {
+      const next: (readonly [number, number, number])[] = [];
+      for (const [cx, cy, cz] of frontier) for (const [dx, dy, dz] of SIX) {
+        const nx = cx + dx; const ny = cy + dy; const nz = cz + dz;
+        const id = this.world.get(nx, ny, nz);
+        if (LOGS.has(id)) return true;
+        if (!FOLIAGE.has(id)) continue;
+        const mark = ((nx - x + 8) * 17 + (ny - y + 8)) * 17 + (nz - z + 8);
+        if (seen.has(mark)) continue;
+        seen.add(mark);
+        next.push([nx, ny, nz]);
+      }
+      frontier = next;
+    }
+    return false;
+  }
+
+  /** Withers watched leaves that no trunk holds up any more; now and then one leaves a sapling or its tree's fruit. */
+  private stepLeaves(tick: number): void {
+    let budget = 6;
+    for (const [key, leaf] of this.leafWatch) {
+      if (leaf.due > tick) continue;
+      if (!this.world.isLoaded(leaf.x, leaf.z)) { leaf.due = tick + 200; continue; }
+      this.leafWatch.delete(key);
+      const id = this.world.get(leaf.x, leaf.y, leaf.z);
+      if (!FOLIAGE.has(id) || this.leafHeld(leaf.x, leaf.y, leaf.z)) continue;
+      const definition = blockById(id);
+      this.world.set(leaf.x, leaf.y, leaf.z, AIR);
+      this.dirtySinceSave = true;
+      if (this.mode === "survival") {
+        const at = vec3(leaf.x + 0.5, leaf.y + 0.3, leaf.z + 0.5);
+        if (definition.bonus !== null && hash3(leaf.x, leaf.y, leaf.z, tick + 13) < definition.bonus.chance) this.spawnItem(definition.bonus.key, 1, 0, at, 0, 0.3);
+        if (hash3(leaf.x, leaf.y, leaf.z, tick + 17) < 0.05) this.spawnItem("sapling", 1, 0, at, 0, 0.3);
+      }
+      this.renderer?.emitDebris(vec3(leaf.x + 0.5, leaf.y + 0.5, leaf.z + 0.5), definition.color, 5, tick);
+      this.emit("leaf-fell", definition.key, this.leafWatch.size);
+      budget -= 1;
+      if (budget <= 0) break;
+    }
+  }
+
+  /** Spreads mulch on what is under the crosshair: crops and bushes come on, saplings may shoot up, bare grass sprouts. */
+  private mulch(target: { x: number; y: number; z: number }, tick: number): boolean {
+    const { x, y, z } = target;
+    const id = this.world.get(x, y, z);
+    let took = false;
+    if (id >= SUNGRAIN && id < SUNGRAIN + 3) {
+      const stage = Math.min(3, id - SUNGRAIN + 1 + (hash3(x, y, z, tick) < 0.5 ? 1 : 0));
+      this.world.set(x, y, z, SUNGRAIN + stage); this.emit("crop-grew", "sungrain", stage); took = true;
+    } else if (id === DEWBERRY_BUSH) { this.world.set(x, y, z, DEWBERRY_BUSH_RIPE); took = true; }
+    else if (id === blockByKey("sapling")!.id) { if (hash3(x, y, z, tick + 2) < 0.5) this.growTree(x, y, z, tick); took = true; }
+    else if (id === GRASS && this.world.get(x, y + 1, z) === AIR) {
+      // Bare turf: grass and a few flowers come up around the spot.
+      for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) {
+        if (this.world.get(x + dx, y, z + dz) !== GRASS || this.world.get(x + dx, y + 1, z + dz) !== AIR) continue;
+        const roll = hash3(x + dx, z + dz, y, tick + 5);
+        if (roll > 0.55 && (dx !== 0 || dz !== 0)) continue;
+        this.world.set(x + dx, y + 1, z + dz, roll < 0.06 ? blockByKey("dandelion")!.id : roll < 0.12 ? blockByKey("poppy")!.id : blockByKey("short_grass")!.id);
+        took = true;
+      }
+    }
+    if (!took) return false;
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.swing = 1; this.dirtySinceSave = true;
+    this.renderer?.emitDebris(vec3(x + 0.5, y + 0.8, z + 0.5), 0x6fae4a, 14, tick);
+    this.emit("mulched", blockById(id).key);
+    return true;
+  }
+
   private openSign(x: number, y: number, z: number): void {
     this.openScreen("sign");
     this.writingAt = { x, y, z };
@@ -1372,6 +1473,7 @@ class Game implements CraftlandsGame {
   private breakBlock(x: number, y: number, z: number, definition: BlockDefinition, tool: { type: ToolType; tier: number }, tick: number): void {
     this.spill(x, y, z, definition.id, tick);
     this.world.set(x, y, z, AIR);
+    if (LOGS.has(definition.id)) this.watchLeaves(x, y, z, tick);
     if (definition.shape === "door") { const other = definition.upper ? y - 1 : y + 1; if (this.world.definition(x, other, z).shape === "door") this.world.set(x, other, z, AIR); }
     this.stats.mined += 1;
     this.stats.minedByKey[definition.key] = (this.stats.minedByKey[definition.key] ?? 0) + 1;
@@ -1474,6 +1576,7 @@ class Game implements CraftlandsGame {
           this.reap(target.x, target.y, target.z);
           this.swing = 1; this.dirtySinceSave = true; return;
         }
+        if (item?.key === "mulch" && this.mulch(target, tick)) return;
         if (item?.tool?.type === "hoe" && (blockId === GRASS || blockId === DIRT) && target.normal.y === 1) {
           const over = this.world.definition(target.x, target.y + 1, target.z);
           if (over.id === AIR || over.replaceable && !over.liquid) {
@@ -1947,6 +2050,7 @@ class Game implements CraftlandsGame {
       if (block.shape === "door") return say(block.open ? "Close the door" : "Open the door");
       if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
       if (block.shape === "sign") return say("Write on the signpost");
+      if (item?.key === "mulch" && (block.shape === "crop" && block.stage < 3 || block.id === DEWBERRY_BUSH || block.key === "sapling" || block.id === GRASS && this.world.get(target!.x, target!.y + 1, target!.z) === AIR)) return say("Spread mulch");
       if (block.id === WAKE_IDOL) return say(item?.key === "amber_shard" ? "Feed it amber" : "It hungers for amber");
       if (block.id === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) return say("Light the fuse");
       if (block.id === WHETSTONE) {
@@ -2215,6 +2319,7 @@ class Game implements CraftlandsGame {
       // What a chest or furnace held is thrown clear rather than lost with it.
       this.spill(bx, by, bz, id, tick);
       this.world.set(bx, by, bz, AIR);
+      if (LOGS.has(id)) this.watchLeaves(bx, by, bz, tick);
       if (definition.drop !== null && hash3(bx, by, bz, tick + 1) < 0.3) this.spawnItem(definition.drop.key, 1, 0, vec3(bx + 0.5, by + 0.5, bz + 0.5), 0, 0.5);
     }
     const dx = this.player.position.x - x; const dy = this.player.position.y + 0.9 - y; const dz = this.player.position.z - z;
@@ -2827,7 +2932,9 @@ class Game implements CraftlandsGame {
         const [x, y, z] = [Math.floor(Number(args[0])), Math.floor(Number(args[1])), Math.floor(Number(args[2]))];
         const definition = blockByKey(args[3] ?? "");
         if (![x, y, z].every(Number.isFinite) || definition === undefined || y < 0 || y >= HEIGHT || !this.world.isLoaded(x, z)) { this.chat("Usage: /setblock <x> <y> <z> <block>"); break; }
+        const felled = LOGS.has(this.world.get(x, y, z)) && !LOGS.has(definition.id);
         this.world.set(x, y, z, definition.id);
+        if (felled) this.watchLeaves(x, y, z, this.tick);
         if (definition.shape === "door" && !definition.upper) this.world.set(x, y + 1, z, definition.id + 8);
         this.dirtySinceSave = true;
         this.chat(`Set ${definition.name} at ${x}, ${y}, ${z}`);
