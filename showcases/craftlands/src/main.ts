@@ -48,7 +48,7 @@ export interface CraftlandsHandle {
   command(text: string): void;
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
-  setOption(key: "distance" | "fov" | "sensitivity" | "volume" | "shadows" | "music" | "invert" | "bob", value: number): void;
+  setOption(key: "distance" | "fov" | "sensitivity" | "volume" | "shadows" | "music" | "invert" | "bob" | "far", value: number): void;
   /** What the options stand at, and the level the music is being played at (0 to 1). */
   inspectOptions(): Readonly<Record<string, number>>;
   advance(seconds: number): number;
@@ -1158,10 +1158,10 @@ function updateListener(snapshot: CraftlandsSnapshot): void {
 
 // --- Options (persisted per browser) -------------------------------------------------------
 
-interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; music: number; invert: number; bob: number; }
-const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "music", "invert", "bob"] as const;
+interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; music: number; invert: number; bob: number; far: number; }
+const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "music", "invert", "bob", "far"] as const;
 /** Settings that are a switch, not an amount, and what each position is called. */
-const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"] };
+const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"], far: ["off", "on"] };
 const OPTIONS_KEY = "craftlands:options";
 /** Fills the journal from the world as it stands and shows it over the pause menu. */
 function openJournal(): void {
@@ -1216,7 +1216,8 @@ function closeJournal(): boolean {
   return true;
 }
 
-const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1, music: 100, invert: 0, bob: 1 };
+// The long view is on for play and off under test, where frames are counted and the land beyond the chunks is not the subject.
+const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1, music: 100, invert: 0, bob: 1, far: mode === "test" ? 0 : 1 };
 
 function loadOptions(): void {
   if (mode === "test") return;
@@ -1242,6 +1243,7 @@ function applyOptions(): void {
   musicVolume = options.music / 100;
   renderer?.setBaseFov(options.fov);
   renderer?.setViewBob(options.bob >= 1);
+  renderer?.setLongView(options.far >= 1);
   renderer?.setShadows(options.shadows >= 1);
   if (game !== null && game.inspectWorld().simulationDistance !== options.distance) game.setSimulationDistance(options.distance);
   for (const input of document.querySelectorAll<HTMLInputElement>("input[data-option]")) {
@@ -1365,7 +1367,7 @@ function boot(): void {
     });
     requireElement<HTMLElement>("#touch").hidden = false;
     // Phones: shorter render distance by default unless the user already chose one.
-    if (!Number.isSafeInteger(distanceParam) && !localStorageHasOptions()) { options.distance = 4; options.shadows = 0; }
+    if (!Number.isSafeInteger(distanceParam) && !localStorageHasOptions()) { options.distance = 4; options.shadows = 0; options.far = 0; }
   }
   if (Number.isSafeInteger(distanceParam) && distanceParam > 0) options.distance = distanceParam;
   else if (mode === "test") options.distance = game.inspectWorld().simulationDistance;

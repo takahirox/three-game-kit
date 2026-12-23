@@ -134,6 +134,9 @@ void main() {
     vec2 p = vWorld.xz;
     float w1 = sin(p.x * 1.3 + p.y * 0.7 + time * 1.4);
     float w2 = sin(p.y * 1.9 - p.x * 0.5 - time * 1.1);
+    // Far off, a ripple is smaller than a pixel: it is let die away rather than shimmer.
+    float ripple = 1.0 - smoothstep(48.0, 150.0, dist);
+    w1 *= ripple; w2 *= ripple;
     vec3 wn = normalize(vec3(w1 * 0.08 + w2 * 0.05, 1.0, w2 * 0.08 - w1 * 0.05));
     float flat_ = step(0.5, n.y);
     vec3 sn = mix(n, wn, flat_);
@@ -312,6 +315,73 @@ void main() {
   float d = length(gl_PointCoord - 0.5);
   float glow = 1.0 - smoothstep(0.05, 0.5, d);
   gl_FragColor = vec4(tint * glow * vAlpha, 1.0);
+}`;
+
+/** The long view: flat-coloured cells of far land and sea, lit and fogged as the near chunks are, and cut away wherever a real chunk stands. */
+export const FAR_VERTEX = /* glsl */ `
+attribute vec4 tint;
+varying vec3 vColor;
+varying float vWater;
+varying vec3 vNormal;
+varying vec3 vWorld;
+void main() {
+  vColor = tint.rgb;
+  vWater = tint.a;
+  vNormal = normal;
+  vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+export const FAR_FRAGMENT = /* glsl */ `
+uniform vec3 ambientColor;
+uniform vec3 sunColor;
+uniform vec3 lightFloor;
+uniform float fogNear;
+uniform float fogFar;
+uniform float fogDarken;
+uniform float time;
+uniform sampler2D cover;
+uniform vec2 coverOrigin;
+${SKY_COMMON}
+varying vec3 vColor;
+varying float vWater;
+varying vec3 vNormal;
+varying vec3 vWorld;
+void main() {
+  vec3 n = normalize(vNormal);
+  // Where a real chunk is drawn, the picture of it gives way. A wall belongs to the cell behind it.
+  vec2 chunk = floor((vWorld.xz - n.xz * 0.02) / 16.0) - coverOrigin;
+  if (chunk.x >= 0.0 && chunk.y >= 0.0 && chunk.x < 64.0 && chunk.y < 64.0 && texture2D(cover, (chunk + 0.5) / 64.0).r > 0.5) discard;
+  vec3 toEye = cameraPosition - vWorld;
+  float dist = length(toEye);
+  vec3 view = toEye / max(dist, 0.0001);
+  float hemi = 0.72 + 0.28 * n.y;
+  float facing = max(dot(n, sunDir), 0.0);
+  vec3 lighting = ambientColor * hemi + sunColor * facing;
+  vec3 over = max(lighting - 0.82, 0.0);
+  lighting = lighting - over + over / (1.0 + over * 2.2);
+  lighting = max(lighting, lightFloor);
+  vec3 color = vColor * lighting;
+  if (vWater > 0.5) {
+    // The sea, as the near water is drawn: ripples, a sheen of sky, a glint of sun; what would show through it is taken as its own deeper shade.
+    vec2 p = vWorld.xz;
+    float w1 = sin(p.x * 1.3 + p.y * 0.7 + time * 1.4);
+    float w2 = sin(p.y * 1.9 - p.x * 0.5 - time * 1.1);
+    // Far off, a ripple is smaller than a pixel: it is let die away rather than shimmer.
+    float ripple = 1.0 - smoothstep(48.0, 150.0, dist);
+    w1 *= ripple; w2 *= ripple;
+    vec3 sn = normalize(vec3(w1 * 0.08 + w2 * 0.05, 1.0, w2 * 0.08 - w1 * 0.05));
+    float fresnel = pow(1.0 - max(dot(view, sn), 0.0), 3.0);
+    vec3 reflected = skyGradient(reflect(-view, sn));
+    vec3 body = vColor * (0.92 + 0.08 * (w1 + w2)) * lighting;
+    float glint = pow(max(dot(reflect(-view, sn), sunDir), 0.0), 140.0);
+    vec3 surface = mix(body, reflected, fresnel * 0.75) + sunColor * glint * 1.6;
+    // Measured against the near sea at the same angle and hour, which is drawn glass-like over a dark bed.
+    color = mix(body * 0.3, surface, mix(0.69, 0.94, fresnel));
+  }
+  float fog = smoothstep(fogNear, fogFar, dist);
+  vec3 fogColor = mix(skyGradient(-view) * fogDarken, fogTint, fogTintMix);
+  gl_FragColor = vec4(mix(color, fogColor, fog), 1.0);
 }`;
 
 /** Halos: a soft additive glow round each small light, facing the eye and drawn a little nearer than the light itself. */

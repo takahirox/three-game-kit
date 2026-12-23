@@ -206,6 +206,18 @@ export class TerrainGenerator {
       this.columns.set(key, gloam);
       return gloam;
     }
+    const packed = this.survey(x, z);
+    const info = Object.freeze({ height: packed >> 4, biome: (packed & 15) as BiomeId });
+    this.columns.set(key, info);
+    return info;
+  }
+
+  /**
+   * The lie of the waking land at a column, worked out afresh and kept nowhere: its surface height and biome packed as
+   * `height * 16 + biome`. For looking a long way off, where columns are asked about once and in their thousands.
+   */
+  survey(x: number, z: number): number {
+    const seed = this.seed;
     const continental = fbm2(x * 0.0035 + 1000, z * 0.0035 + 1000, seed, 4);          // 0 ocean … 1 inland
     const erosion = fbm2(x * 0.006 + 500, z * 0.006 - 500, seed + 11, 3);              // flat … rugged
     const ridges = fbm2(x * 0.02, z * 0.02, seed + 23, 4);
@@ -239,9 +251,7 @@ export class TerrainGenerator {
       else if (humidity > 0.56) biome = temperature > 0.5 ? BIOME.forest : BIOME.birchForest;
       else biome = BIOME.plains;
     }
-    const info = Object.freeze({ height, biome });
-    this.columns.set(key, info);
-    return info;
+    return height * 16 + biome;
   }
 
   /** Fills a 16 × 128 × 16 chunk with generated blocks and returns the per-column biome map. */

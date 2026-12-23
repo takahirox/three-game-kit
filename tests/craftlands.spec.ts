@@ -5224,3 +5224,65 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   expect(await page.evaluate(() => [...game().snapshot().met].sort())).toEqual(["mossback", "thornback"]);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands long view: the land beyond the loaded chunks is drawn from its survey, and the haze stands back to show it", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, tiles: r.farTiles, pending: r.farPending, triangles: r.farTriangles, fogFar: r.fogFar }; });
+
+  // The survey is the generator's own answer: the same height and biome a chunk would be built from, kept nowhere.
+  const agrees = await page.evaluate(async () => {
+    const { TerrainGenerator } = await import("/showcases/craftlands/src/shared/terrain.ts" as string) as typeof import("../showcases/craftlands/src/shared/terrain");
+    const generator = new TerrainGenerator(game().snapshot().seed);
+    let same = 0;
+    for (let index = 0; index < 400; index += 1) { const x = (index % 20) * 37 - 380; const z = Math.floor(index / 20) * 41 - 400; const column = generator.column(x, z); if (generator.survey(x, z) === column.height * 16 + column.biome) same += 1; }
+    return same;
+  });
+  expect(agrees).toBe(400);
+
+  // Under test it is off: no far tiles, and the haze closes where the chunks end.
+  await page.evaluate(() => { game().command("/gamemode creative"); game().command("/time set noon"); game().advance(0.2); });
+  expect(await view()).toMatchObject({ on: false, tiles: 0, fogFar: 48 });
+
+  // Switched on, eleven tiles by eleven stand round the eye, and the eye sees 640 blocks.
+  await page.evaluate(() => game().setOption("far", 1));
+  await expect.poll(async () => (await view()).pending).toBe(0);
+  const far = await view();
+  expect(far).toMatchObject({ on: true, tiles: 121, fogFar: 640 });
+  expect(far.triangles).toBeGreaterThan(2000);
+  expect(await page.evaluate(() => game().inspectOptions().far)).toBe(1);
+  await expect(page.locator('[data-option="far"]')).toHaveCount(1);
+
+  // Rain closes the view in again.
+  await page.evaluate(() => { game().command("/weather rain"); for (let second = 0; second < 12; second += 1) game().advance(1); });
+  await expect.poll(async () => (await view()).fogFar).toBeLessThan(400);
+  await page.evaluate(() => { game().command("/weather clear"); for (let second = 0; second < 12; second += 1) game().advance(1); });
+  await expect.poll(async () => (await view()).fogFar).toBe(640);
+
+  // An eye under water sees no further than water lets it, and the Gloam keeps its own near haze.
+  await page.evaluate(() => { game().loadScenario("water"); game().command("/gamemode creative"); game().advance(0.3); });
+  const dive = await page.evaluate(() => {
+    const at = game().snapshot().player.position;
+    for (let radius = 0; radius < 40; radius += 1) for (let dz = -radius; dz <= radius; dz += 1) for (let dx = -radius; dx <= radius; dx += 1) {
+      const x = Math.floor(at.x) + dx; const z = Math.floor(at.z) + dz;
+      if (game().blockAt(x, 61, z) === "water" && game().blockAt(x, 60, z) === "water" && game().blockAt(x, 59, z) === "water") { game().command(`/tp ${x + 0.5} 59.2 ${z + 0.5}`); game().advance(0.3); return game().snapshot().player.eyeInWater; }
+    }
+    return false;
+  });
+  expect(dive).toBe(true);
+  await expect.poll(async () => (await view()).on).toBe(false);
+  expect((await view()).fogFar).toBe(18);
+  await page.evaluate(() => { game().loadScenario("gloam"); game().advance(0.3); });
+  await expect.poll(async () => (await view()).on).toBe(false);
+  expect((await view()).fogFar).toBe(48);
+
+  // Switched off, the tiles are let go.
+  await page.evaluate(() => game().setOption("far", 0));
+  await expect.poll(async () => (await view()).tiles).toBe(0);
+  expect(pageErrors).toEqual([]);
+});

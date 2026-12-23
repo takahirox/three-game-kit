@@ -8,12 +8,13 @@ import { BIOME, CHUNK, HEIGHT, chunkKey } from "../shared/terrain.js";
 import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
 import { TUNING } from "../shared/state.js";
 import type { Vec3, World } from "../shared/world.js";
-import { ATLAS_HEIGHT, ATLAS_WIDTH, paintAtlas, tileUv } from "./atlas.js";
+import { ATLAS_HEIGHT, ATLAS_WIDTH, TILES_PER_ROW, TILE_SIZE, paintAtlas, tileUv } from "./atlas.js";
 import { meshChunk, type ChunkGeometry, type ChunkMeshes, hasModel, meshBlockModel } from "./mesher.js";
 import { createMeshPool, type MeshPool } from "./mesh-pool.js";
+import { FAR_TILE, createFarTerrain, type FarPalette, type FarTerrain } from "./far-terrain.js";
 import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
-import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, HALO_FRAGMENT, HALO_VERTEX, MOTE_FRAGMENT, MOTE_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
+import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, FAR_FRAGMENT, FAR_VERTEX, HALO_FRAGMENT, HALO_VERTEX, MOTE_FRAGMENT, MOTE_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 
 export interface CraftlandsRendererInspection {
@@ -46,6 +47,13 @@ export interface CraftlandsRendererInspection {
   readonly viewBob: boolean;
   readonly cameraY: number;
   readonly motes: boolean;
+  /** The long view: whether it is being drawn, how many far tiles stand, how many are still to build, and their triangles. */
+  readonly longView: boolean;
+  readonly farTiles: number;
+  readonly farPending: number;
+  readonly farTriangles: number;
+  /** Where the haze closes, in blocks from the eye. */
+  readonly fogFar: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
   readonly carriedLight: number;
   /** How many small lights in the loaded chunks carry a glow. */
@@ -79,6 +87,8 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   setRenderDistance(chunks: number): void;
   setBaseFov(degrees: number): void;
   setViewBob(on: boolean): void;
+  /** The long view: far land and sea drawn beyond the loaded chunks, and the haze pushed back to show them. */
+  setLongView(on: boolean): void;
   setShadows(enabled: boolean): void;
   inspect(): CraftlandsRendererInspection;
 }
@@ -134,7 +144,13 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
   return t * t * (3 - 2 * t);
 }
 
-interface ChunkEntry { readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
+/** Texels along the side of the cover map: one to a chunk, centred on the eye. */
+const COVER_SIZE = 64;
+/** How many far tiles are kept each way from the eye's own, and how far that lets the eye see. */
+const FAR_RADIUS = 5;
+const FAR_REACH = FAR_RADIUS * FAR_TILE;
+
+interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
 
 /** A small light's glow: how high in its cell it sits, how wide the glow reaches (blocks), its colour, how strong, and how much it wavers. */
 interface HaloSpec { readonly lift: number; readonly reach: number; readonly tint: readonly [number, number, number]; readonly power: number; readonly flicker: number; }
@@ -199,6 +215,15 @@ class Renderer implements CraftlandsRenderer {
   private readonly moteMaterial: THREE.ShaderMaterial;
   private readonly haloMaterial: THREE.ShaderMaterial;
   private carriedLight = 0;
+  private readonly farMaterial: THREE.ShaderMaterial;
+  private far: FarTerrain | null = null;
+  private longView = false;
+  private longViewLive = false;
+  private readonly coverData = new Uint8Array(COVER_SIZE * COVER_SIZE);
+  private readonly coverTexture: THREE.DataTexture;
+  private coverDirty = true;
+  private coverOriginX = Number.NaN;
+  private coverOriginZ = Number.NaN;
   private readonly precipitationMaterial: THREE.ShaderMaterial;
   private readonly heightMap: THREE.DataTexture;
   private heightMapKey = "";
@@ -419,6 +444,16 @@ class Renderer implements CraftlandsRenderer {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }));
+    this.coverTexture = new THREE.DataTexture(this.coverData, COVER_SIZE, COVER_SIZE, THREE.RedFormat, THREE.UnsignedByteType);
+    this.coverTexture.magFilter = THREE.NearestFilter;
+    this.coverTexture.minFilter = THREE.NearestFilter;
+    this.coverTexture.colorSpace = THREE.NoColorSpace;
+    this.coverTexture.needsUpdate = true;
+    this.farMaterial = this.mat(new THREE.ShaderMaterial({
+      vertexShader: FAR_VERTEX,
+      fragmentShader: FAR_FRAGMENT,
+      uniforms: { cover: { value: this.coverTexture }, coverOrigin: { value: new THREE.Vector2() }, ...this.skyUniforms, ...this.lightUniforms },
+    }));
     this.haloMaterial = this.mat(new THREE.ShaderMaterial({
       vertexShader: HALO_VERTEX,
       fragmentShader: HALO_FRAGMENT,
@@ -633,6 +668,8 @@ class Renderer implements CraftlandsRenderer {
     this.dirty.clear();
     this.meshVersion.clear();
     this.world = world;
+    this.far?.dispose();
+    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS);
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
       if (kind === "unloaded") { const entry = this.chunks.get(key); if (entry !== undefined) { this.dropChunk(entry); this.chunks.delete(key); } this.dirty.delete(key); this.meshVersion.delete(key); return; }
@@ -651,6 +688,51 @@ class Renderer implements CraftlandsRenderer {
 
   /** Whether the view and the hand sway with the wayfarer's step. */
   setViewBob(on: boolean): void { this.viewBob = on; }
+  setLongView(on: boolean): void { this.longView = on; if (!on) this.far?.clear(); }
+
+  /** Marks, a texel to a chunk, where real chunks are drawn round the eye: the long view is cut away there. */
+  private updateCover(eye: Vec3): void {
+    const originX = Math.floor(eye.x / CHUNK) - COVER_SIZE / 2;
+    const originZ = Math.floor(eye.z / CHUNK) - COVER_SIZE / 2;
+    if (!this.coverDirty && originX === this.coverOriginX && originZ === this.coverOriginZ) return;
+    this.coverDirty = false;
+    this.coverOriginX = originX;
+    this.coverOriginZ = originZ;
+    this.coverData.fill(0);
+    for (const entry of this.chunks.values()) {
+      const u = entry.cx - originX; const v = entry.cz - originZ;
+      if (u >= 0 && v >= 0 && u < COVER_SIZE && v < COVER_SIZE) this.coverData[v * COVER_SIZE + u] = 255;
+    }
+    this.coverTexture.needsUpdate = true;
+    (this.farMaterial.uniforms["coverOrigin"]!.value as THREE.Vector2).set(originX, originZ);
+  }
+
+  /** Mean colours of the ground's tiles, read off the atlas, for painting the far land to match the near. */
+  private farPalette(): FarPalette {
+    const context = this.atlasCanvas.getContext("2d");
+    // A tile's mean colour in two parts: the pixels that take a tint (full alpha) and those flagged just under it that do not.
+    const parts = (tile: number): Readonly<{ tinted: [number, number, number]; plain: [number, number, number] }> => {
+      const tinted: [number, number, number] = [0, 0, 0]; const plain: [number, number, number] = [0, 0, 0];
+      if (context === null) return { tinted: [0.5, 0.5, 0.5], plain };
+      const pixels = context.getImageData((tile % TILES_PER_ROW) * TILE_SIZE, Math.floor(tile / TILES_PER_ROW) * TILE_SIZE, TILE_SIZE, TILE_SIZE).data;
+      let count = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        const alpha = pixels[index + 3]!;
+        if (alpha < 128) continue;
+        const into = alpha > 252 ? tinted : plain;
+        into[0] += pixels[index]! / 255; into[1] += pixels[index + 1]! / 255; into[2] += pixels[index + 2]! / 255;
+        count += 1;
+      }
+      if (count === 0) return { tinted: [0.5, 0.5, 0.5], plain };
+      for (let channel = 0; channel < 3; channel += 1) { tinted[channel] = tinted[channel]! / count; plain[channel] = plain[channel]! / count; }
+      return { tinted, plain };
+    };
+    const mean = (tile: number, tint: readonly [number, number, number] = [1, 1, 1]): readonly [number, number, number] => { const { tinted, plain } = parts(tile); return [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; };
+    return {
+      grass: parts(TILE.grassTop), leaves: parts(TILE.leaves), birch: mean(TILE.birchLeaves, [0.92, 0.59, 0.22]), pine: mean(TILE.pineLeaves, [0.24, 0.51, 0.43]),
+      sand: mean(TILE.sand), stone: mean(TILE.stone), snow: mean(TILE.snow), dirt: mean(TILE.dirt), water: mean(TILE.water),
+    };
+  }
 
   private toGeometry(chunk: ChunkGeometry): THREE.BufferGeometry {
     const geometry = new THREE.BufferGeometry();
@@ -665,6 +747,7 @@ class Renderer implements CraftlandsRenderer {
   }
 
   private dropChunk(entry: ChunkEntry): void {
+    this.coverDirty = true;
     this.scene.remove(entry.opaque, entry.cutout, entry.water);
     if (entry.halos !== null) { this.scene.remove(entry.halos); entry.halos.geometry.dispose(); }
     entry.opaque.geometry.dispose();
@@ -747,7 +830,8 @@ class Renderer implements CraftlandsRenderer {
       halos.renderOrder = 11;
       this.scene.add(halos);
     }
-    this.chunks.set(key, { opaque, cutout, water, torches, halos, haloCount });
+    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, halos, haloCount });
+    this.coverDirty = true;
     this.chunkRebuilds += 1;
   }
 
@@ -1498,8 +1582,13 @@ class Renderer implements CraftlandsRenderer {
         sky.glowColor.value.lerp(FLASH_SKY, this.flash * 0.6);
         light.ambientColor.value.addScalar(this.flash * 0.5);
       }
-      light.fogNear.value = underwater ? 1 : this.renderDistance * CHUNK * (gloam ? 0.4 : 0.62 - 0.4 * overcast);
-      light.fogFar.value = underwater ? 18 : this.renderDistance * CHUNK * (1.0 - 0.2 * overcast);
+      // The long view: beyond the loaded chunks the land is drawn from its survey, and the haze stands back to show it. Rain closes it in again.
+      this.longViewLive = this.longView && !gloam && !underwater && this.far !== null;
+      this.far?.setVisible(this.longViewLive);
+      if (this.longViewLive) { this.far!.update(eye.x, eye.z, this.testMode ? 40 : 2.5); this.updateCover(eye); }
+      const reach = this.renderDistance * CHUNK;
+      light.fogNear.value = underwater ? 1 : this.longViewLive ? Math.max(reach * (0.62 - 0.4 * overcast), FAR_REACH * (0.3 - 0.2 * overcast)) : reach * (gloam ? 0.4 : 0.62 - 0.4 * overcast);
+      light.fogFar.value = underwater ? 18 : this.longViewLive ? Math.max(reach * (1.0 - 0.2 * overcast), FAR_REACH * (1.0 - 0.55 * overcast)) : reach * (1.0 - 0.2 * overcast);
       light.fogDarken.value = caveDark;
       light.time.value = snapshot.time % 1000;
       // Scalar daylight for props and creatures: the luminance a sky-lit upward face receives.
@@ -1684,6 +1773,11 @@ class Renderer implements CraftlandsRenderer {
       viewBob: this.viewBob,
       cameraY: this.camera.position.y,
       motes: this.motes.visible,
+      longView: this.longViewLive,
+      farTiles: this.far?.tiles ?? 0,
+      farPending: this.far?.pending ?? 0,
+      farTriangles: this.far?.triangles ?? 0,
+      fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),
       fireflies: this.motes.visible && this.fireflies > 0.02 ? this.fireflies : 0,
@@ -1715,6 +1809,9 @@ class Renderer implements CraftlandsRenderer {
     for (const entry of this.chunks.values()) this.dropChunk(entry);
     this.chunks.clear();
     this.dirty.clear();
+    this.far?.dispose();
+    this.far = null;
+    this.coverTexture.dispose();
     this.pool?.dispose();
     this.pool = null;
     this.meshing.clear();
