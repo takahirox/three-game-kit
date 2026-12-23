@@ -189,6 +189,18 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
     part("legL", null, [0.08, 0.36, 0.02], [0.05, 0.36, 0.05], [0, -0.18, 0], uniform(T.pipwingLeg)),
     part("legR", null, [-0.08, 0.36, 0.02], [0.05, 0.36, 0.05], [0, -0.18, 0], uniform(T.pipwingLeg)),
   ],
+  // Stiltwader: a small body carried high on two reed-thin legs, a long neck held in a crook, and a bill like a spearhead.
+  stiltwader: [
+    part("body", null, [0, 1.0, 0.04], [0.3, 0.3, 0.52], [0, 0.15, 0], uniform(T.stiltwaderPlume)),
+    part("tailFan", "body", [0, 0.2, 0.26], [0.22, 0.05, 0.22], [0, 0, 0.1], uniform(T.stiltwaderPlume), [0.5, 0, 0]),
+    part("wingL", "body", [0.16, 0.16, 0], [0.04, 0.22, 0.44], [0, 0, 0.02], uniform(T.stiltwaderWing)),
+    part("wingR", "body", [-0.16, 0.16, 0], [0.04, 0.22, 0.44], [0, 0, 0.02], uniform(T.stiltwaderWing)),
+    part("neck", "body", [0, 0.24, -0.22], [0.1, 0.42, 0.1], [0, 0.2, 0], uniform(T.stiltwaderPlume), [0.25, 0, 0]),
+    part("head", null, [0, 1.62, -0.3], [0.16, 0.16, 0.2], [0, 0.04, -0.02], withFront(T.stiltwaderFace, T.stiltwaderPlume)),
+    part("beak", "head", [0, 0.02, -0.12], [0.05, 0.05, 0.3], [0, 0, -0.14], uniform(T.stiltwaderLeg)),
+    part("legL", null, [0.07, 1.0, 0.04], [0.04, 1.0, 0.04], [0, -0.5, 0], uniform(T.stiltwaderLeg)),
+    part("legR", null, [-0.07, 1.0, 0.04], [0.04, 1.0, 0.04], [0, -0.5, 0], uniform(T.stiltwaderLeg)),
+  ],
   // Peddler: a stout figure under a wide-brimmed hat, bent a little by a tall pack with a bedroll on top.
   peddler: [
     part("upper", null, [0, 0.62, 0], null, [0, 0, 0], uniform(0), [0.08, 0, 0]),

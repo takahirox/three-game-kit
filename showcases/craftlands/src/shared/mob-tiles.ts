@@ -29,4 +29,6 @@ export const MOB_TILE = Object.freeze({
   squallBack: 320, squallBelly: 321, squallFace: 322,
   // Paddleback: a domed sea-green shell over sandy skin, rowing along the sea bed.
   paddlebackShell: 327, paddlebackSkin: 328, paddlebackFace: 329,
+  // Stiltwader: slate-grey plumage, a white face with a long amber bill, and legs like reeds.
+  stiltwaderPlume: 335, stiltwaderFace: 336, stiltwaderLeg: 337, stiltwaderWing: 338,
 });

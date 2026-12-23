@@ -92,6 +92,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "relay", title: "Second Thoughts", description: "Send a signal through a relay or a contrary", item: "*relayed", icon: "relay" },
   { id: "shunt", title: "Heave-Ho", description: "Shove a block with a shunt", item: "*shunted", icon: "shunt" },
   { id: "chime", title: "First Notes", description: "Set a chime ringing", item: "*chime", icon: "chime" },
+  { id: "glowjar", title: "Borrowed Light", description: "Carry a jar into the Reedmire after dark and sweep it through the fireflies", item: "glowjar", icon: "glowjar" },
   { id: "towed", title: "Shell and Wake", description: "Hold ribbonweed out to a paddleback in deep water, and let it tow you", item: "*towed", icon: "ribbonweed" },
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
@@ -1478,6 +1479,27 @@ class Game implements CraftlandsGame {
     return true;
   }
 
+  /** Whether fireflies are out where the wayfarer stands: over the Reedmire, after dark, in dry air. */
+  private firefliesOut(): boolean {
+    const player = this.player;
+    if (realmAt(player.position.z) === "gloam" || player.eyeInWater || player.position.y > 96) return false;
+    return this.world.biomeAt(Math.floor(player.position.x), Math.floor(player.position.z)) === BIOME.fen && this.daylight() < 0.4 && this.rain < 0.3;
+  }
+
+  /** Sweeps the jar in hand through the fireflies and claps the lid on: a glowjar. */
+  private catchFireflies(tick: number): boolean {
+    if (!this.firefliesOut()) return false;
+    this.swing = 1;
+    if (this.mode === "survival") this.swapHeld("glowjar");
+    else if (this.inventory.add("glowjar", 1, HOTBAR) > 0) this.spawnItem("glowjar", 1, 0, this.eyePosition(), this.player.yaw, 3);
+    const eye = this.eyePosition(); const direction = this.viewDirection();
+    this.renderer?.emitDebris(vec3(eye.x + direction.x * 1.2, eye.y + direction.y * 1.2, eye.z + direction.z * 1.2), 0xf2e36a, 10, tick);
+    this.pendingObtained.add("glowjar");
+    this.dirtySinceSave = true;
+    this.emit("fireflies-caught", "glowjar");
+    return true;
+  }
+
   /** Lays the floatleaf in hand on the still water under the crosshair, where there is open air over it. */
   private layFloatleaf(tick: number): boolean {
     const reach = this.mode === "creative" ? TUNING.creativeReach : TUNING.reach;
@@ -2263,6 +2285,7 @@ class Game implements CraftlandsGame {
     }
     if (pressedUse && item?.key === "skiff" && this.launchSkiff()) return;
     if (pressedUse && item?.key === "floatleaf" && this.layFloatleaf(tick)) return;
+    if (pressedUse && item?.key === "jar" && this.catchFireflies(tick)) return;
     // A trundle under the crosshair is climbed into; one in hand is set on the track.
     if (pressedUse && this.aboard === null && this.riding === null && this.mounted === null) {
       const found = this.trundleUnderCrosshair(4);
@@ -2859,7 +2882,7 @@ class Game implements CraftlandsGame {
 
   private stepMobs(tick: number): void {
     const daylight = this.daylight();
-    const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, squalls: this.daybreak !== null ? "still" as const : this.kindling !== null ? "gale" as const : "wild" as const, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump, pitch: this.player.pitch } };
+    const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, squalls: this.daybreak !== null ? "still" as const : this.kindling !== null ? "gale" as const : "wild" as const, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null, sneaking: this.player.sneaking }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump, pitch: this.player.pitch } };
     const events = [...stepMobs(this.mobs, context, () => this.nextEntityId++), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
       if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit(mob.kind === "stonewake" ? "wake-rears" : mob.kind === "squall" ? "squall-stoops" : "sporecap-swell", mob.kind, mob.id); }
@@ -2995,6 +3018,7 @@ class Game implements CraftlandsGame {
     if (this.riding === null && this.skiffUnderCrosshair(4) !== null) return say("Board the skiff");
     if (this.aboard === null && this.riding === null && this.mounted === null && this.trundleUnderCrosshair(4) !== null) return say("Climb into the trundle");
     if (item?.key === "trundle" && this.target !== null && isTrack(this.world.get(this.target.x, this.target.y, this.target.z))) return say("Set the trundle on the track");
+    if (item?.key === "jar" && this.firefliesOut()) return say("Sweep the jar through the fireflies");
     if (this.mounted === null && this.riding === null && this.aboard === null && this.mobUnderCrosshair(3.5, (mob) => mob.kind === "paddleback") !== null) return say(item?.key === "ribbonweed" ? "Offer the ribbonweed and take hold" : "It would tow you for ribbonweed");
     const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
     if (peddler !== null) return say(`Barter with ${peddlerName(peddler.home?.x ?? peddler.position.x, peddler.home?.z ?? peddler.position.z, this.world.seed)}`);
@@ -4383,7 +4407,7 @@ class Game implements CraftlandsGame {
       }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
-      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|paddleback|driftling|peddler|squall|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
+      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|paddleback|stiltwader|driftling|peddler|squall|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
       case "peace": {
         if (args[0] !== "on" && args[0] !== "off") { this.chat("Usage: /peace <on|off>"); break; }
         this.setPeaceful(args[0] === "on");

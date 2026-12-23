@@ -1175,6 +1175,29 @@ const PADDLEBACK_FACE = [
   "................",
 ];
 
+function stiltwaderPlume(px: number, py: number, noise: number): Pixel {
+  return solid((py + Math.floor(px / 4)) % 4 === 0 ? 0x566574 : 0x74879a, 0.9 + noise * 0.16);
+}
+
+const STILTWADER_FACE = [
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  ".KK..........KK.",
+  ".YK..........KY.",
+  ".KK..........KK.",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+];
+
 const SQUALL_FACE = [
   "................",
   "................",
@@ -1910,6 +1933,31 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.sungrain0]: sungrain(0), [TILE.sungrain1]: sungrain(1), [TILE.sungrain2]: sungrain(2), [TILE.sungrain3]: sungrain(3),
   [TILE.dewberryBush]: dewberryBush(false),
   [TILE.dewberryBushRipe]: dewberryBush(true),
+  // Glowjar: pale glass with a wooden lid, and the lights of what is kept in it.
+  [TILE.glowjarSide]: (px, py, noise) => {
+    if (py <= 8) return solid(py === 8 ? 0x6b4a2a : 0x8b6a3e, 0.92 + noise * 0.12);
+    const light = (px * 5 + py * 7) % 11 === 0 || (px * 3 + py * 2) % 13 === 5;
+    return light ? solid(0xfffbd0, 1.25) : solid(px === 5 || px === 10 ? 0xb9d9a0 : 0xe6f2b8, 0.98 + noise * 0.1);
+  },
+  [TILE.glowjarTop]: (px, py, noise) => { const ring = Math.max(Math.abs(px - 7.5), Math.abs(py - 7.5)); return solid(ring < 1 ? 0x6b4a2a : 0x8b6a3e, 0.9 + noise * 0.14); },
+  [ITEM_TILE.jar]: item([
+    "................",
+    "................",
+    "....LLLLLLLL....",
+    "....LDDDDDDL....",
+    "....GGGGGGGG....",
+    "...G........G...",
+    "...G..W.....G...",
+    "...G..W.....G...",
+    "...G........G...",
+    "...G........G...",
+    "...G........G...",
+    "...G........G...",
+    "...G........G...",
+    "....GGGGGGGG....",
+    "................",
+    "................",
+  ], { L: 0x8b6a3e, D: 0x6b4a2a, G: 0xbfe3d0, W: 0xffffff }),
   [TILE.lanternSide]: lanternSide,
   [TILE.lanternTop]: lanternTop,
   [TILE.arm]: (_px, py, noise) => (py < 4 ? speckle(0xb3542e, noise, 0.1) : speckle(0xb07a52, noise, 0.06)),
@@ -2576,6 +2624,11 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [MOB_TILE.paddlebackShell]: paddlebackShell,
   [MOB_TILE.paddlebackSkin]: paddlebackSkin,
   [MOB_TILE.paddlebackFace]: mobFace(paddlebackSkin, PADDLEBACK_FACE, { K: 0x14181a, W: 0xfdf8ec, M: 0x6d5a3c }),
+  // Stiltwader: slate plumage barred a little darker; reed-amber legs and bill.
+  [MOB_TILE.stiltwaderPlume]: stiltwaderPlume,
+  [MOB_TILE.stiltwaderFace]: mobFace((px, py, noise) => (py > 3 && py < 13 ? solid(0xf1f3f0, 0.94 + noise * 0.08) : stiltwaderPlume(px, py, noise)), STILTWADER_FACE, { K: 0x14181a, Y: 0xf0b23a }),
+  [MOB_TILE.stiltwaderWing]: (px, py, noise) => solid((px + py) % 5 === 0 ? 0x2f3a46 : 0x445464, 0.9 + noise * 0.14),
+  [MOB_TILE.stiltwaderLeg]: (_px, py, noise) => solid(py % 6 === 0 ? 0xa8742a : 0xd79a3c, 0.9 + noise * 0.14),
   [MOB_TILE.squallBack]: (px, py, noise) => solid((px * 3 + py * 5) % 11 === 0 ? 0x4a5a8c : 0x1d2440, 0.9 + noise * 0.2),
   [MOB_TILE.squallBelly]: (px, py, noise) => solid(py % 4 === 0 ? 0x9fb4c8 : 0xc9d8e4, 0.9 + noise * 0.1 - (px === 0 || px === 15 ? 0.2 : 0)),
   [MOB_TILE.squallFace]: mobFace((px, py, noise) => solid((px * 3 + py * 5) % 11 === 0 ? 0x4a5a8c : 0x1d2440, 0.9 + noise * 0.2), SQUALL_FACE, { Y: 0xfff3a8, K: 0x0b0e1a, M: 0xc9d8e4 }),

@@ -84,6 +84,7 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "signpost", count: 3 }, ["PPP", "PPP", " S "], { P, S }),
   shaped({ key: "lantern", count: 1 }, ["I", "T"], { I, T: ["torch"] }),
   shaped({ key: "bucket", count: 1 }, ["I I", " I "], { I }),
+  shaped({ key: "jar", count: 2 }, ["G G", " G "], { G: ["glass"] }),
   ...([["hide", "hide_cap", "hide_jerkin", "hide_leggings", "hide_boots"], ["iron_ingot", "iron_helm", "iron_cuirass", "iron_greaves", "iron_sabatons"], ["diamond", "diamond_helm", "diamond_cuirass", "diamond_greaves", "diamond_sabatons"]] as const).flatMap(([material, head, body, legs, feet]) => [
     shaped({ key: head, count: 1 }, ["MMM", "M M"], { M: [material] }),
     shaped({ key: body, count: 1 }, ["M M", "MMM", "MMM"], { M: [material] }),

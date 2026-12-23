@@ -140,6 +140,7 @@ export const DAYSTAR_LIT = 245;
 export const RIBBONWEED = 246;
 export const PEAT = 247;
 export const FLOATLEAF = 248;
+export const GLOWJAR = 249;
 /** Chutes: five ids — one that empties straight down, then one for each side it can empty out of. */
 export const CHUTE = 229;
 /** Which way a chute empties, as a step to the next cell; null for anything else. */
@@ -183,7 +184,7 @@ export const TILE = Object.freeze({
   relay: 277, contrary: 285,
   // Track is drawn running north and south, and its bend joining north to east; the mesher turns them to suit.
   trackStraight: 293, trackBend: 294, driveTrack: 295, driveTrackLit: 296, shelfIcon: 298, chuteTop: 299, chuteSide: 300,
-  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324, ribbonweed: 325, peat: 330, floatleaf: 331,
+  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324, ribbonweed: 325, peat: 330, floatleaf: 331, glowjarSide: 332, glowjarTop: 333,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -480,6 +481,8 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(DEWBERRY_BUSH_RIPE, "dewberry_bush_ripe", "Dewberry Bush", { opaque: false, shape: "bush", lightFilter: 1, hardness: 0.3, top: TILE.dewberryBushRipe, tint: "foliage", color: 0x3f9a5a, sound: "grass", item: "dewberry_bush" }),
   ...[1, 2, 3, 4, 5, 6, 7].map((level) => block(WATER_FLOW + level - 1, `water_flow_${level}`, "Water", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, lightFilter: 1, top: TILE.water, color: 0x3f76e4, replaceable: true, sound: "none", item: "water", fluid: "water", level })),
   ...[1, 2, 3].map((level) => block(LAVA_FLOW + level - 1, `lava_flow_${level}`, "Lava", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, light: 15, lightFilter: 0, top: TILE.lava, color: 0xd96a1c, replaceable: true, sound: "none", item: "lava", fluid: "lava", level })),
+  // A glowjar: fireflies of the Reedmire kept under a lid. It asks for no fuel and gives a steady, gentler light than a lantern.
+  block(GLOWJAR, "glowjar", "Glowjar", { opaque: false, shape: "lantern", lightFilter: 0, light: 13, hardness: 0.2, top: TILE.glowjarTop, side: TILE.glowjarSide, color: 0xe9e27a, sound: "glass" }),
   block(LANTERN, "lantern", "Lantern", { opaque: false, shape: "lantern", lightFilter: 0, light: 15, hardness: 0.5, top: TILE.lanternTop, side: TILE.lanternSide, color: 0xf2b84a, sound: "glass" }),
   block(CHEST, "chest", "Chest", { opaque: false, hardness: 2.5, tool: "axe", top: TILE.chestTop, side: TILE.chestSide, bottom: TILE.chestTop, front: TILE.chestFront, color: 0x9a6e34, sound: "wood" }),
 ];

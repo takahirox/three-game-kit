@@ -5,10 +5,10 @@
 import { AIR, GLOAM_TURF, GRASS, WATER, blockById } from "./blocks.js";
 import { hash3 } from "./noise.js";
 import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
-import { HEIGHT, realmAt } from "./terrain.js";
+import { BIOME, HEIGHT, realmAt } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake" | "driftling" | "squall" | "paddleback";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake" | "driftling" | "squall" | "paddleback" | "stiltwader";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -65,6 +65,7 @@ export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.
   driftling: define("driftling", "Driftling", { halfWidth: 0.3, height: 0.9, eyeHeight: 0.6, maxHealth: 6, speed: 0.9, hostile: false, drops: [{ key: "drift_silk", min: 1, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "starbloom", floats: true }),
   squall: define("squall", "Squall", { halfWidth: 0.4, height: 0.45, eyeHeight: 0.25, maxHealth: 12, speed: 5, hostile: true, drops: [{ key: "feather", min: 1, max: 3 }, { key: "drift_silk", min: 0, max: 1 }], xp: 6, attackDamage: 3, attackReach: 1.4, favourite: null, flies: true }),
   paddleback: define("paddleback", "Paddleback", { halfWidth: 0.55, height: 0.6, eyeHeight: 0.35, maxHealth: 20, speed: 1.1, hostile: false, drops: [], xp: 3, attackDamage: 0, attackReach: 0, favourite: "ribbonweed", aquatic: true }),
+  stiltwader: define("stiltwader", "Stiltwader", { halfWidth: 0.25, height: 1.7, eyeHeight: 1.6, maxHealth: 8, speed: 1.3, hostile: false, drops: [{ key: "feather", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "raw_finlet" }),
   thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6, favourite: null }),
 });
 
@@ -150,6 +151,8 @@ export interface PlayerView {
   readonly creative: boolean;
   /** Key of the item in the wayfarer's hand, if any: gentle creatures follow their favourite treat. */
   readonly heldKey?: string | null;
+  /** Going softly: shy creatures let a sneaking wayfarer come close. */
+  readonly sneaking?: boolean;
 }
 
 export interface MobWorldContext {
@@ -212,6 +215,7 @@ export const SLAM_WINDUP = 36;
 export const SLAM_RADIUS = 5.5;
 const PASSIVE_CAP = 12;
 const AQUATIC_CAP = 8;
+const WADER_CAP = 3;
 /** How fast a paddleback tows whoever holds its shell, and how deep the water must stand for one to live in it. */
 export const TOW_SPEED = 4.4;
 const PADDLEBACK_DEPTH = 6;
@@ -321,7 +325,9 @@ function unsafeAhead(world: World, mob: Mob, yaw: number): boolean {
   const ax = Math.floor(mob.position.x - Math.sin(yaw) * 0.9);
   const az = Math.floor(mob.position.z - Math.cos(yaw) * 0.9);
   const feet = Math.floor(mob.position.y);
-  if (world.isLiquid(ax, feet, az) || world.isLiquid(ax, feet - 1, az)) return true;
+  // A stiltwader wades: water it can stand in is no edge to it.
+  if (mob.kind === "stiltwader") { if (world.isLiquid(ax, feet - 1, az) || (world.isLiquid(ax, feet, az) && world.isLiquid(ax, feet + 1, az))) return true; }
+  else if (world.isLiquid(ax, feet, az) || world.isLiquid(ax, feet - 1, az)) return true;
   for (let dy = 1; dy <= 4; dy += 1) if (world.isSolid(ax, feet - dy, az)) return false;
   return true;
 }
@@ -593,6 +599,10 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       }
       // A steadfast creature drifts back toward its post, and stops to face a visitor.
       const post = definition.steadfast && mob.home !== null ? mob.home : null;
+      // A stiltwader is shy: anyone who walks up to it puts it to flight, unless they go softly or bring a finlet.
+      if (mob.kind === "stiltwader" && player.alive && !player.creative && distance < 5 && player.sneaking !== true && player.heldKey !== definition.favourite && mob.panicTicks === 0 && mob.fondTicks === 0) {
+        mob.panicTicks = 90; mob.wanderYaw = Math.atan2(dx, dz);
+      }
       const visited = definition.steadfast && player.alive && distance < 4.5;
       const tempted = !definition.hostile && player.alive && player.heldKey !== undefined && player.heldKey !== null && player.heldKey === definition.favourite && distance < 9;
       if (mob.friend) mob.panicTicks = 0;
@@ -656,7 +666,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         mob.wanderTicks -= 1;
         if (mob.wanderTicks <= 0) {
           mob.wanderTicks = 120 + Math.floor(roll(1) * 240);
-          mob.moving = roll(2) < (definition.floats ? 0.8 : 0.5);
+          mob.moving = roll(2) < (definition.floats ? 0.8 : mob.kind === "stiltwader" ? 0.28 : 0.5);
           mob.wanderYaw = roll(3) * Math.PI * 2;
           if (definition.floats) mob.drift = (roll(5) - 0.5) * 2;
         }
@@ -844,6 +854,25 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
         if (oy < 4 || world.isSolid(ox, oy, oz) || world.isSolid(ox, oy + 1, oz)) continue;
         spawn("driftling", ox, oy, oz, context.rng(salt + 6 + member) * Math.PI * 2);
         passive += 1;
+      }
+      continue;
+    }
+    // The Reedmire keeps stiltwaders: one or two together, standing in the shallows or at their edge.
+    if (top >= 0 && world.biomeAt(x, z) === BIOME.fen) {
+      let waders = 0;
+      for (const mob of mobs) if (mob.kind === "stiltwader" && mob.deadTicks === 0) waders += 1;
+      const pair = 1 + Math.floor(context.rng(salt + 3) * 2);
+      for (let member = 0; member < pair && waders < WADER_CAP && passive < PASSIVE_CAP; member += 1) {
+        const ox = x + Math.floor(context.rng(salt + 4 + member * 2) * 7) - 3;
+        const oz = z + Math.floor(context.rng(salt + 5 + member * 2) * 7) - 3;
+        if (!world.isLoaded(ox, oz) || world.biomeAt(ox, oz) !== BIOME.fen) continue;
+        // Down through the water to the bed: no deeper than one block of it.
+        let oy = world.heightAt(ox, oz);
+        if (world.definition(ox, oy, oz).fluid === "water") { oy -= 1; if (world.definition(ox, oy, oz).fluid !== null) continue; }
+        else if (world.get(ox, oy, oz) !== GRASS) continue;
+        if (!world.isSolid(ox, oy, oz) || world.isSolid(ox, oy + 1, oz) || world.isSolid(ox, oy + 2, oz)) continue;
+        spawn("stiltwader", ox, oy + 1, oz, context.rng(salt + 6 + member) * Math.PI * 2);
+        waders += 1; passive += 1;
       }
       continue;
     }

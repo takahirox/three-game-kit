@@ -5033,3 +5033,95 @@ test("Craftlands options: the music has its own level, looking up and down can b
   await expect(page.locator('#options [data-options="close"]')).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands reedmire life: stiltwaders keep to the shallows and fly from a careless step, and a jar swept through the fireflies is a glowjar", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // Three panes of glass make two jars; a glowjar gives a good light of its own.
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as typeof import("../showcases/craftlands/src/shared/recipes");
+    const { blockByKey } = await import("/showcases/craftlands/src/shared/blocks.ts" as string) as typeof import("../showcases/craftlands/src/shared/blocks");
+    return { jar: matchRecipe(["glass", null, "glass", null, "glass", null, null, null, null], 3)?.result ?? null, light: blockByKey("glowjar")?.light ?? 0 };
+  });
+  expect(made.jar).toMatchObject({ key: "jar", count: 2 });
+  expect(made.light).toBe(13);
+
+  // A wayfarer who walks up to one puts it to flight; one who comes softly, or with a finlet, does not.
+  const shy = await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/peace on"); game().command("/clear"); game().command("/gamemode survival"); game().advance(0.3);
+    const approach = (prepare: () => void) => {
+      game().command("/clear"); game().command("/tp 40.5 66 -167.5"); game().advance(0.2); game().setLook(0, 0); game().advance(0.05);
+      prepare(); game().advance(0.1);
+      game().command("/spawn stiltwader"); game().advance(0.05);
+      // The one just summoned, not one left standing in the mire far away.
+      const bird = game().snapshot().mobs.filter((mob) => mob.kind === "stiltwader").sort((a, b) => b.id - a.id)[0]!;
+      const from = { ...bird.position };
+      game().advance(2);
+      const now = game().snapshot().mobs.find((mob) => mob.id === bird.id)!;
+      game().setHeld({ sneak: false });
+      return Math.hypot(now.position.x - from.x, now.position.z - from.z);
+    };
+    const careless = approach(() => undefined);
+    const soft = approach(() => game().setHeld({ sneak: true }));
+    game().give("raw_finlet", 1); game().advance(0.1);
+    const slot = game().snapshot().hotbar.findIndex((entry) => entry?.key === "raw_finlet"); game().press(`select-${slot + 1}` as never); game().advance(0.05);
+    const bearing = approach(() => undefined);
+    return { careless, soft, bearing };
+  });
+  // In flight it covers nearly five blocks in two seconds; at its own pace it could not make three.
+  expect(shy.careless).toBeGreaterThan(3.5);
+  expect(shy.soft).toBeLessThan(2.8);
+  expect(shy.bearing).toBeLessThan(2.8);
+
+  // A jar is only a jar away from the mire, however dark it is.
+  const meadow = await page.evaluate(() => {
+    game().command("/clear"); game().command("/time set midnight"); game().advance(0.2);
+    for (let slot = 0; slot < 9; slot += 1) if (game().snapshot().hotbar[slot] !== null) { game().press(`select-${slot + 1}` as never); game().advance(0.02); game().press("drop-stack" as never); game().advance(0.02); }
+    game().give("jar", 2); game().advance(0.1);
+    const slot = game().snapshot().hotbar.findIndex((entry) => entry?.key === "jar"); game().press(`select-${slot + 1}` as never); game().advance(0.1);
+    game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1);
+    return { pack: { ...game().inspectInventory()! }, prompt: game().snapshot().prompt?.text ?? null };
+  });
+  expect(meadow.pack["jar"]).toBe(2);
+  expect(meadow.prompt).toBeNull();
+
+  // In the Reedmire by day, stiltwaders turn up: never more than three, each standing on turf or in water no deeper than its legs.
+  const waders = await page.evaluate(() => {
+    game().command("/time set noon"); game().command("/peace on"); game().advance(0.1);
+    game().command("/tp 1136.5 64.2 -247.5"); game().advance(1);
+    let most = 0;
+    for (let second = 0; second < 40; second += 1) { game().advance(1); most = Math.max(most, game().snapshot().mobs.filter((mob) => mob.kind === "stiltwader").length); }
+    const birds = game().snapshot().mobs.filter((mob) => mob.kind === "stiltwader");
+    const footing = birds.map((mob) => { const x = Math.floor(mob.position.x); const y = Math.floor(mob.position.y + 0.01); const z = Math.floor(mob.position.z); return { at: game().blockAt(x, y, z), over: game().blockAt(x, y + 1, z), y: mob.position.y }; });
+    return { most, count: birds.length, footing };
+  });
+  expect(waders.count).toBeGreaterThanOrEqual(1);
+  expect(waders.most).toBeLessThanOrEqual(3);
+  for (const foot of waders.footing) { expect(["oak_leaves", "oak_log", "peat", "grass", "clay"]).not.toContain(foot.at); expect(foot.over).not.toBe("water"); expect(foot.y).toBeGreaterThan(60.9); expect(foot.y).toBeLessThan(64.1); }
+
+  // By day in the mire it is still only a jar; among the fireflies it comes back a glowjar.
+  const jar = await page.evaluate(() => {
+    const sweep = () => { game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1); return { ...game().inspectInventory()! }; };
+    const slot = game().snapshot().hotbar.findIndex((entry) => entry?.key === "jar"); game().press(`select-${slot + 1}` as never); game().advance(0.1);
+    const noon = { pack: sweep(), prompt: game().snapshot().prompt?.text ?? null };
+    game().command("/time set midnight"); game().advance(0.3);
+    const prompt = game().snapshot().prompt?.text ?? null;
+    const before = game().events().length;
+    const night = sweep();
+    return { noon, prompt, night, caught: game().events().slice(before).some((event) => event.kind === "fireflies-caught"), milestone: game().snapshot().milestones.includes("glowjar") };
+  });
+  expect(jar.noon.pack["jar"]).toBe(2);
+  expect(jar.noon.pack["glowjar"] ?? 0).toBe(0);
+  expect(jar.prompt).toBe("Sweep the jar through the fireflies");
+  expect(jar.night["jar"]).toBe(1);
+  expect(jar.night["glowjar"]).toBe(1);
+  expect(jar.caught).toBe(true);
+  expect(jar.milestone).toBe(true);
+  expect(pageErrors).toEqual([]);
+});

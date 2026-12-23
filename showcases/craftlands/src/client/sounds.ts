@@ -149,6 +149,7 @@ const CLIPS: readonly ClipSpec[] = [
   }),
   // Daybreak: four glass bells climbing a fifth and an octave, the last left to ring.
   tone("daybreak", 4.6, 0.34, (t) => { let out = 0; const notes = [293.66, 440, 587.33, 880, 1174.66]; for (let index = 0; index < notes.length; index += 1) { const local = t - index * 0.42; if (local < 0) break; out += (Math.sin(2 * Math.PI * notes[index]! * local) + 0.22 * Math.sin(2 * Math.PI * notes[index]! * 3 * local) * decay(local, 5)) * decay(local, index === notes.length - 1 ? 0.9 : 1.6) * attack(local, 0.008) * 0.5; } return out; }),
+  tone("mob.stiltwader", 0.5, 0.3, (t) => (chirp(t, 900, 620, 0.16) * 0.8 + chirp(t - 0.2, 1000, 560, 0.26)) * (0.7 + 0.3 * Math.sin(2 * Math.PI * 55 * t))),
   tone("mob.paddleback", 0.6, 0.3, (t, n) => (Math.sin(2 * Math.PI * (150 - t * 60) * t) * 0.7 + Math.sin(2 * Math.PI * (305 - t * 110) * t) * 0.2 + n * 0.08) * attack(t, 0.06) * decay(t, 3.4)),
   tone("mob.squall", 0.55, 0.36, (t, n) => (saw(t * (980 - t * 900)) * 0.45 + Math.sin(2 * Math.PI * (1500 - t * 1500) * t) * 0.35 + n * 0.2) * attack(t, 0.015) * decay(t, 4.5)),
   tone("mob.finlet", 0.16, 0.22, (t, n) => (n * 0.5 * decay(t, 40) + Math.sin(2 * Math.PI * (620 - t * 1400) * t) * 0.4 * decay(t, 18)) * attack(t, 0.004)),

@@ -1029,6 +1029,7 @@ function wireSounds(target: CraftlandsGame): void {
       case "saddled": playSound("dig.cloth", 0.8, 0.9); playSound("click", 0.5, 0.8); break;
       case "unsaddled": playSound("dig.cloth", 0.7, 1.1); break;
       case "mounted": playSound("dig.cloth", 0.6, 0.8); playSound("step.grass", 0.6, 0.7); break;
+      case "fireflies-caught": playSound("chime.glass", 0.4, 1.5); playSound("pop", 0.4, 1.6); break;
       case "tow-began": playSound("mob.paddleback", 0.8, 1.1); playSound("splash", 0.5, 0.8); break;
       case "tow-flagging": playSound("mob.paddleback", 0.7, 0.8); break;
       case "tow-ended": playSound("splash", 0.5, 1.1); break;
