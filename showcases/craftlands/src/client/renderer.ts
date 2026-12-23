@@ -89,6 +89,8 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   setViewBob(on: boolean): void;
   /** The long view: far land and sea drawn beyond the loaded chunks, and the haze pushed back to show them. */
   setLongView(on: boolean): void;
+  /** Squinting: the view narrows to a third while it is held, to look at something far off. */
+  setZoom(on: boolean): void;
   setShadows(enabled: boolean): void;
   inspect(): CraftlandsRendererInspection;
 }
@@ -146,6 +148,8 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 
 /** Texels along the side of the cover map: one to a chunk, centred on the eye. */
 const COVER_SIZE = 64;
+/** How far the view narrows while squinting. */
+export const ZOOM_FACTOR = 0.3;
 /** How many far tiles are kept each way from the eye's own, and how far that lets the eye see. */
 const FAR_RADIUS = 5;
 const FAR_REACH = FAR_RADIUS * FAR_TILE;
@@ -218,6 +222,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly farMaterial: THREE.ShaderMaterial;
   private far: FarTerrain | null = null;
   private longView = false;
+  private zoom = false;
   private longViewLive = false;
   private readonly coverData = new Uint8Array(COVER_SIZE * COVER_SIZE);
   private readonly coverTexture: THREE.DataTexture;
@@ -689,6 +694,7 @@ class Renderer implements CraftlandsRenderer {
   /** Whether the view and the hand sway with the wayfarer's step. */
   setViewBob(on: boolean): void { this.viewBob = on; }
   setLongView(on: boolean): void { this.longView = on; if (!on) this.far?.clear(); }
+  setZoom(on: boolean): void { this.zoom = on; }
 
   /** Marks, a texel to a chunk, where real chunks are drawn round the eye: the long view is cut away there. */
   private updateCover(eye: Vec3): void {
@@ -1637,8 +1643,9 @@ class Renderer implements CraftlandsRenderer {
         this.moteMaterial.uniforms["scale"]!.value = this.height * (gloam ? 0.9 : 1.5);
       }
       const speed = Math.hypot(snapshot.player.velocity.x, snapshot.player.velocity.z);
-      const targetFov = this.baseFov + (snapshot.player.sprinting ? this.baseFov * 0.14 : 0) + (snapshot.player.flying ? 6 : 0) + (underwater ? -6 : 0) - snapshot.bowDraw * 9;
-      this.fov = this.testMode ? targetFov : this.fov + (targetFov - this.fov) * 0.15;
+      const squint = this.zoom && snapshot.phase === "playing" && snapshot.screen === "none";
+      const targetFov = squint ? this.baseFov * ZOOM_FACTOR : this.baseFov + (snapshot.player.sprinting ? this.baseFov * 0.14 : 0) + (snapshot.player.flying ? 6 : 0) + (underwater ? -6 : 0) - snapshot.bowDraw * 9;
+      this.fov = this.testMode ? targetFov : this.fov + (targetFov - this.fov) * (squint || this.fov < this.baseFov * 0.8 ? 0.3 : 0.15);
       if (Math.abs(this.camera.fov - this.fov) > 0.01) { this.camera.fov = this.fov; this.camera.updateProjectionMatrix(); this.handCamera.fov = this.fov; this.handCamera.updateProjectionMatrix(); }
       this.bob += Math.min(1, speed / TUNING.walkSpeed) * (snapshot.player.grounded ? 0.2 : 0.04);
       this.swing = Math.max(0, this.swing - (this.testMode ? 0.5 : 0.09));
@@ -1697,7 +1704,8 @@ class Renderer implements CraftlandsRenderer {
         this.handArm.rotation.x += g * 1.3;
       } else this.handItem.scale.setScalar(1);
       this.poseLine(snapshot);
-      this.handVisible = snapshot.phase === "playing" && !snapshot.thirdPerson && !snapshot.hudHidden;
+      // The hand is put down while squinting: at that narrowness it would fill the view.
+      this.handVisible = snapshot.phase === "playing" && !snapshot.thirdPerson && !snapshot.hudHidden && this.fov > this.baseFov * 0.7;
       // A light in the hand lights the way: as bright as it would be set down, a little shy of that so setting it down is still worth doing.
       const lampTarget = snapshot.phase === "title" ? 0 : carriedLight(this.handKey);
       this.carriedLight += (lampTarget - this.carriedLight) * (this.testMode ? 1 : 0.2);

@@ -6,7 +6,7 @@
  * Vertex layout: position, uv, normal (the shader lights faces from the moving sun), colour (pure
  * biome tint) and light (sky visibility, block light, ambient occlusion).
  */
-import { AIR, BEDROCK, FLOATLEAF, GRASS, TILE, WATER, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
+import { AIR, BEDROCK, FLOATLEAF, GRASS, RIBBONWEED, TILE, WATER, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
 import { trackShape } from "../shared/tracks.js";
 import { hash3 } from "../shared/noise.js";
 import { linkMask, renderBoxes, type Box } from "../shared/shapes.js";
@@ -412,7 +412,9 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
     const glow = definition.light > 0 ? Math.min(15, definition.light + 6) / 15 : 0;
     if (definition.shape === "cross") {
       const sampled = blockLightSample(world, x, y, z);
-      cutout.cross(x, y, z, tileUv(definition.tiles.top), glow > sampled[1] ? [sampled[0], glow] : sampled, tintFor(definition, lx, lz, x, y, z, "top"));
+      // The topmost length of a ribbonweed stand tapers to its tips.
+      const tile = id === RIBBONWEED && world.get(x, y + 1, z) !== RIBBONWEED ? TILE.ribbonweedTip : definition.tiles.top;
+      cutout.cross(x, y, z, tileUv(tile), glow > sampled[1] ? [sampled[0], glow] : sampled, tintFor(definition, lx, lz, x, y, z, "top"));
       continue;
     }
     if (definition.shape === "torch") {

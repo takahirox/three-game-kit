@@ -1511,6 +1511,20 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     const vein = Math.abs(Math.sin(angle * 4)) < 0.16 && reach > 1.2;
     return solid(vein ? 0x9bd27a : reach < 1.3 ? 0xd9e88a : 0x4f9a4a, 0.9 + noise * 0.14);
   },
+  // The tip: the same three ribbons, each running out at its own height.
+  [TILE.ribbonweedTip]: (px, py, noise) => {
+    for (const [root, phase, wide, ends] of [[3, 0, 2, 5], [8, 2.1, 3, 1], [12, 4.2, 2, 8]] as const) {
+      if (py < ends) continue;
+      const lean = Math.round(Math.sin((py / 16) * Math.PI * 2 + phase) * 1.4);
+      // A ribbon narrows to a point over its last three pixels.
+      const taper = py - ends < 3 ? (wide > 2 && py - ends >= 1 ? 2 : 1) : wide;
+      const from = root + lean + (wide - taper > 1 ? 1 : 0);
+      if (px < from || px >= from + taper) continue;
+      if (px === from && taper > 1) return solid(0x1f6f5a, 0.9 + noise * 0.15);
+      return py - ends < 2 ? solid(0x8fe0b0, 0.95 + noise * 0.1) : (py + root) % 5 === 0 ? solid(0x8fe0b0, 0.95 + noise * 0.1) : solid(px === from + taper - 1 && taper > 2 ? 0x57c08c : 0x2f9a72, 0.92 + noise * 0.14);
+    }
+    return CLEAR;
+  },
   [TILE.ribbonweed]: (px, py, noise) => {
     for (const [root, phase, wide] of [[3, 0, 2], [8, 2.1, 3], [12, 4.2, 2]] as const) {
       const lean = Math.round(Math.sin((py / 16) * Math.PI * 2 + phase) * 1.4);

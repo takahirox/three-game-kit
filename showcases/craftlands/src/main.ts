@@ -51,6 +51,8 @@ export interface CraftlandsHandle {
   setOption(key: "distance" | "fov" | "sensitivity" | "volume" | "shadows" | "music" | "invert" | "bob" | "far", value: number): void;
   /** What the options stand at, and the level the music is being played at (0 to 1). */
   inspectOptions(): Readonly<Record<string, number>>;
+  /** Holds or lets go the squint (the C key), for tests. */
+  squint(on: boolean): void;
   advance(seconds: number): number;
   loadScenario(id: Scenario): void;
   setTimeOfDay(fraction: number): void;
@@ -124,7 +126,7 @@ const removers: Array<() => void> = [];
 /** Blocks along each side of the wayfinder's chart. */
 const CHART_SIZE = 96;
 const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-const GAME_KEYS = new Set(["KeyJ", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F3", "F5"]);
+const GAME_KEYS = new Set(["KeyJ", "KeyC", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F3", "F5"]);
 let game: CraftlandsGame | null = null;
 let renderer: CraftlandsRenderer | null = null;
 let icons: IconPainter | null = null;
@@ -530,6 +532,11 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const loadingScreen = document.querySelector<HTMLElement>("#loading");
       if (loadingScreen !== null && !loadingScreen.hidden && snapshot.phase !== "title") loadingScreen.hidden = true;
       const lockHint = requireElement<HTMLElement>("#lock-hint");
+      // Squinting narrows the view while C is held; the edges of the HUD darken with it.
+      const squint = squinting() && snapshot.phase === "playing" && snapshot.screen === "none";
+      renderer?.setZoom(squint);
+      const squintVeil = requireElement<HTMLElement>("#squint");
+      if (squintVeil.hidden === squint) squintVeil.hidden = !squint;
       lockHint.hidden = !(mode === "normal" && snapshot.phase === "playing" && snapshot.screen === "none" && !pointerLocked());
       continueButton.hidden = !snapshot.hasSave;
       // The row of worlds is redrawn when this one's day or its having a save changes.
@@ -770,7 +777,7 @@ listen(document, "mousemove", ((event: MouseEvent) => {
   }
   if (!pointerLocked() && mode === "normal") return;
   if (uiCaptured() || touchMode) return;
-  const sensitivity = 0.0022 * options.sensitivity / 100;
+  const sensitivity = 0.0022 * options.sensitivity / 100 * (squinting() ? 0.35 : 1);
   game?.look(-event.movementX * sensitivity, -event.movementY * sensitivity * (options.invert >= 1 ? -1 : 1));
 }) as EventListener);
 listen(document, "mousedown", ((event: MouseEvent) => {
@@ -1163,6 +1170,10 @@ const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "mus
 /** Settings that are a switch, not an amount, and what each position is called. */
 const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"], far: ["off", "on"] };
 const OPTIONS_KEY = "craftlands:options";
+let forcedSquint = false;
+/** Whether the wayfarer is narrowing their eyes at something far off: C held (or a test holding it for them). */
+function squinting(): boolean { return forcedSquint || held.has("KeyC"); }
+
 /** Fills the journal from the world as it stands and shows it over the pause menu. */
 function openJournal(): void {
   const screen = document.querySelector<HTMLElement>("#journal");
@@ -1430,6 +1441,7 @@ const handle: CraftlandsHandle = Object.freeze({
   setMode(next: GameMode) { game?.setMode(next); },
   setOption(key: keyof Options, value: number) { options[key] = value; applyOptions(); stepTestFrame(); },
   inspectOptions() { return Object.freeze({ ...options, musicLevel: 0.5 * soundVolume * musicVolume }); },
+  squint(on: boolean) { forcedSquint = on; stepTestFrame(); },
   advance(seconds: number) { padControls?.poll(seconds); const steps = game?.advance(seconds) ?? 0; renderNow(); return steps; },
   loadScenario(id: Scenario) { game?.loadScenario(id); game?.advance(1 / 60); renderNow(); },
   setTimeOfDay(fraction: number) { game?.setTimeOfDay(fraction); game?.advance(1 / 60); renderNow(); },

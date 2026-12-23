@@ -4791,6 +4791,8 @@ class Game implements CraftlandsGame {
         // A level stone floor under open air, for watching liquids run.
         const ox = Math.floor(this.spawn.x);
         const oz = Math.floor(this.spawn.z);
+        // Coming back from far off, the ground at spawn may have been let go: have it back before it is levelled.
+        this.loadChunksAround(this.spawn, 2, Number.POSITIVE_INFINITY);
         const ground = this.world.topSolid(ox, oz);
         for (let dz = -12; dz <= 12; dz += 1) for (let dx = -12; dx <= 12; dx += 1) {
           for (let dy = 10; dy >= 1; dy -= 1) if (this.world.get(ox + dx, ground + dy, oz + dz) !== AIR) this.world.set(ox + dx, ground + dy, oz + dz, AIR);

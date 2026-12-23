@@ -5286,3 +5286,52 @@ test("Craftlands long view: the land beyond the loaded chunks is drawn from its 
   await expect.poll(async () => (await view()).tiles).toBe(0);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands squint: holding C narrows the view to look far off, and the test floor comes back whole after a journey", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const fov = () => page.evaluate(() => { game().advance(0.05); return new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()?.fov ?? -1)))); });
+  const turn = () => page.evaluate(() => { game().setLook(0, 0); game().advance(0.05); document.body.dispatchEvent(new MouseEvent("mousemove", { movementX: 100, movementY: 0, bubbles: true })); game().advance(0.05); return Math.abs(game().snapshot().player.yaw); });
+
+  await page.evaluate(() => { game().loadScenario("basin"); game().advance(0.2); });
+  expect(await fov()).toBeCloseTo(70, 3);
+  const wide = await turn();
+
+  // C held: the view is a third as wide, the edges darken, and the mouse turns the head a third as far.
+  await page.keyboard.down("KeyC");
+  await expect.poll(fov).toBeCloseTo(21, 3);
+  await expect(page.locator("#squint")).toBeVisible();
+  const narrow = await turn();
+  expect(narrow / wide).toBeCloseTo(0.35, 2);
+  // With the pack open there is nothing far off to look at.
+  await page.evaluate(() => { game().press("inventory"); game().advance(0.1); });
+  await expect.poll(fov).toBeCloseTo(70, 3);
+  await expect(page.locator("#squint")).toBeHidden();
+  await page.evaluate(() => { game().press("inventory"); game().advance(0.1); });
+  await expect.poll(fov).toBeCloseTo(21, 3);
+  await page.keyboard.up("KeyC");
+  await expect.poll(fov).toBeCloseTo(70, 3);
+  await expect(page.locator("#squint")).toBeHidden();
+
+  // A journey far enough to let the ground at spawn go, and the level floor is still laid whole on coming back.
+  const floor = await page.evaluate(() => {
+    game().command("/gamemode creative"); game().command("/tp 700 90 400"); game().advance(1);
+    for (let second = 0; second < 6; second += 1) game().advance(1);
+    game().loadScenario("basin"); game().advance(0.3);
+    const at = game().snapshot().player.position;
+    const x = Math.floor(at.x); const y = Math.floor(at.y) - 1; const z = Math.floor(at.z);
+    let stone = 0; let open = 0; let rim = 0;
+    for (let dz = -11; dz <= 11; dz += 1) for (let dx = -11; dx <= 11; dx += 1) { if (game().blockAt(x + dx, y, z + dz) === "stone") stone += 1; if (game().blockAt(x + dx, y + 1, z + dz) === "air" && game().blockAt(x + dx, y + 4, z + dz) === "air") open += 1; }
+    for (let d = -12; d <= 12; d += 1) for (const [dx, dz] of [[d, -12], [d, 12], [-12, d], [12, d]] as const) if (game().blockAt(x + dx, y + 1, z + dz) === "stone_bricks") rim += 1;
+    return { stone, open, rim };
+  });
+  expect(floor.stone).toBe(23 * 23);
+  expect(floor.open).toBe(23 * 23);
+  expect(floor.rim).toBe(100);
+  expect(pageErrors).toEqual([]);
+});
