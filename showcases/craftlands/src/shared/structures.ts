@@ -4,7 +4,7 @@
  * runtime stamps identical blocks and rolls identical caches.
  */
 import {
-  AIR, BED, CHEST, COBBLESTONE, COBBLESTONE_SLAB, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLOWSTONE, GRASS, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_SLAB, PLANKS, SAND, SANDSTONE, SANDSTONE_SLAB, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, TILLED_SOIL_WET, WATER, WOOL,
+  AIR, BED, CHEST, COBBLESTONE, COBBLESTONE_SLAB, CRAFTING_TABLE, DIRT, FURNACE, GLASS, GLOWSTONE, GRASS, LADDER, LANTERN, LOG, MOSSY_COBBLESTONE, OAK_DOOR, OAK_FENCE, OAK_SLAB, PLANKS, SAND, SANDSTONE, SANDSTONE_SLAB, STONE_BRICKS, STONE_BRICK_SLAB, SUNGRAIN, TILLED_SOIL_WET, WAKE_IDOL, WATER, WOOL,
 } from "./blocks.js";
 import { hash2, hash3 } from "./noise.js";
 
@@ -167,7 +167,8 @@ export function stampStructure(structure: Structure, seed: number, biome: number
       for (let dy = 1; dy <= height; dy += 1) at(dx, dy, dz, masonry(dx, dy, dz));
       if (roll(dx, 1, dz, 221) < 0.4) at(dx, height + 1, dz, STONE_BRICK_SLAB);
     }
-    at(0, 0, 0, STONE_BRICKS); at(0, 1, 0, GLOWSTONE);
+    // Most rings keep a lumen stone at their heart; one in three keeps a wake idol, waiting to be fed.
+    at(0, 0, 0, STONE_BRICKS); at(0, 1, 0, roll(0, 1, 0, 229) < 0.34 ? WAKE_IDOL : GLOWSTONE);
     at(0, -1, 0, CHEST);                                           // a cache buried under the lumen stone
   } else {
     for (let dz = -3; dz <= 3; dz += 1) for (let dx = -3; dx <= 3; dx += 1) {
