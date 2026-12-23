@@ -128,7 +128,7 @@ export function createIconPainter(atlas: HTMLCanvasElement): IconPainter {
       const placesOwnBlock = block !== undefined && item?.block === block;
       if (placesOwnBlock && block.shape === "cube") url = paintCube(atlas, block.tiles.top, block.tiles.side, block.tiles.front, tint);
       else if (placesOwnBlock && hasModel(block)) url = paintModel(atlas, renderBoxes(block, block.shape === "fence" ? MODEL_FENCE_MASK : 0), block.tiles.top, block.tiles.side, tint, block.shape === "slab" && block.doubled === null);
-      else if (placesOwnBlock && block.shape !== "door" && block.shape !== "fire") url = paintFlat(atlas, block.tiles.top, tint);
+      else if (placesOwnBlock && block.shape !== "door" && block.shape !== "fire" && block.shape !== "shelf") url = paintFlat(atlas, block.tiles.top, tint);
       else if (item !== undefined) url = paintFlat(atlas, item.tile, null);
       else url = "";
       cache.set(key, url);

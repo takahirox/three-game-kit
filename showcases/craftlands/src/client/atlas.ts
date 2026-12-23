@@ -1331,6 +1331,25 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     if (reach < 3.6) return solid(0x86582f, 0.95 + noise * 0.1);
     return planks(px, py, noise);
   },
+  // A shelf, as it shows in the pack: a board on two brackets with a jar and a book stood on it.
+  [TILE.shelfIcon]: item([
+    "................",
+    "................",
+    "..GGG...........",
+    ".GJJJG....RRBB..",
+    ".GJJJG....RRBB..",
+    ".GJJJG....RRBB..",
+    ".GJJJG....RRBB..",
+    "..GGG.....RRBB..",
+    "LLLLLLLLLLLLLLLL",
+    "PPPPPPPPPPPPPPPP",
+    "..D..........D..",
+    "..DD........DD..",
+    "..D.D......D.D..",
+    "..D..........D..",
+    "................",
+    "................",
+  ], { L: 0xe6c487, P: 0xc8955a, D: 0x86582f, G: 0xb8d4dc, J: 0xe8a33a, R: 0xb0452e, B: 0xe6dcc0 }),
   // Track, seen from above and running north and south: two iron rails on oak sleepers, clear between.
   [TILE.trackStraight]: (px, py, noise) => trackTile(px, py, noise, 0x9aa0a8, 0x5f656d),
   // Drive track: the same line with amber let into the rails and a studded sleeper, bright when a signal is on it.

@@ -158,6 +158,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly skiffs = new Map<number, { group: THREE.Group; material: THREE.ShaderMaterial; oars: THREE.Group[]; x: number; z: number; stroke: number }>();
   private oarPart: THREE.BoxGeometry[] | null = null;
   private skiffParts: THREE.BoxGeometry[] | null = null;
+  private readonly shelves = new Map<string, { group: THREE.Group; geometries: THREE.BufferGeometry[]; material: THREE.ShaderMaterial; items: string }>();
   private readonly trundles = new Map<number, { group: THREE.Group; material: THREE.ShaderMaterial }>();
   private trundleParts: THREE.BoxGeometry[] | null = null;
   private readonly kegs = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
@@ -636,7 +637,7 @@ class Renderer implements CraftlandsRenderer {
       this.handBlock.visible = true;
     } else if (block !== undefined && block.id !== AIR && item?.block === block) {
       // Plants, torches, doors and ladders are held as cut-outs of their own tile.
-      this.handModel = this.spriteGeometry(block.shape === "door" || block.shape === "fire" ? block.icon : block.tiles.top, 0.55, block.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
+      this.handModel = this.spriteGeometry(block.shape === "door" || block.shape === "fire" || block.shape === "shelf" ? block.icon : block.tiles.top, 0.55, block.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
       this.handItem.geometry = this.handModel;
       this.handItem.visible = true;
     } else if (item !== undefined) {
@@ -695,6 +696,7 @@ class Renderer implements CraftlandsRenderer {
     this.syncBoulders(snapshot);
     this.syncSigns(snapshot);
     this.syncCookfires(snapshot);
+    this.syncShelves(snapshot);
     this.syncBobber(snapshot);
     this.syncQuills(snapshot);
     this.syncOrbs(snapshot);
@@ -841,6 +843,64 @@ class Renderer implements CraftlandsRenderer {
       this.scene.add(group);
     }
     for (const key of [...this.cookfires.keys()]) if (!seen.has(key)) this.dropCookfire(key);
+  }
+
+  /** How a thing shows out of the pack: a block as its little model, anything flat as a cut-out of its tile. */
+  private itemGeometry(key: string, modelSize: number, spriteSize: number, shapedSize = modelSize): { geometry: THREE.BufferGeometry; lift: number | null } {
+    const block = blockByKey(key);
+    const definition = itemByKey(key);
+    if (block !== undefined && block.shape === "cube" && definition?.block === block) {
+      const box = new THREE.BoxGeometry(modelSize, modelSize, modelSize);
+      this.paintBlockGeometry(box, block);
+      return { geometry: box, lift: modelSize / 2 };
+    }
+    // A shaped block's model is its whole cell scaled down, so it stands on the cell's floor.
+    if (block !== undefined && hasModel(block) && definition?.block === block) return { geometry: this.modelGeometry(block, shapedSize), lift: shapedSize / 2 };
+    return { geometry: this.spriteGeometry(block !== undefined && block.shape !== "door" && block.shape !== "fire" && block.shape !== "shelf" && definition?.block === block ? block.tiles.top : definition?.tile ?? 0, spriteSize, block?.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]), lift: null };
+  }
+
+  /** What stands on each shelf in view: one upright sprite a thing, side by side, facing out from the wall. */
+  private syncShelves(snapshot: CraftlandsSnapshot): void {
+    const seen = new Set<string>();
+    for (const shelf of snapshot.shelves) {
+      const key = `${shelf.x},${shelf.y},${shelf.z}`;
+      seen.add(key);
+      const items = `${shelf.facing}:${shelf.items.join("|")}`;
+      let entry = this.shelves.get(key);
+      if (entry !== undefined && entry.items !== items) { this.dropShelf(key); entry = undefined; }
+      if (entry === undefined) {
+        const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, side: THREE.DoubleSide, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } } });
+        const group = new THREE.Group();
+        const geometries: THREE.BufferGeometry[] = [];
+        shelf.items.forEach((itemKey, index) => {
+          if (itemKey === "" || itemByKey(itemKey) === undefined) return;
+          const { geometry, lift } = this.itemGeometry(itemKey, 0.3, 0.36, 0.44);
+          const mesh = new THREE.Mesh(geometry, material);
+          // Left and right along the board, a little out from the wall, standing on its top; a block sits a touch askew.
+          mesh.position.set(index === 0 ? -0.24 : 0.24, 7 / 16 + (lift ?? 0.18), -0.5 + 3.5 / 16);
+          if (lift !== null) mesh.rotation.y = index === 0 ? 0.35 : -0.3;
+          geometries.push(geometry);
+          group.add(mesh);
+        });
+        group.position.set(shelf.x + 0.5, shelf.y, shelf.z + 0.5);
+        // Drawn for a shelf on the north wall, then turned to whichever wall it hangs on.
+        group.rotation.y = shelf.facing === 0 ? 0 : shelf.facing === 1 ? -Math.PI / 2 : shelf.facing === 2 ? Math.PI : Math.PI / 2;
+        this.scene.add(group);
+        entry = { group, geometries, material, items };
+        this.shelves.set(key, entry);
+      }
+      (entry.material.uniforms["brightness"]!.value as THREE.Color).setScalar(this.brightnessAt(shelf.x + 0.5, shelf.y + 0.6, shelf.z + 0.5));
+    }
+    for (const key of [...this.shelves.keys()]) if (!seen.has(key)) this.dropShelf(key);
+  }
+
+  private dropShelf(key: string): void {
+    const entry = this.shelves.get(key);
+    if (entry === undefined) return;
+    this.scene.remove(entry.group);
+    for (const geometry of entry.geometries) geometry.dispose();
+    entry.material.dispose();
+    this.shelves.delete(key);
   }
 
   private dropCookfire(key: string): void {
@@ -1038,19 +1098,8 @@ class Renderer implements CraftlandsRenderer {
       let entry = this.items.get(item.id);
       if (entry === undefined || entry.key !== item.key) {
         if (entry !== undefined) this.dropItem(entry);
-        const block = blockByKey(item.key);
-        const definition = itemByKey(item.key);
         const group = new THREE.Group();
-        let geometry: THREE.BufferGeometry;
-        if (block !== undefined && block.shape === "cube" && definition?.block === block) {
-          const box = new THREE.BoxGeometry(0.25, 0.25, 0.25);
-          this.paintBlockGeometry(box, block);
-          geometry = box;
-        } else if (block !== undefined && hasModel(block) && definition?.block === block) {
-          geometry = this.modelGeometry(block, 0.25);
-        } else {
-          geometry = this.spriteGeometry(block !== undefined && block.shape !== "door" && block.shape !== "fire" && definition?.block === block ? block.tiles.top : definition?.tile ?? 0, 0.3, block?.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
-        }
+        const geometry = this.itemGeometry(item.key, 0.25, 0.3).geometry;
         const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } }, side: THREE.DoubleSide });
         group.add(new THREE.Mesh(geometry, material));
         entry = { group, material, geometry, key: item.key };
@@ -1388,6 +1437,7 @@ class Renderer implements CraftlandsRenderer {
     this.skiffs.clear();
     for (const entry of this.trundles.values()) { this.scene.remove(entry.group); entry.material.dispose(); }
     this.trundles.clear();
+    for (const key of [...this.shelves.keys()]) this.dropShelf(key);
     for (const entry of this.kegs.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
     this.kegs.clear();
     for (const entry of this.boulders.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }

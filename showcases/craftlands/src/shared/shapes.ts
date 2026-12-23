@@ -109,6 +109,12 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
       };
       return freeze([along(12 * P, 1, true), along(0, 12 * P, false)]);
     }
+    case "shelf": {
+      // A board against its wall at knee height, on two brackets. The crosshair takes the whole of it, and what stands on it, as one.
+      const turn = (box: Box): Box => definition.facing === 0 ? box : definition.facing === 2 ? [1 - box[3], box[1], 1 - box[5], 1 - box[0], box[4], 1 - box[2]] : definition.facing === 1 ? [1 - box[5], box[1], box[0], 1 - box[2], box[4], box[3]] : [box[2], box[1], 1 - box[3], box[5], box[4], 1 - box[0]];
+      if (purpose !== "render") return freeze([turn([0, 2 * P, 0, 1, 13 * P, 7 * P])]);
+      return freeze([turn([0, 5 * P, 0, 1, 7 * P, 7 * P]), turn([2 * P, 2 * P, 0, 3 * P, 5 * P, 5 * P]), turn([13 * P, 2 * P, 0, 14 * P, 5 * P, 5 * P])]);
+    }
     case "track": return freeze([[0, 0, 0, 1, 2 * P, 1]]);
     case "fire": return freeze([purpose === "render" ? [P, 0, P, 15 * P, 4 * P, 15 * P] : [P, 0, P, 15 * P, 8 * P, 15 * P]]);
     case "gate": return freeze(gateBoxes(definition, purpose));

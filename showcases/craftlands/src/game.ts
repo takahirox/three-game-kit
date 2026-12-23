@@ -94,6 +94,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
+  { id: "shelf", title: "Pride of Place", description: "Stand something on a shelf", item: "*shelved", icon: "shelf" },
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
 ]);
@@ -216,7 +217,11 @@ export const CHIME_NOTES: readonly number[] = Object.freeze([0, 2, 4, 7, 9, 12, 
 const CHIME_NOTE_COLORS: readonly number[] = Object.freeze([0xe2553f, 0xe8823a, 0xe8a33a, 0xd9c23c, 0x8fbf3f, 0x3fae6a, 0x2f9c95, 0x3f7fd0, 0x7a5fd0, 0xc45fb5]);
 const COOKFIRE_SLOTS = 4;
 const COOKFIRE_VIEW_RANGE = 64;
+const SHELF_VIEW_RANGE = 40;
 const COOKFIRE_PACE = 1.5;
+/** A shelf and the two things that can stand on it. */
+interface Shelf { readonly x: number; readonly y: number; readonly z: number; readonly slots: ({ key: string; damage: number } | null)[]; }
+const SHELF_SLOTS = 2;
 interface Cookfire { readonly x: number; readonly y: number; readonly z: number; readonly slots: ({ key: string; ticks: number } | null)[]; }
 /** What an item turns into over an open fire: only food cooks there, ore and sand want a furnace. */
 function fireCooks(key: string | null | undefined): Readonly<{ key: string; ticks: number }> | null {
@@ -297,6 +302,7 @@ type SaveShape = Readonly<{
   readonly effects?: SaveValue;
   readonly signs?: SaveValue;
   readonly cookfires?: SaveValue;
+  readonly shelves?: SaveValue;
   readonly chimes?: SaveValue;
   readonly relays?: SaveValue;
   readonly relayDue?: SaveValue;
@@ -570,6 +576,7 @@ class Game implements CraftlandsGame {
       // Relays set to a longer wait, and those part-way through one: [x, y, z, step] and [x, y, z, want, ticks left].
       relays: [...this.relayWaits].slice(0, 4096).map(([key, step]) => [...key.split(",").map(Number), step]),
       relayDue: [...this.relayDue.values()].slice(0, 4096).map((flip) => [flip.x, flip.y, flip.z, flip.want ? 1 : 0, Math.max(0, flip.due - this.tick)]),
+      shelves: [...this.shelves.values()].slice(0, 4096).map((shelf) => [shelf.x, shelf.y, shelf.z, shelf.slots.map((slot) => (slot === null ? null : [slot.key, slot.damage]))]) as unknown as SaveValue,
       cookfires: [...this.cookfires.values()].filter((fire) => fire.slots.some((slot) => slot !== null)).map((fire) => [fire.x, fire.y, fire.z, fire.slots.map((slot) => (slot === null ? null : [slot.key, slot.ticks]))]) as unknown as SaveValue,
       signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => [sign.x, sign.y, sign.z, sign.lines.join("\n")]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
@@ -656,6 +663,13 @@ class Game implements CraftlandsGame {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isInteger(value)) || this.chimes.size >= 4096) continue;
       const [cx, cy, cz, note] = entry as number[];
       if (note! > 0 && note! < CHIME_NOTES.length) this.chimes.set(`${cx},${cy},${cz}`, note!);
+    }
+    this.shelves.clear();
+    if (Array.isArray(data.shelves)) for (const entry of data.shelves) {
+      if (!Array.isArray(entry) || entry.length !== 4 || !Array.isArray(entry[3]) || ![entry[0], entry[1], entry[2]].every((value) => typeof value === "number" && Number.isInteger(value)) || this.shelves.size >= 4096) continue;
+      const slots = new Array<{ key: string; damage: number } | null>(SHELF_SLOTS).fill(null);
+      (entry[3] as readonly SaveValue[]).slice(0, SHELF_SLOTS).forEach((raw, index) => { if (Array.isArray(raw) && typeof raw[0] === "string" && itemByKey(raw[0]) !== undefined) slots[index] = { key: raw[0], damage: typeof raw[1] === "number" && Number.isInteger(raw[1]) ? raw[1] : 0 }; });
+      if (slots.some((slot) => slot !== null)) this.shelves.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, slots });
     }
     this.cookfires.clear();
     if (Array.isArray(data.cookfires)) for (const entry of data.cookfires) {
@@ -754,6 +768,7 @@ class Game implements CraftlandsGame {
     this.boulders = [];
     this.effects.clear();
     this.cookfires.clear();
+    this.shelves.clear();
     this.chimes.clear();
     this.relayWaits.clear();
     this.relayDue.clear();
@@ -1001,6 +1016,7 @@ class Game implements CraftlandsGame {
     if (tick % 40 === 0 && this.signs.size > 0) this.pruneSigns();
     if (tick % 40 === 20 && this.chimes.size > 0) for (const key of [...this.chimes.keys()]) { const [cx, cy, cz] = key.split(",").map(Number) as [number, number, number]; if (this.world.isLoaded(cx, cz) && this.world.get(cx, cy, cz) !== CHIME) this.chimes.delete(key); }
     if (this.cookfires.size > 0) this.stepCookfires(tick);
+    if (this.shelves.size > 0 && tick % 10 === 5) this.stepShelves();
     if (this.leafWatch.size > 0) this.stepLeaves(tick);
     if (this.hearthTicks > 0) this.hearthTicks -= 1;
     if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
@@ -1657,6 +1673,60 @@ class Game implements CraftlandsGame {
   }
 
   private readonly cookfires = new Map<string, Cookfire>();
+  private readonly shelves = new Map<string, Shelf>();
+
+  /** Stands the thing in hand on a shelf, or with a bare hand takes down the last thing stood there. */
+  private tendShelf(x: number, y: number, z: number): boolean {
+    const key = `${x},${y},${z}`;
+    const held = this.heldStack();
+    const shelf = this.shelves.get(key);
+    if (held === null) {
+      if (shelf === undefined) return false;
+      let last = -1;
+      shelf.slots.forEach((slot, index) => { if (slot !== null) last = index; });
+      if (last < 0) return false;
+      const taken = shelf.slots[last]!;
+      shelf.slots[last] = null;
+      if (shelf.slots.every((slot) => slot === null)) this.shelves.delete(key);
+      if (this.mode === "survival" && this.inventory.add(taken.key, 1, [this.selectedSlot], taken.damage) > 0) this.spawnItem(taken.key, 1, taken.damage, vec3(x + 0.5, y + 0.6, z + 0.5), this.player.yaw + Math.PI, 0.5);
+      this.swing = 1; this.dirtySinceSave = true;
+      this.emit("shelf-cleared", taken.key);
+      return true;
+    }
+    const state = shelf ?? { x, y, z, slots: new Array<{ key: string; damage: number } | null>(SHELF_SLOTS).fill(null) };
+    const free = state.slots.indexOf(null);
+    // A full shelf still answers, so the thing in hand is not set down as a block by the same click.
+    if (free < 0) return true;
+    state.slots[free] = { key: held.key, damage: held.damage };
+    this.shelves.set(key, state);
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.swing = 1; this.dirtySinceSave = true;
+    this.pendingObtained.add("*shelved");
+    this.emit("shelf-set", held.key, free);
+    return true;
+  }
+
+  /** A shelf that has come off its wall lets go of what stood on it. */
+  private stepShelves(): void {
+    for (const [key, shelf] of this.shelves) {
+      if (!this.world.isLoaded(shelf.x, shelf.z) || this.world.definition(shelf.x, shelf.y, shelf.z).shape === "shelf") continue;
+      shelf.slots.forEach((slot, index) => { if (slot !== null) this.spawnItem(slot.key, 1, slot.damage, vec3(shelf.x + 0.5, shelf.y + 0.5, shelf.z + 0.5), index * Math.PI, 0.4); });
+      this.shelves.delete(key);
+      this.dirtySinceSave = true;
+    }
+  }
+
+  private shelfViews(): CraftlandsSnapshot["shelves"] {
+    const { x, y, z } = this.player.position;
+    const views: CraftlandsSnapshot["shelves"][number][] = [];
+    for (const shelf of this.shelves.values()) {
+      if (Math.abs(shelf.x + 0.5 - x) > SHELF_VIEW_RANGE || Math.abs(shelf.z + 0.5 - z) > SHELF_VIEW_RANGE || Math.abs(shelf.y - y) > SHELF_VIEW_RANGE) continue;
+      const definition = this.world.definition(shelf.x, shelf.y, shelf.z);
+      if (definition.shape !== "shelf") continue;
+      views.push(Object.freeze({ x: shelf.x, y: shelf.y, z: shelf.z, facing: definition.facing, items: Object.freeze(shelf.slots.map((slot) => slot?.key ?? "")) }));
+    }
+    return Object.freeze(views);
+  }
 
   /** Lays the thing in hand on a cookfire if it will cook there; a bare hand takes back whatever is still raw. */
   private tendCookfire(x: number, y: number, z: number, tick: number): boolean {
@@ -2019,6 +2089,7 @@ class Game implements CraftlandsGame {
           this.swing = 1; this.dirtySinceSave = true; return;
         }
         if (blockId === COOKFIRE && this.tendCookfire(target.x, target.y, target.z, tick)) return;
+        if (targeted?.shape === "shelf" && !this.held.sneak && this.tendShelf(target.x, target.y, target.z)) return;
         if (targeted?.amber === "relay") {
           // Each use steps the wait to the next longer one, and round to the shortest again.
           const key = `${target.x},${target.y},${target.z}`;
@@ -2390,6 +2461,12 @@ class Game implements CraftlandsGame {
       case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK))) { blocked(); return; } break;
       case "lantern": if (!below.solid) { blocked(); return; } break;
       case "track": if (!isFullCube(below)) { blocked(); return; } break;
+      case "shelf": {
+        // A shelf hangs on the side of a full block.
+        if (target.normal.y !== 0 || targetDefinition === undefined || !isFullCube(targetDefinition) || targetDefinition.replaceable) { blocked(); return; }
+        definition = blockById(base.id + (target.normal.z === 1 ? 0 : target.normal.x === -1 ? 1 : target.normal.z === -1 ? 2 : 3));
+        break;
+      }
       // A gate bars the way of whoever sets it; a hatch hinges on the far edge, in the floor or the top of the cell.
       case "gate": definition = blockById(base.id + (facingFromYaw(this.player.yaw) % 2)); break;
       case "hatch": {
@@ -2641,6 +2718,11 @@ class Game implements CraftlandsGame {
       if (block.shape === "sign") return say("Write on the signpost");
       if (block.amber === "relay") return say(`Set the ${block.id >= CONTRARY ? "contrary" : "relay"}'s wait (now ${RELAY_WAITS[this.relayWaits.get(`${target!.x},${target!.y},${target!.z}`) ?? 0]! / 60} s)`);
       if (block.id === CHIME) return say(`Tune the chime (note ${(this.chimes.get(`${target!.x},${target!.y},${target!.z}`) ?? 0) + 1} of ${CHIME_NOTES.length})`);
+      if (block.shape === "shelf" && !this.held.sneak) {
+        const stood = this.shelves.get(`${target!.x},${target!.y},${target!.z}`)?.slots.filter((entry) => entry !== null) ?? [];
+        if (item !== undefined) return say(stood.length >= SHELF_SLOTS ? "The shelf is full" : `Stand the ${item.name} on the shelf`);
+        if (stood.length > 0) return say(`Take the ${itemByKey(stood[stood.length - 1]!.key)?.name ?? "thing"} down`);
+      }
       if (block.id === COOKFIRE) {
         const fire = this.cookfires.get(`${target!.x},${target!.y},${target!.z}`);
         const laid = fire === undefined ? 0 : fire.slots.filter((entry) => entry !== null).length;
@@ -3255,6 +3337,7 @@ class Game implements CraftlandsGame {
         if (!definition.upper && !this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition);
         return;
       }
+      case "shelf": { const [dx, dz] = FACING_OFFSET[definition.facing]!; if (!isFullCube(this.world.definition(x + dx, y, z + dz))) this.pop(x, y, z, definition); return; }
       case "ladder": { const [dx, dz] = FACING_OFFSET[definition.facing]!; if (!isFullCube(this.world.definition(x + dx, y, z + dz))) this.pop(x, y, z, definition); return; }
       case "bush": case "lantern": if (!this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition); return;
       case "sign": if (!isFullCube(this.world.definition(x, y - 1, z))) this.pop(x, y, z, definition); return;
@@ -3793,6 +3876,7 @@ class Game implements CraftlandsGame {
       boss: this.bossView(),
       signs: this.signViews(),
       cookfires: this.cookfireViews(),
+      shelves: this.shelfViews(),
       chimes: this.chimeViews(),
       writing: this.writingAt === null ? null : Object.freeze({ ...this.writingAt, lines: Object.freeze([...(this.signs.get(`${this.writingAt.x},${this.writingAt.y},${this.writingAt.z}`)?.lines ?? [])]) }),
       effects: Object.freeze([...this.effects].map(([kind, ticks]) => Object.freeze({ kind, name: EFFECTS[kind].name, ticks, total: EFFECTS[kind].ticks }))),

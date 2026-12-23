@@ -3071,3 +3071,106 @@ test("Craftlands delvings: a headframe and hatch mark a ladder shaft down to a t
   expect(worked.stops).toBe(1);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands shelves: a shelf hangs on a wall, shows off two things stood on it, gives them back as they were, and lets go of them when its wall goes", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      useAt: (from: readonly [number, number, number], at: readonly [number, number, number]) => {
+        const game = window.__CRAFTLANDS__!;
+        game.command(`/tp ${from[0]} ${from[1]} ${from[2]}`); game.advance(0.2);
+        const eye = game.snapshot().player.position;
+        const dx = at[0] - eye.x; const dz = at[2] - eye.z;
+        game.setLook(Math.atan2(-dx, -dz), Math.atan2(at[1] - (eye.y + 1.62), Math.hypot(dx, dz))); game.advance(0.1);
+        const prompt = game.snapshot().prompt?.text ?? null;
+        game.setHeld({ use: true }); game.advance(1 / 60); game.setHeld({ use: false }); game.advance(0.2);
+        return prompt;
+      },
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = key === "" ? game.snapshot().hotbar.findIndex((entry) => entry === null) : game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return matchRecipe(["planks", "planks", "planks", "stick", null, "stick", null, null, null], 3)?.result ?? null;
+  });
+  expect(made).toEqual({ key: "shelf", count: 2 });
+
+  // A plank wall to the north and one to the east. A shelf hangs on the side of a wall, facing out from it, and nowhere else.
+  const hung = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    for (let x = 37; x <= 43; x += 1) for (let y = 66; y <= 68; y += 1) game().command(`/setblock ${x} ${y} -171 planks`);
+    for (let z = -170; z <= -168; z += 1) for (let y = 66; y <= 68; y += 1) game().command(`/setblock 44 ${y} ${z} planks`);
+    game().give("shelf", 3); game().give("iron_pickaxe", 1, 37); game().give("planks", 2); game().give("apple", 3); game().advance(0.1);
+    hold("shelf");
+    useAt([39.5, 66, -168.5], [39.5, 67.5, -170]);
+    useAt([42.5, 66, -168.5], [44, 67.5, -168.5]);
+    // On the floor it will not go.
+    useAt([40.5, 66, -166.5], [40.5, 66, -165.5]);
+    return { blocks: [game().blockAt(39, 67, -170), game().blockAt(43, 67, -169), game().blockAt(40, 66, -166)], left: game().inspectInventory()["shelf"], refused: game().events().some((event) => event.kind === "place-blocked" && event.subject === "shelf") };
+  });
+  expect(hung.blocks).toEqual(["shelf", "shelf_east", "air"]);
+  expect(hung.left).toBe(1);
+  expect(hung.refused).toBe(true);
+
+  // Two things stand on it, each one off the stack in hand; a third has nowhere to go and stays in hand.
+  const stood = await page.evaluate(() => {
+    const prompts: (string | null)[] = [];
+    hold("iron_pickaxe"); prompts.push(useAt([39.5, 66, -168.5], [39.5, 67.4, -169.8]));
+    hold("planks"); prompts.push(useAt([39.5, 66, -168.5], [39.5, 67.4, -169.8]));
+    hold("apple"); prompts.push(useAt([39.5, 66, -168.5], [39.5, 67.4, -169.8]));
+    prompts.push(useAt([42.5, 66, -168.5], [43.8, 67.4, -168.5]));
+    return { prompts, shelves: game().snapshot().shelves.map((shelf) => ({ at: [shelf.x, shelf.y, shelf.z], facing: shelf.facing, items: shelf.items })), pack: game().inspectInventory(), wall: game().blockAt(39, 67, -171), milestone: game().snapshot().milestones.includes("shelf") };
+  });
+  expect(stood.prompts).toEqual(["Stand the Iron Pickaxe on the shelf", "Stand the Oak Planks on the shelf", "The shelf is full", "Stand the Apple on the shelf"]);
+  expect(stood.shelves).toEqual([{ at: [39, 67, -170], facing: 0, items: ["iron_pickaxe", "planks"] }, { at: [43, 67, -169], facing: 1, items: ["apple", ""] }]);
+  expect(stood.pack["iron_pickaxe"]).toBeUndefined();
+  expect(stood.pack["planks"]).toBe(1);
+  expect(stood.pack["apple"]).toBe(2);
+  expect(stood.wall).toBe("planks");
+  expect(stood.milestone).toBe(true);
+
+  // A bare hand takes down the last thing stood there, then the one before, as worn as it went up.
+  const taken = await page.evaluate(() => {
+    hold("");
+    const prompts = [useAt([39.5, 66, -168.5], [39.5, 67.4, -169.8]), useAt([39.5, 66, -168.5], [39.5, 67.4, -169.8])];
+    game().advance(0.1);
+    const pick = game().snapshot().inventory.find((entry) => entry?.key === "iron_pickaxe");
+    hold("");
+    const bare = useAt([39.5, 66, -168.5], [39.5, 67.4, -169.8]);
+    return { prompts, bare, shelves: game().snapshot().shelves.map((shelf) => shelf.items), planks: game().inspectInventory()["planks"], damage: pick?.damage };
+  });
+  expect(taken.prompts).toEqual(["Take the Oak Planks down", "Take the Iron Pickaxe down"]);
+  expect(taken.bare).toBeNull();
+  expect(taken.shelves).toEqual([["apple", ""]]);
+  expect(taken.planks).toBe(2);
+  expect(taken.damage).toBe(37);
+
+  // What stands on a shelf is still there after saving and coming back; when its wall goes, shelf and all come down.
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  const fallen = await page.evaluate(() => {
+    game().advance(0.3);
+    const kept = game().snapshot().shelves.map((shelf) => ({ at: [shelf.x, shelf.y, shelf.z], items: shelf.items }));
+    game().command("/setblock 44 67 -169 air"); game().advance(0.5);
+    const lying = game().snapshot().items.map((item) => item.key).sort();
+    return { kept, block: game().blockAt(43, 67, -169), shelves: game().snapshot().shelves.length, lying };
+  });
+  expect(fallen.kept).toEqual([{ at: [43, 67, -169], items: ["apple", ""] }]);
+  expect(fallen.block).toBe("air");
+  expect(fallen.shelves).toBe(0);
+  expect(fallen.lying).toEqual(["apple", "shelf"]);
+  expect(pageErrors).toEqual([]);
+});
