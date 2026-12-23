@@ -436,7 +436,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(BOOKSHELF, "bookshelf", "Bookshelf", { hardness: 1.5, tool: "axe", top: TILE.planks, side: TILE.bookshelf, color: 0xa8845a, sound: "wood" }),
   block(ICE, "ice", "Ice", { opaque: false, hardness: 0.5, tool: "pickaxe", drop: null, lightFilter: 2, top: TILE.ice, color: 0x9fd2ff, sound: "glass" }),
   block(CLAY, "clay", "Clay", { hardness: 0.6, tool: "shovel", drop: "clay_ball", dropCount: [4, 4], top: TILE.clay, color: 0x9ea4b0, sound: "gravel" }),
-  block(SAPLING, "sapling", "Oak Sapling", { solid: false, opaque: false, shape: "cross", hardness: 0, top: TILE.sapling, color: 0x4f8a2a, sound: "grass" }),
+  block(SAPLING, "sapling", "Sapling", { solid: false, opaque: false, shape: "cross", hardness: 0, top: TILE.sapling, color: 0x4f8a2a, sound: "grass" }),
   block(BED, "bed", "Bed", { opaque: false, shape: "slab", hardness: 0.2, top: TILE.bedTop, side: TILE.bedSide, bottom: TILE.planks, color: 0xb02e26, sound: "wood" }),
   block(SNOW_LAYER, "snow", "Snow", { solid: false, opaque: false, shape: "slab", slabHeight: 0.125, hardness: 0.1, tool: "shovel", drop: "snowball", top: TILE.snow, color: 0xf4fbfb, replaceable: true, sound: "snow" }),
   ...slabPair(OAK_SLAB, "oak_slab", "Oak Slab", "planks", { hardness: 2, tool: "axe", top: TILE.planks, color: 0xc8955a, sound: "wood" }),

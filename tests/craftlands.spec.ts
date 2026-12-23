@@ -3478,6 +3478,24 @@ test("Craftlands gloam: amber stills ringed water into a pool that leads to a re
   expect(isles.under).toBe("gloam_turf");
   expect(isles.seen).toEqual(["duskstone", "gloam_turf", "glowbough_log", "glowbough_leaves", "wispgrass", "starbloom"]);
   expect(isles.stray).toEqual([]);
+
+  // A sod of gloam turf carried home is enough to raise a glowbough there: a sapling takes after the ground it is rooted in.
+  const grown = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    game().command("/setblock 42 65 -170 gloam_turf"); game().command("/setblock 42 66 -170 sapling"); game().command("/setblock 38 66 -170 sapling");
+    game().give("mulch", 40); game().advance(0.1); hold("mulch");
+    const start = game().events().length;
+    for (let tries = 0; tries < 16 && game().blockAt(42, 66, -170) === "sapling"; tries += 1) useAt([42.5, 66, -167.5], [42.5, 66.3, -169.5]);
+    for (let tries = 0; tries < 16 && game().blockAt(38, 66, -170) === "sapling"; tries += 1) useAt([38.5, 66, -167.5], [38.5, 66.3, -169.5]);
+    const crown = new Set<string>();
+    for (let dy = 4; dy <= 9; dy += 1) for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) crown.add(game().blockAt(42 + dx, 66 + dy, -170 + dz));
+    return { on: game().blockAt(42, 66, -170), off: game().blockAt(38, 66, -170), leaves: crown.has("glowbough_leaves"), kinds: game().events().slice(start).filter((event) => event.kind === "tree-grown").map((event) => event.subject) };
+  });
+  expect(grown.on).toBe("glowbough_log");
+  expect(grown.leaves).toBe(true);
+  expect(["oak_log", "birch_log"]).toContain(grown.off);
+  expect(grown.kinds[0]).toBe("glow");
+  expect(["oak", "birch"]).toContain(grown.kinds[1]);
   expect(pageErrors).toEqual([]);
 });
 

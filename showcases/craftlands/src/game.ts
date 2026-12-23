@@ -3523,9 +3523,10 @@ class Game implements CraftlandsGame {
   }
 
   private growTree(x: number, y: number, z: number, tick: number): void {
-    // A sapling grows into whatever tree its biome favours.
-    const kind = treeKindFor(this.world.biomeAt(x, z), hash3(x, z, y, tick + 3));
-    const trunk = (kind === "pine" ? 6 : 4) + Math.floor(hash3(x, y, z, tick) * (kind === "pine" ? 4 : 3));
+    // A sapling grows into whatever tree its biome favours; rooted in gloam turf it grows a glowbough, wherever the turf has been carried.
+    const biome = this.world.biomeAt(x, z);
+    const kind = biome === BIOME.gloam || this.world.get(x, y - 1, z) === GLOAM_TURF ? "glow" : treeKindFor(biome, hash3(x, z, y, tick + 3));
+    const trunk = (kind === "pine" ? 6 : kind === "glow" ? 5 : 4) + Math.floor(hash3(x, y, z, tick) * (kind === "pine" ? 4 : 3));
     if (y + trunk + 3 >= HEIGHT) return;
     for (let dy = 1; dy <= trunk; dy += 1) if (this.world.get(x, y + dy, z) !== AIR) return;
     stampTree(kind, trunk + 1, tick, x, y - 1, z, (px, py, pz, id, onlyAir) => { if (!onlyAir || this.world.get(px, py, pz) === AIR) this.world.set(px, py, pz, id); });
