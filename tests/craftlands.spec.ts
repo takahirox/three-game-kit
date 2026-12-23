@@ -3480,3 +3480,172 @@ test("Craftlands gloam: amber stills ringed water into a pool that leads to a re
   expect(isles.stray).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands driftlings: the Gloam's floating herd trades silk for starbloom, and a wing of that silk carries the wayfarer from isle to isle", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      game: () => window.__CRAFTLANDS__!,
+      hold: (key: string) => {
+        const game = window.__CRAFTLANDS__!;
+        const slot = key === "" ? game.snapshot().hotbar.findIndex((entry) => entry === null) : game.snapshot().hotbar.findIndex((entry) => entry?.key === key);
+        game.press(`select-${slot + 1}` as never); game.advance(0.05);
+      },
+    });
+  });
+  await page.click('[data-hud-action="start"]');
+
+  const made = await page.evaluate(async () => {
+    const { matchRecipe } = await import("/showcases/craftlands/src/shared/recipes.ts" as string) as { matchRecipe: (grid: readonly (string | null)[], size: number) => { result: { key: string; count: number } } | null };
+    return matchRecipe(["drift_silk", "drift_silk", "drift_silk", "drift_silk", "stick", "drift_silk", "stick", null, "stick"], 3)?.result ?? null;
+  });
+  expect(made).toEqual({ key: "driftwing", count: 1 });
+
+  // Left to itself the Gloam fills with driftlings and nothing else gentle, hanging clear of the ground.
+  const herd = await page.evaluate(() => {
+    game().loadScenario("gloam"); game().advance(0.5);
+    for (let round = 0; round < 3; round += 1) game().advance(20);
+    const snapshot = game().snapshot();
+    const gentle = snapshot.mobs.filter((mob) => !["gloomkin", "sporecap", "thornback"].includes(mob.kind));
+    const kinds = [...new Set(gentle.map((mob) => mob.kind))];
+    const heights = gentle.map((mob) => {
+      let ground = Math.floor(mob.position.y);
+      while (ground > 0 && game().blockAt(Math.floor(mob.position.x), ground, Math.floor(mob.position.z)) === "air") ground -= 1;
+      return ground > 0 ? mob.position.y - (ground + 1) : -1;
+    });
+    return { kinds, count: gentle.length, aloft: heights.filter((height) => height > 0.8).length, heights: heights.map((height) => Math.round(height * 10) / 10) };
+  });
+  expect(herd.kinds).toEqual(["driftling"]);
+  expect(herd.count).toBeGreaterThanOrEqual(2);
+  // (One brushing a glowbough's crown, or out over the mist, is still aloft in its own way.)
+  expect(herd.aloft, JSON.stringify(herd.heights)).toBeGreaterThanOrEqual(herd.count * 0.6);
+
+  // One called down with a starbloom takes it and leaves a skein of silk; it will not take another straight away.
+  const fed = await page.evaluate(() => {
+    game().command("/gamemode survival"); game().advance(0.05);
+    const before = game().snapshot().mobs.map((mob) => mob.id);
+    game().command("/spawn driftling"); game().advance(0.2);
+    const id = game().snapshot().mobs.find((mob) => !before.includes(mob.id))!.id;
+    const find = () => game().snapshot().mobs.find((mob) => mob.id === id)!;
+    hold(""); game().advance(5);
+    const high = find().position.y - game().snapshot().player.position.y;
+    game().give("starbloom", 3); game().advance(0.1); hold("starbloom");
+    const aim = () => {
+      const eye = game().snapshot().player.position; const mob = find();
+      const dx = mob.position.x - eye.x; const dz = mob.position.z - eye.z;
+      game().setLook(Math.atan2(-dx, -dz), Math.atan2(mob.position.y + 0.5 - (eye.y + 1.62), Math.hypot(dx, dz)));
+      return Math.hypot(dx, dz);
+    };
+    let gap = 99;
+    for (let step = 0; step < 60; step += 1) { gap = aim(); game().advance(0.25); if (gap < 3 && find().position.y - game().snapshot().player.position.y < 2.2) break; }
+    const low = find().position.y - game().snapshot().player.position.y;
+    aim(); game().advance(0.05);
+    const prompt = game().snapshot().prompt?.text ?? null;
+    game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.1);
+    const silk = game().snapshot().items.filter((item) => item.key === "drift_silk").length + (game().inspectInventory()["drift_silk"] ?? 0);
+    aim(); game().setHeld({ use: true }); game().advance(1 / 60); game().setHeld({ use: false }); game().advance(0.1);
+    const events = game().events().filter((event) => event.kind === "mob-fed" || event.kind === "mob-refused").map((event) => [event.kind, event.subject]);
+    return { high, low, gap, prompt, silk, blooms: game().inspectInventory()["starbloom"], events, placed: game().events().some((event) => event.kind === "block-placed") };
+  });
+  expect(fed.high, JSON.stringify(fed)).toBeGreaterThan(1.5);
+  expect(fed.low).toBeLessThan(2.2);
+  expect(fed.silk).toBe(1);
+  expect(fed.blooms).toBe(2);
+  expect(fed.events).toEqual([["mob-fed", "driftling"], ["mob-refused", "driftling"]]);
+  expect(fed.placed).toBe(false);
+
+  // Struck, a driftling does not run: it goes up.
+  const struck = await page.evaluate(() => {
+    const before = game().snapshot().mobs.map((mob) => mob.id);
+    game().command("/spawn driftling"); game().advance(0.2);
+    const id = game().snapshot().mobs.find((mob) => !before.includes(mob.id))!.id;
+    const find = () => game().snapshot().mobs.find((mob) => mob.id === id);
+    // Called down with a bloom, then struck with it: a flower in the hand does a fist's harm.
+    hold("starbloom");
+    const aim = () => {
+      const eye = game().snapshot().player.position; const mob = find()!;
+      const dx = mob.position.x - eye.x; const dz = mob.position.z - eye.z;
+      game().setLook(Math.atan2(-dx, -dz), Math.atan2(mob.position.y + 0.5 - (eye.y + 1.62), Math.hypot(dx, dz)));
+      return Math.hypot(dx, dz);
+    };
+    for (let step = 0; step < 60; step += 1) { const gap = aim(); game().advance(0.25); if (gap < 2.6 && find()!.position.y - game().snapshot().player.position.y < 2) break; }
+    aim(); game().advance(0.02);
+    const start = find()!.position.y;
+    const health = find()!.health;
+    game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false });
+    hold(""); game().advance(2);
+    const after = find();
+    return { hurt: after !== undefined && after.health < health, rose: after === undefined ? 0 : after.position.y - start };
+  });
+  expect(struck.hurt).toBe(true);
+  expect(struck.rose).toBeGreaterThan(1);
+
+  // A driftwing does nothing on the ground or going up. Held in a fall with jump down, it spreads: a slow sink and a long reach.
+  const glide = await page.evaluate(() => {
+    game().command("/gamemode survival"); game().give("driftwing", 1); game().advance(0.1); hold("driftwing");
+    const from = game().snapshot().player.position;
+    game().setHeld({ jump: true }); game().advance(0.3);
+    const hop = game().snapshot().gliding;
+    game().setHeld({ jump: false }); game().advance(1);
+    game().command(`/tp ${from.x} ${from.y + 30} ${from.z}`); game().setLook(Math.PI / 2, 0); game().advance(0.5);
+    const dropping = game().snapshot().player.velocity.y;
+    game().setHeld({ jump: true }); game().advance(3);
+    const level = game().snapshot();
+    const levelAt = level.player.position;
+    game().advance(2);
+    const later = game().snapshot().player.position;
+    game().setLook(Math.PI / 2, -0.7); game().advance(1.5);
+    const dive = game().snapshot().player.velocity;
+    game().setLook(Math.PI / 2, 0); game().advance(1.5);
+    const eased = game().snapshot().player.velocity;
+    game().setHeld({ jump: false }); game().advance(0.2);
+    const furled = game().snapshot();
+    return {
+      hop, dropping, gliding: level.gliding, sink: level.player.velocity.y, pace: Math.hypot(level.player.velocity.x, level.player.velocity.z),
+      west: (levelAt.x - later.x) / 2, drop: (levelAt.y - later.y) / 2,
+      dive: [Math.hypot(dive.x, dive.z), dive.y], eased: [Math.hypot(eased.x, eased.z), eased.y],
+      furled: furled.gliding, falling: furled.player.velocity.y,
+      events: game().events().filter((event) => event.kind === "glide").map((event) => event.subject), milestone: furled.milestones.includes("glided"),
+    };
+  });
+  expect(glide.hop).toBe(false);
+  expect(glide.dropping).toBeLessThan(-8);
+  expect(glide.gliding).toBe(true);
+  expect(glide.sink).toBeCloseTo(-1.3, 1);
+  expect(glide.pace).toBeCloseTo(7.5, 1);
+  expect(glide.west).toBeCloseTo(7.5, 1);
+  expect(glide.drop).toBeCloseTo(1.3, 1);
+  // Tipping forward trades height for speed; levelling off gives the speed back.
+  expect(glide.dive[0]).toBeGreaterThan(13);
+  expect(glide.dive[1]).toBeLessThan(-6);
+  expect(glide.eased[0]).toBeLessThan(8);
+  expect(glide.eased[1]).toBeGreaterThan(-1.6);
+  expect(glide.furled).toBe(false);
+  expect(glide.falling).toBeLessThan(-3);
+  expect(glide.events).toEqual(["spread", "furled"]);
+  expect(glide.milestone).toBe(true);
+
+  // Set down gently from a long drop, the wing spares the fall it would have cost.
+  const landed = await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    game().give("driftwing", 1); game().advance(0.1); hold("driftwing");
+    const health = game().snapshot().player.health;
+    game().command("/tp 40.5 80 -167.5"); game().setLook(0, 0); game().advance(0.4);
+    game().setHeld({ jump: true });
+    for (let second = 0; second < 30 && !game().snapshot().player.grounded; second += 1) game().advance(1);
+    game().setHeld({ jump: false }); game().advance(0.3);
+    const soft = health - game().snapshot().player.health;
+    hold("");
+    game().command("/tp 40.5 80 -167.5"); game().advance(4);
+    return { soft, hard: health - game().snapshot().player.health, phase: game().snapshot().phase };
+  });
+  // (The scenario was loaded mid-fall, a long way up in another realm: it starts at rest all the same.)
+  expect(landed.phase).toBe("playing");
+  expect(landed.soft).toBe(0);
+  expect(landed.hard).toBeGreaterThan(5);
+  expect(pageErrors).toEqual([]);
+});

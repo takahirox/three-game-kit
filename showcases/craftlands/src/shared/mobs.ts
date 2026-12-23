@@ -2,13 +2,13 @@
  * Mob definitions, deterministic AI, spawning and persistence. Authority-neutral: no DOM, no Three.js,
  * no Math.random — every roll comes from the context's seeded rng so a server would step identically.
  */
-import { AIR, GRASS, WATER, blockById } from "./blocks.js";
+import { AIR, GLOAM_TURF, GRASS, WATER, blockById } from "./blocks.js";
 import { hash3 } from "./noise.js";
 import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
 import { HEIGHT } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "loper" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake" | "driftling";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -30,6 +30,8 @@ export interface MobDefinition {
   readonly favourite: string | null;
   /** Lives in water: swims instead of walking, and cannot last long out of it. */
   readonly aquatic: boolean;
+  /** Hangs in the air a little way over the ground, and never falls. */
+  readonly floats: boolean;
   /** Keeps to a post, turns to face a visitor, and cannot be harmed. */
   readonly steadfast: boolean;
   /** Roused rather than met by chance: never spawns or thins out on its own, and its health shows across the top of the view. */
@@ -43,8 +45,8 @@ export const REST_TICKS = 7200;
 /** How long a clipped tuftram takes to grow its fleece back. */
 export const SHORN_TICKS = 7200;
 
-function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic" | "steadfast" | "boss"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean; readonly steadfast?: boolean; readonly boss?: boolean }): MobDefinition {
-  return Object.freeze({ kind, name, aquatic: false, steadfast: false, boss: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
+function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic" | "steadfast" | "boss" | "floats"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean; readonly floats?: boolean; readonly steadfast?: boolean; readonly boss?: boolean }): MobDefinition {
+  return Object.freeze({ kind, name, aquatic: false, steadfast: false, boss: false, floats: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
 }
 
 export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.freeze({
@@ -58,6 +60,7 @@ export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.
   gloomkin: define("gloomkin", "Gloomkin", { halfWidth: 0.35, height: 1.7, eyeHeight: 1.35, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "amber_shard", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6, favourite: null }),
   sporecap: define("sporecap", "Sporecap", { halfWidth: 0.3, height: 1.5, eyeHeight: 0.8, maxHealth: 18, speed: 2.5, hostile: true, drops: [{ key: "spore_powder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3, favourite: null }),
   stonewake: define("stonewake", "Stonewake", { halfWidth: 0.7, height: 2.8, eyeHeight: 2.35, maxHealth: 150, speed: 1.8, hostile: true, drops: [{ key: "wakeheart", min: 1, max: 1 }, { key: "amber_shard", min: 4, max: 8 }], xp: 60, attackDamage: 9, attackReach: 4, favourite: null, boss: true }),
+  driftling: define("driftling", "Driftling", { halfWidth: 0.3, height: 0.9, eyeHeight: 0.6, maxHealth: 6, speed: 0.9, hostile: false, drops: [{ key: "drift_silk", min: 1, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "starbloom", floats: true }),
   thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6, favourite: null }),
 });
 
@@ -503,8 +506,9 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         mob.wanderTicks -= 1;
         if (mob.wanderTicks <= 0) {
           mob.wanderTicks = 120 + Math.floor(roll(1) * 240);
-          mob.moving = roll(2) < 0.5;
+          mob.moving = roll(2) < (definition.floats ? 0.8 : 0.5);
           mob.wanderYaw = roll(3) * Math.PI * 2;
+          if (definition.floats) mob.drift = (roll(5) - 0.5) * 2;
         }
       }
       if (mob.moving && mob.grounded && !mob.inWater && unsafeAhead(world, mob, mob.wanderYaw)) {
@@ -512,6 +516,8 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         if (mob.panicTicks > 0) mob.wanderYaw += Math.PI / 2;
         else mob.wanderTicks = Math.min(mob.wanderTicks, 30);
       }
+      // A floater keeps over the isles: where there is nothing under the way ahead, it comes about.
+      if (definition.floats && mob.moving && world.heightAt(Math.floor(mob.position.x - Math.sin(mob.wanderYaw) * 4), Math.floor(mob.position.z - Math.cos(mob.wanderYaw) * 4)) < 0) mob.wanderYaw += Math.PI * 0.75;
       if (mob.moving) {
         mob.yaw = mob.wanderYaw;
         wishX = -Math.sin(mob.yaw) * definition.speed * pace;
@@ -553,6 +559,14 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     vz += (wishZ - vz) * control;
     if (mob.inWater && definition.aquatic) {
       vy += (mob.drift * definition.speed - vy) * 0.2;
+    } else if (definition.floats) {
+      // A floater holds a height of its own choosing over whatever is under it, and goes up out of reach when struck.
+      const ground = world.heightAt(Math.floor(mob.position.x), Math.floor(mob.position.z));
+      // It comes down to head height for a treat held out to it, or for another in the same mood.
+      const drawn = mob.fondTicks > 0 || (player.alive && player.heldKey === definition.favourite && Math.hypot(player.position.x - mob.position.x, player.position.z - mob.position.z) < 9);
+      const hover = drawn ? 1.5 : 3.2 + mob.drift * 1.4;
+      const want = mob.panicTicks > 0 ? 1.6 : ground < 0 ? 0 : Math.max(-1, Math.min(1, (ground + hover - mob.position.y) * 1.2));
+      vy += (want * definition.speed - vy) * 0.08;
     } else if (mob.inWater) {
       const target = headInWater ? 1.5 : -0.3;
       vy += (target - vy) * 0.15;
@@ -571,7 +585,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       if (vy < 0) {
         mob.grounded = true;
         const fall = mob.fallStart - mob.position.y - 3;
-        if (fall > 0 && !mob.inWater && mob.kind !== "pipwing" && !definition.aquatic) hurt(mob, Math.floor(fall));
+        if (fall > 0 && !mob.inWater && mob.kind !== "pipwing" && !definition.aquatic && !definition.floats) hurt(mob, Math.floor(fall));
       }
       vy = 0;
     } else {
@@ -662,6 +676,20 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
     const z = Math.floor(pz + Math.sin(angle) * radius);
     if (!world.isLoaded(x, z)) continue;
     const top = world.heightAt(x, z);
+    // The Gloam's turf has a herd of its own: driftlings, hanging a little way over it.
+    if (top >= 0 && world.get(x, top, z) === GLOAM_TURF) {
+      const cluster = 2 + Math.floor(context.rng(salt + 3) * 2);
+      for (let member = 0; member < cluster && passive < PASSIVE_CAP; member += 1) {
+        const ox = x + Math.floor(context.rng(salt + 4 + member * 2) * 7) - 3;
+        const oz = z + Math.floor(context.rng(salt + 5 + member * 2) * 7) - 3;
+        if (!world.isLoaded(ox, oz)) continue;
+        const oy = world.heightAt(ox, oz) + 3;
+        if (oy < 4 || world.isSolid(ox, oy, oz) || world.isSolid(ox, oy + 1, oz)) continue;
+        spawn("driftling", ox, oy, oz, context.rng(salt + 6 + member) * Math.PI * 2);
+        passive += 1;
+      }
+      continue;
+    }
     if (top < 0 || world.get(x, top, z) !== GRASS || world.skyLight(x, top + 1, z) < 9 || !standable(world, x, top + 1, z)) continue;
     const kind = passiveKind(context.rng(salt + 2));
     const herd = 2 + Math.floor(context.rng(salt + 3) * 3);

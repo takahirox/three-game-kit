@@ -95,6 +95,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
   { id: "sheared", title: "Close Shave", description: "Clip a tuftram's fleece with shears", item: "*sheared", icon: "shears" },
   { id: "stilled", title: "Still Water", description: "Ring water with eight wellstones and quiet it with amber", item: "*stilled", icon: "wellstone" },
+  { id: "glided", title: "On the Wind", description: "Ride a driftwing through the air", item: "*glided", icon: "driftwing" },
   { id: "crossed", title: "The Other Shore", description: "Sink through a stillpool into the Gloam", item: "*crossed", icon: "gloam_turf" },
   { id: "chute", title: "Hands Free", description: "Let a chute carry something into a chest or a furnace", item: "*chute", icon: "chute" },
   { id: "shelf", title: "Pride of Place", description: "Stand something on a shelf", item: "*shelved", icon: "shelf" },
@@ -211,6 +212,10 @@ const LOGS: ReadonlySet<number> = new Set(["oak_log", "birch_log", "pine_log", "
 const FOLIAGE: ReadonlySet<number> = new Set(["oak_leaves", "birch_leaves", "pine_leaves", "glowbough_leaves"].map((key) => blockByKey(key)!.id));
 /** How long a stillpool takes to draw the wayfarer under, in ticks, and how bright the Gloam's unending dusk counts as daylight. */
 const STILLPOOL_TICKS = 70;
+/** A driftwing spread in the air: its level speed and sink in blocks a second, and how much of each a full dive adds. */
+const GLIDE_SPEED = 7.5;
+const GLIDE_SINK = 1.3;
+const GLIDE_DIVE = 12;
 const GLOAM_DAYLIGHT = 0.5;
 const LEAF_REACH = 5;
 /** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
@@ -1453,6 +1458,7 @@ class Game implements CraftlandsGame {
       const rise = jump || holdingJump ? 1 : 0;
       const sink = this.held.sneak ? 1 : 0;
       vy = (rise - sink) * TUNING.flySpeed * 0.8;
+      if (this.gliding) { this.gliding = false; this.glideTicks = 0; this.emit("glide", "furled"); }
     } else {
       if (jump || holdingJump) {
         if (inWater || player.inLava) vy = TUNING.swimSpeed;
@@ -1463,6 +1469,21 @@ class Game implements CraftlandsGame {
       const terminal = inWater ? TUNING.waterTerminalSpeed : TUNING.terminalSpeed;
       if (vy < -terminal) vy = -terminal;
       if (inWater && vy > TUNING.swimSpeed) vy = TUNING.swimSpeed;
+      // A driftwing in hand, spread by holding jump once falling: a slow sink, and speed bought with height by tipping forward.
+      const gliding = holdingJump && !player.grounded && !inWater && !player.inLava && !onLadder && this.heldStack()?.key === "driftwing" && (this.gliding || vy < -1);
+      if (gliding) {
+        const look = this.viewDirection();
+        const dive = Math.max(0, -look.y);
+        const flat = Math.hypot(look.x, look.z) || 1;
+        const pace = GLIDE_SPEED + dive * GLIDE_DIVE;
+        // The wing carries the wayfarer's whole weight: it eases last tick's speed toward its own, with no fall and no footing to answer to.
+        vx = player.velocity.x + (look.x / flat * pace - player.velocity.x) * 0.08;
+        vz = player.velocity.z + (look.z / flat * pace - player.velocity.z) * 0.08;
+        vy = player.velocity.y + (-(GLIDE_SINK + dive * GLIDE_DIVE * 0.9) - player.velocity.y) * 0.15;
+        this.glideTicks += 1;
+        if (this.glideTicks === 90) this.pendingObtained.add("*glided");
+      } else this.glideTicks = 0;
+      if (gliding !== this.gliding) { this.gliding = gliding; this.emit("glide", gliding ? "spread" : "furled"); }
       if (onLadder) {
         // On a ladder: slide slowly, hold still while sneaking, climb while holding jump or pushing into the wall.
         if (vy < -TUNING.ladderSpeed) vy = -TUNING.ladderSpeed;
@@ -1502,7 +1523,7 @@ class Game implements CraftlandsGame {
       const onFloor = vy <= 0 && !player.flying && overlapsSolid(this.world, player.position.x - TUNING.halfWidth, player.position.y - 0.06, player.position.z - TUNING.halfWidth, player.position.x + TUNING.halfWidth, player.position.y, player.position.z + TUNING.halfWidth);
       player.grounded = onFloor;
       if (onFloor) vy = 0;
-      if (vy > 0 || inWater || player.flying) player.fallStart = player.position.y;
+      if (vy > 0 || inWater || player.flying || this.gliding) player.fallStart = player.position.y;
     }
     if (player.grounded || onLadder) player.fallStart = player.position.y;
     player.velocity = vec3(vx, vy, vz);
@@ -2040,6 +2061,8 @@ class Game implements CraftlandsGame {
     this.swing = 1;
     this.renderer?.emitDebris(vec3(mob.position.x, mob.position.y + MOB_DEFINITIONS[mob.kind].height + 0.25, mob.position.z), 0xff6f91, 9, tick);
     this.emit("mob-fed", mob.kind, mob.id);
+    // A driftling pays for a starbloom with a skein of its silk.
+    if (mob.kind === "driftling") this.spawnItem("drift_silk", 1, 0, vec3(mob.position.x, mob.position.y + 0.2, mob.position.z), hash3(mob.id, tick, 3, 11) * Math.PI * 2, 0.8);
     return true;
   }
 
@@ -3463,6 +3486,10 @@ class Game implements CraftlandsGame {
 
   // --- The Gloam: stillpools, and the way between the realms ---------------------------------------------
 
+  /** Whether a driftwing is spread overhead, and for how many ticks it has been. */
+  private gliding = false;
+  private glideTicks = 0;
+
   /** How long the wayfarer has stood in a stillpool. */
   private poolTicks = 0;
 
@@ -4016,7 +4043,7 @@ class Game implements CraftlandsGame {
       }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
-      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|peddler|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
+      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|driftling|peddler|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
       case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /xp <levels>, /tp x y z, /setblock x y z <block>, /spawn <mob>, /seed, /kill"); break;
       default: this.chat(`Unknown command: /${name}`);
     }
@@ -4199,6 +4226,7 @@ class Game implements CraftlandsGame {
       biome: BIOME_NAMES[this.world.biomeAt(Math.floor(player.position.x), Math.floor(player.position.z))] ?? "Meadow",
       realm: realmAt(player.position.z),
       sinking: this.poolTicks / STILLPOOL_TICKS,
+      gliding: this.gliding,
       explosions: Object.freeze([...this.explosions]),
       milestones: Object.freeze([...this.unlocked]),
       toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item, label: this.toast.label }),
@@ -4408,6 +4436,10 @@ class Game implements CraftlandsGame {
       case "mobs": { player.position = this.spawn; player.yaw = 0; player.pitch = 0; const x = Math.floor(this.spawn.x); const z = Math.floor(this.spawn.z) - 4; this.mobs.push(createMob(this.nextEntityId++, "snuffler", vec3(x + 0.5, this.world.topSolid(x, z) + 1, z + 0.5))); this.mobs.push(createMob(this.nextEntityId++, "gloomkin", vec3(x + 2.5, this.world.topSolid(x + 2, z) + 1, z + 0.5))); break; }
     }
     this.miningProgress = 0;
+    // A scenario starts at rest: whatever fall or flight it interrupted is forgotten (the cliff keeps the height it sets).
+    player.velocity = vec3(0, 0, 0);
+    player.fallStart = player.position.y;
+    if (this.gliding) { this.gliding = false; this.glideTicks = 0; }
     this.loadChunksAround(player.position, this.simulationDistance, Number.POSITIVE_INFINITY);
     this.updateTarget();
     this.publishFrame();

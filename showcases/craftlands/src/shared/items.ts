@@ -7,7 +7,7 @@ export const ITEM_TILE = Object.freeze({
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
   woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124, emberStew: 125, rawFinlet: 126, cookedFinlet: 127,
-  glowpear: 314,
+  glowpear: 314, driftSilk: 318, driftwing: 319,
   hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268, trundle: 297,
 });
 
@@ -142,6 +142,8 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   material("string", "String", ITEM_TILE.string, 0xe8e8e8),
   material("spore_powder", "Spore Powder", ITEM_TILE.sporePowder, 0x9a7fc0),
   material("hide", "Hide", ITEM_TILE.hide, 0xa0673e),
+  material("drift_silk", "Drift Silk", ITEM_TILE.driftSilk, 0xddd0fb),
+  material("driftwing", "Driftwing", ITEM_TILE.driftwing, 0xddd0fb, { maxStack: 1 }),
   material("quill", "Quill", ITEM_TILE.quill, 0xc23a7a),
   material("egg", "Pipwing Egg", ITEM_TILE.egg, 0xe9dfc8),
   ...DYES.map((dye, index) => material(`${dye.key}_dye`, `${dye.name} Dye`, ITEM_TILE.dye + index, dye.color)),

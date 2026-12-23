@@ -110,6 +110,16 @@ const T = MOB_TILE;
  * every other role is a fixed ornament (shell, horns, crest, quills, cap) that gives the silhouette.
  */
 const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.freeze({
+  // Driftling: a soft bell hung in the air, a pale crown, a frilled hem, and four ribbons trailing under it.
+  driftling: [
+    part("body", null, [0, 0.5, 0], [0.5, 0.34, 0.5], [0, 0.17, 0], withFront(T.driftlingFace, T.driftlingBell)),
+    part("crown", "body", [0, 0.34, 0], [0.32, 0.12, 0.32], [0, 0.06, 0], uniform(T.driftlingRibbon)),
+    part("hem", "body", [0, 0, 0], [0.6, 0.07, 0.6], [0, 0, 0], uniform(T.driftlingRibbon)),
+    part("legFL", null, [0.14, 0.5, -0.14], [0.06, 0.46, 0.06], [0, -0.23, 0], uniform(T.driftlingRibbon)),
+    part("legFR", null, [-0.14, 0.5, -0.14], [0.06, 0.4, 0.06], [0, -0.2, 0], uniform(T.driftlingRibbon)),
+    part("legBL", null, [0.14, 0.5, 0.14], [0.06, 0.38, 0.06], [0, -0.19, 0], uniform(T.driftlingRibbon)),
+    part("legBR", null, [-0.14, 0.5, 0.14], [0.06, 0.48, 0.06], [0, -0.24, 0], uniform(T.driftlingRibbon)),
+  ],
   // Mossback: wide and low, with a two-tier mossy shell and a small head peeking out in front.
   mossback: [
     part("body", null, [0, 0.2, 0], [0.7, 0.28, 0.95], [0, 0.14, 0], uniform(T.mossbackSkin)),
@@ -414,7 +424,10 @@ class Renderer implements MobRenderer {
       const cap = model.parts.get("cap");
       if (cap !== undefined) { const grow = 1 + Math.min(1, view.swell / 90) * 0.45 + (view.swell > 0 ? Math.sin(timeSeconds * 22) * 0.03 : 0); cap.scale.set(grow, 1 + (grow - 1) * 1.6, grow); }
       const flash = view.kind === "sporecap" && view.swell > 0 && Math.floor(view.swell / 6) % 2 === 0;
-      const brightness = brightnessAt(view.position.x, view.position.y + definition.height * 0.5, view.position.z);
+      // A driftling carries its own soft light, and bobs where it hangs.
+      const lit = brightnessAt(view.position.x, view.position.y + definition.height * 0.5, view.position.z);
+      const brightness = view.kind === "driftling" ? Math.max(lit, 0.85) : lit;
+      if (view.kind === "driftling" && view.deadTicks === 0) model.root.position.y += Math.sin(timeSeconds * 1.7 + view.id * 1.3) * 0.08;
       this.tint(model, brightness, view.hurtTicks > 0, view.sunstruck, flash, view.deadTicks);
     }
     for (const [id, model] of [...this.models]) {

@@ -166,6 +166,8 @@ export interface CraftlandsSnapshot {
   /** Which realm the wayfarer is in, and how far a stillpool has drawn them under (0 to 1) on the way to the other. */
   readonly realm: "waking" | "gloam";
   readonly sinking: number;
+  /** True while a driftwing is spread and carrying the wayfarer. */
+  readonly gliding: boolean;
   readonly explosions: readonly Vec3[];
   readonly milestones: readonly string[];
   readonly toast: Readonly<{ readonly title: string; readonly description: string; readonly item: string; readonly label: string }> | null;

@@ -441,12 +441,14 @@ function sprite(rows: readonly string[], palette: Palette, options: SpriteOption
     filled[y * TILE_SIZE + x] = 1;
   }
   if (options.outline === true) {
+    // Edges are judged against the shape as drawn: a pixel is rim only if it touches empty space, not if it touches rim.
+    const rim: number[] = [];
     for (let y = 0; y < TILE_SIZE; y += 1) for (let x = 0; x < TILE_SIZE; x += 1) {
       const index = y * TILE_SIZE + x;
-      if (filled[index] !== 1) continue;
-      const edge = (x === 0 || filled[index - 1] !== 1) || (x === 15 || filled[index + 1] !== 1) || (y === 0 || filled[index - TILE_SIZE] !== 1) || (y === 15 || filled[index + TILE_SIZE] !== 1);
-      if (edge) { const [r, g, b, a] = pixels[index]!; pixels[index] = [r * 0.45, g * 0.45, b * 0.45, a]; filled[index] = 2; }
+      if (filled[index] === 0) continue;
+      if (x === 0 || filled[index - 1] === 0 || x === 15 || filled[index + 1] === 0 || y === 0 || filled[index - TILE_SIZE] === 0 || y === 15 || filled[index + TILE_SIZE] === 0) rim.push(index);
     }
+    for (const index of rim) { const [r, g, b, a] = pixels[index]!; pixels[index] = [r * 0.45, g * 0.45, b * 0.45, a]; filled[index] = 2; }
   }
   const shade = options.shade ?? 0.1;
   return (px, py, noise) => {
@@ -1138,6 +1140,25 @@ const PIPWING_FACE = [
   "................",
   "...CC......CC...",
   "..CCCC....CCCC..",
+  "................",
+  "................",
+];
+
+const DRIFTLING_FACE = [
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "...KK......KK...",
+  "..KWKK....KWKK..",
+  "..KKKK....KKKK..",
+  "...KK......KK...",
+  "................",
+  "......MMMM......",
+  ".......MM.......",
+  "................",
+  "................",
   "................",
   "................",
 ];
@@ -2444,6 +2465,45 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [MOB_TILE.peddlerPack]: (px, py, noise) => py === 4 || py === 11 ? speckle(0x5a4630, noise, 0.06) : px === 3 || px === 12 ? speckle(0x6b5338, noise, 0.06) : speckle(0x9c7f55, noise, 0.1),
   [MOB_TILE.peddlerRoll]: (px, _py, noise) => px % 5 === 2 ? speckle(0x5a4630, noise, 0.06) : speckle(0xa8473a, noise, 0.1),
   // Finlet: silver flanks under an amber back, scales picked out in a staggered grid.
+  [MOB_TILE.driftlingBell]: (px, py, noise) => solid(0xcbb8f6, 0.78 + (15 - py) * 0.012 + noise * 0.08 + (px % 4 === 0 ? -0.07 : 0)),
+  [MOB_TILE.driftlingFace]: mobFace((px, py, noise) => solid(0xcbb8f6, 0.78 + (15 - py) * 0.012 + noise * 0.08 + (px % 4 === 0 ? -0.07 : 0)), DRIFTLING_FACE, { K: 0x1c2a44, W: 0xffffff, M: 0x8f78c9 }),
+  [MOB_TILE.driftlingRibbon]: (_px, py, noise) => solid(py % 4 < 2 ? 0xf5eeff : 0xddd0fb, 0.9 + noise * 0.1),
+  [ITEM_TILE.driftSilk]: item([
+    "................",
+    "................",
+    "....WWWWWW......",
+    "...WSSSSSSW.....",
+    "..WSWWWWWWSW....",
+    "..WSWSSSSWSWW...",
+    "..WSWSWWSWSSW...",
+    "..WSWSWWSWSWW...",
+    "..WSWSSSSWSW....",
+    "..WSWWWWWWSW....",
+    "...WSSSSSSWWW...",
+    "....WWWWWW.WSW..",
+    "............WSW.",
+    ".............WW.",
+    "................",
+    "................",
+  ], { W: 0xf5eeff, S: 0xcbb8f6 }),
+  [ITEM_TILE.driftwing]: item([
+    "................",
+    "................",
+    ".......SS.......",
+    "......SWWS......",
+    ".....SWWWWS.....",
+    "....SWWTTWWS....",
+    "...SWWTWWTWWS...",
+    "..SWWTWWWWTWWS..",
+    ".SWWTWWWWWWTWWS.",
+    ".SWTWWWWWWWWTWS.",
+    ".STBBBBBBBBBBTS.",
+    "......B..B......",
+    "......B..B......",
+    ".......BB.......",
+    "................",
+    "................",
+  ], { S: 0x8f78c9, W: 0xf5eeff, T: 0xcbb8f6, B: 0x86582f }),
   [MOB_TILE.finletScale]: finletScale,
   [MOB_TILE.finletFace]: mobFace(finletScale, FINLET_FACE, { W: 0xfdf8ec, K: 0x14181a, M: 0x7d97a3 }),
   [MOB_TILE.finletFin]: (px, _py, noise) => speckle(px % 3 === 0 ? 0xc77a28 : 0xeaa648, noise, 0.08),

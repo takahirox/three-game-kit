@@ -23,4 +23,6 @@ export const MOB_TILE = Object.freeze({
   peddlerFace: 165, peddlerCoat: 166, peddlerPack: 167, peddlerHat: 168, peddlerRoll: 169,
   armorHide: 170, armorIron: 171, armorDiamond: 172,
   stonewakeBody: 183, stonewakeFace: 184, stonewakeCore: 185,
+  // Driftling: a soft bell that hangs in the Gloam's air, trailing ribbons.
+  driftlingBell: 315, driftlingFace: 316, driftlingRibbon: 317,
 });

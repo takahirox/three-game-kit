@@ -194,6 +194,8 @@ class Renderer implements CraftlandsRenderer {
   private snapshot: CraftlandsSnapshot | null = null;
   private handKey = "\u0000";
   private handVisible = false;
+  private glide = 0;
+  private readonly glidePose = new THREE.Vector3(0, 0.68, -1.3);
   private swing = 0;
   private bob = 0;
   private fov = BASE_FOV;
@@ -1353,11 +1355,22 @@ class Renderer implements CraftlandsRenderer {
       this.handItem.rotation.set(-0.25 - swingAngle * 1.2 + draw * 0.2, -0.45 - swingAngle * 0.5 + draw * 0.3, 0.35 - draw * 0.5);
       this.handArm.position.set(0.72 + bobX, -0.78 + bobY - swingAngle * 0.35, -0.8 - swingAngle * 0.2);
       this.handArm.rotation.set(-0.75 - swingAngle * 1.1, -0.2 - swingAngle * 0.4, 0.35);
+      // A spread driftwing is held overhead: the item swings up across the top of the view and the arm follows it.
+      this.glide = this.testMode ? (snapshot.gliding ? 1 : 0) : this.glide + ((snapshot.gliding ? 1 : 0) - this.glide) * 0.18;
+      if (this.glide > 0.001) {
+        const g = this.glide;
+        this.handItem.position.lerp(this.glidePose, g);
+        this.handItem.rotation.set(this.handItem.rotation.x + (-0.55 - this.handItem.rotation.x) * g, this.handItem.rotation.y * (1 - g), this.handItem.rotation.z * (1 - g));
+        this.handItem.scale.setScalar(1 + g * 1.7);
+        this.handArm.position.y += g * 0.5;
+        this.handArm.rotation.x += g * 1.3;
+      } else this.handItem.scale.setScalar(1);
       this.poseLine(snapshot);
       this.handVisible = snapshot.phase === "playing" && !snapshot.thirdPerson && !snapshot.hudHidden;
       const brightness = this.brightnessAt(eye.x, eye.y, eye.z);
       (this.handMaterial.uniforms["brightness"]!.value as THREE.Color).setScalar(brightness);
-      (this.handItemMaterial.uniforms["brightness"]!.value as THREE.Color).setScalar(brightness);
+      // Drift silk carries a little light of its own.
+      (this.handItemMaterial.uniforms["brightness"]!.value as THREE.Color).setScalar(this.handKey === "driftwing" ? Math.max(brightness, 0.8) : brightness);
       this.handArmMaterial.color.setScalar(brightness);
       this.mobs.sync(snapshot.mobs, snapshot.time, (x, y, z) => this.brightnessAt(x, y, z));
       if (!this.testMode && this.frameCount % 3 === 0) {
