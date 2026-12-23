@@ -2,13 +2,13 @@
  * Mob definitions, deterministic AI, spawning and persistence. Authority-neutral: no DOM, no Three.js,
  * no Math.random — every roll comes from the context's seeded rng so a server would step identically.
  */
-import { AIR, GRASS, blockById } from "./blocks.js";
+import { AIR, GRASS, WATER, blockById } from "./blocks.js";
 import { hash3 } from "./noise.js";
 import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
 import { HEIGHT } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "gloomkin" | "sporecap" | "thornback";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "gloomkin" | "sporecap" | "thornback";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -28,6 +28,8 @@ export interface MobDefinition {
   readonly attackReach: number;
   /** The treat a gentle creature follows, and that makes two of them pair off; null for dusk creatures. */
   readonly favourite: string | null;
+  /** Lives in water: swims instead of walking, and cannot last long out of it. */
+  readonly aquatic: boolean;
 }
 
 /** Ticks a newborn takes to grow up, a fed adult stays fond, and a parent rests before pairing again. */
@@ -35,8 +37,8 @@ export const YOUNG_TICKS = 14400;
 export const FOND_TICKS = 900;
 export const REST_TICKS = 7200;
 
-function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops"> & { readonly drops: readonly MobDrop[] }): MobDefinition {
-  return Object.freeze({ kind, name, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
+function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean }): MobDefinition {
+  return Object.freeze({ kind, name, aquatic: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
 }
 
 export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.freeze({
@@ -44,6 +46,7 @@ export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.
   snuffler: define("snuffler", "Snuffler", { halfWidth: 0.35, height: 0.8, eyeHeight: 0.6, maxHealth: 8, speed: 1.9, hostile: false, drops: [{ key: "raw_shank", min: 1, max: 3 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "dewberries" }),
   tuftram: define("tuftram", "Tuftram", { halfWidth: 0.45, height: 1.35, eyeHeight: 1.15, maxHealth: 10, speed: 1.5, hostile: false, drops: [{ key: "raw_rib", min: 1, max: 2 }, { key: "white_wool", min: 1, max: 1 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "sungrain" }),
   pipwing: define("pipwing", "Pipwing", { halfWidth: 0.2, height: 0.8, eyeHeight: 0.7, maxHealth: 4, speed: 1.7, hostile: false, drops: [{ key: "raw_fowl", min: 1, max: 1 }, { key: "feather", min: 0, max: 2 }], xp: 2, attackDamage: 0, attackReach: 0, favourite: "seeds" }),
+  finlet: define("finlet", "Finlet", { halfWidth: 0.2, height: 0.3, eyeHeight: 0.15, maxHealth: 3, speed: 1.5, hostile: false, drops: [{ key: "raw_finlet", min: 1, max: 1 }], xp: 1, attackDamage: 0, attackReach: 0, favourite: null, aquatic: true }),
   gloomkin: define("gloomkin", "Gloomkin", { halfWidth: 0.35, height: 1.7, eyeHeight: 1.35, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "amber_shard", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6, favourite: null }),
   sporecap: define("sporecap", "Sporecap", { halfWidth: 0.3, height: 1.5, eyeHeight: 0.8, maxHealth: 18, speed: 2.5, hostile: true, drops: [{ key: "spore_powder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3, favourite: null }),
   thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6, favourite: null }),
@@ -89,6 +92,10 @@ export interface Mob {
   kept: boolean;
   /** Ticks until a grown pipwing next leaves an egg. */
   layTicks: number;
+  /** A swimmer's vertical intent, −1 (down) to 1 (up). */
+  drift: number;
+  /** Ticks a swimmer has spent out of water. */
+  dryTicks: number;
 }
 
 export type MobEvent = Readonly<
@@ -137,6 +144,7 @@ const DEATH_TICKS = 20;
 const SWELL_TICKS = 90;
 const CHASE_RANGE = 20;
 const PASSIVE_CAP = 12;
+const AQUATIC_CAP = 8;
 const HOSTILE_CAP = 10;
 
 export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
@@ -169,6 +177,8 @@ export function createMob(id: number, kind: MobKind, position: Vec3): Mob {
     panicTicks: 0,
     kept: false,
     layTicks: 7200 + (id * 2654435761 >>> 0) % 7200,
+    drift: 0,
+    dryTicks: 0,
   };
 }
 
@@ -341,6 +351,37 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         continue;
       }
       let pace = 1;
+      if (definition.aquatic) {
+        // Swimmers keep to the water: turn from banks and the bed, level off under the surface.
+        const wet = (px: number, py: number, pz: number): boolean => world.isLiquid(Math.floor(px), Math.floor(py), Math.floor(pz));
+        mob.wanderTicks -= 1;
+        if (mob.wanderTicks <= 0) {
+          mob.wanderTicks = 60 + Math.floor(roll(1) * 160);
+          mob.wanderYaw += (roll(3) - 0.5) * 2.4;
+          mob.drift = (roll(5) - 0.5) * 0.9;
+        }
+        if (mob.inWater) {
+          mob.dryTicks = 0;
+          const aheadX = mob.position.x - Math.sin(mob.wanderYaw) * 0.9;
+          const aheadZ = mob.position.z - Math.cos(mob.wanderYaw) * 0.9;
+          if (!wet(aheadX, mob.position.y + 0.15, aheadZ)) { mob.wanderYaw += Math.PI * (0.55 + roll(6) * 0.5); mob.wanderTicks = Math.max(mob.wanderTicks, 20); }
+          if (!wet(mob.position.x, mob.position.y + 0.9, mob.position.z)) mob.drift = -0.5;
+          else if (!wet(mob.position.x, mob.position.y - 0.5, mob.position.z)) mob.drift = 0.4;
+          mob.moving = true;
+          pace = mob.panicTicks > 0 ? 2.4 : 1;
+        } else {
+          // Stranded: it flops about and soon gives out.
+          mob.dryTicks += 1;
+          mob.drift = 0;
+          mob.moving = false;
+          if (mob.grounded && mob.dryTicks % 24 === 1) { mob.wanderYaw += (roll(7) - 0.5) * 3; mob.velocity = vec3(-Math.sin(mob.wanderYaw) * 1.6, 4.2, -Math.cos(mob.wanderYaw) * 1.6); mob.grounded = false; }
+          if (mob.dryTicks % 40 === 0) hurt(mob, 1);
+        }
+        mob.yaw = mob.wanderYaw;
+        mob.headYaw = mob.yaw;
+        mob.headPitch = 0;
+        if (mob.moving) { wishX = -Math.sin(mob.yaw) * definition.speed * pace; wishZ = -Math.cos(mob.yaw) * definition.speed * pace; }
+      } else {
       // A fond adult looks for another of its kind in the same mood.
       let mate: Mob | null = null;
       if (mob.fondTicks > 0 && mob.age === 0) {
@@ -405,6 +446,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         mob.headYaw = mob.yaw;
         mob.headPitch = 0;
       }
+      }
     }
     if (exploded) { mobs.splice(index, 1); continue; }
 
@@ -431,7 +473,9 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     const control = mob.grounded || mob.inWater ? 0.45 : 0.15;
     vx += (wishX - vx) * control;
     vz += (wishZ - vz) * control;
-    if (mob.inWater) {
+    if (mob.inWater && definition.aquatic) {
+      vy += (mob.drift * definition.speed - vy) * 0.2;
+    } else if (mob.inWater) {
       const target = headInWater ? 1.5 : -0.3;
       vy += (target - vy) * 0.15;
     } else {
@@ -447,7 +491,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       if (vy < 0) {
         mob.grounded = true;
         const fall = mob.fallStart - mob.position.y - 3;
-        if (fall > 0 && !mob.inWater && mob.kind !== "pipwing") hurt(mob, Math.floor(fall));
+        if (fall > 0 && !mob.inWater && mob.kind !== "pipwing" && !definition.aquatic) hurt(mob, Math.floor(fall));
       }
       vy = 0;
     } else {
@@ -455,7 +499,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     }
     if (mob.grounded || mob.inWater) mob.fallStart = mob.position.y;
     else mob.fallStart = Math.max(mob.fallStart, mob.position.y);
-    if ((resolved.hitX || resolved.hitZ) && (mob.grounded || mob.inWater) && (mob.moving || chasing)) {
+    if ((resolved.hitX || resolved.hitZ) && (mob.grounded || mob.inWater) && (mob.moving || chasing) && !definition.aquatic) {
       vy = mob.inWater ? 3 : JUMP_SPEED;
       mob.grounded = false;
     }
@@ -517,7 +561,8 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   const { world, player, daylight } = context;
   let passive = 0;
   let hostile = 0;
-  for (const mob of mobs) if (mob.deadTicks === 0) { if (MOB_DEFINITIONS[mob.kind].hostile) hostile += 1; else if (!mob.kept) passive += 1; }
+  let aquatic = 0;
+  for (const mob of mobs) if (mob.deadTicks === 0) { if (MOB_DEFINITIONS[mob.kind].hostile) hostile += 1; else if (MOB_DEFINITIONS[mob.kind].aquatic) aquatic += 1; else if (!mob.kept) passive += 1; }
   const px = player.position.x;
   const pz = player.position.z;
   const spawn = (kind: MobKind, x: number, y: number, z: number, yaw: number): void => {
@@ -548,6 +593,30 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
       if (world.get(ox, oy - 1, oz) === AIR || !standable(world, ox, oy, oz)) continue;
       spawn(kind, ox, oy, oz, context.rng(salt + 6 + member) * Math.PI * 2);
       passive += 1;
+    }
+  }
+
+  // Finlets school in open water at least three blocks deep.
+  for (let attempt = 0; attempt < 2 && aquatic < AQUATIC_CAP; attempt += 1) {
+    const salt = 3000 + attempt * 10;
+    const angle = context.rng(salt) * Math.PI * 2;
+    const radius = 16 + context.rng(salt + 1) * 28;
+    const x = Math.floor(px + Math.cos(angle) * radius);
+    const z = Math.floor(pz + Math.sin(angle) * radius);
+    if (!world.isLoaded(x, z)) continue;
+    const surface = world.heightAt(x, z);
+    if (surface < 3 || world.get(x, surface, z) !== WATER) continue;
+    let depth = 1;
+    while (depth < 8 && world.get(x, surface - depth, z) === WATER) depth += 1;
+    if (depth < 3) continue;
+    const school = 2 + Math.floor(context.rng(salt + 2) * 3);
+    for (let member = 0; member < school && aquatic < AQUATIC_CAP; member += 1) {
+      const ox = x + Math.floor(context.rng(salt + 3 + member * 2) * 3) - 1;
+      const oz = z + Math.floor(context.rng(salt + 4 + member * 2) * 3) - 1;
+      const oy = surface - 1 - Math.floor(context.rng(salt + 9 + member) * (depth - 2));
+      if (!world.isLoaded(ox, oz) || world.get(ox, oy, oz) !== WATER) continue;
+      spawn("finlet", ox, oy + 0.3, oz, context.rng(salt + 6 + member) * Math.PI * 2);
+      aquatic += 1;
     }
   }
 

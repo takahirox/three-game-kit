@@ -967,6 +967,31 @@ const TUFTRAM_FACE = [
   "................",
 ];
 
+function finletScale(px: number, py: number, noise: number): Pixel {
+  if (py < 5) return speckle((px + py) % 4 === 0 ? 0xb9762a : 0xd9963a, noise, 0.08);
+  const scale = (px + (py % 4 < 2 ? 0 : 2)) % 4 === 0 && py % 2 === 0;
+  return speckle(scale ? 0x8fb0bd : py > 12 ? 0xe4f0f2 : 0xbcd6de, noise, 0.06);
+}
+
+const FINLET_FACE = [
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  ".WWW........WWW.",
+  ".WKW........WKW.",
+  ".WWW........WWW.",
+  "................",
+  "................",
+  ".....MMMMMM.....",
+  "................",
+  "................",
+  "................",
+  "................",
+];
+
 const PIPWING_FACE = [
   "................",
   "................",
@@ -1512,6 +1537,24 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     ".....GGGGGG.....",
     "................",
   ], { G: 0xb0b0b0, W: 0x3f76e4 }),
+  ...Object.fromEntries(([[ITEM_TILE.rawFinlet, { B: 0xbcd6de, A: 0xd9963a, F: 0xeaa648, K: 0x14181a, L: 0xe4f0f2 }], [ITEM_TILE.cookedFinlet, { B: 0xc98f4e, A: 0x8f5a2a, F: 0xa9703a, K: 0x3a2414, L: 0xe2b06a }]] as const).map(([tile, palette]) => [tile, item([
+    "................",
+    "................",
+    "................",
+    "................",
+    "..........AAA...",
+    ".F......AAAAAA..",
+    ".FF...AAAAAAAAA.",
+    ".FFF.BBBBBBBKBB.",
+    ".FFFBBBBBBBBBBB.",
+    ".FFF.BLLLLLLBB..",
+    ".FF...LLLLLL....",
+    ".F......FF......",
+    "................",
+    "................",
+    "................",
+    "................",
+  ], palette)])),
   [ITEM_TILE.emberStew]: item([
     "................",
     "................",
@@ -1648,6 +1691,10 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [MOB_TILE.wayfarerTrousers]: (_px, py, noise) => speckle(py > 11 ? 0x4a2e1c : 0x3a3f4a, noise, 0.08),
   [MOB_TILE.wayfarerScarf]: (px, _py, noise) => speckle(px % 4 === 0 ? 0xc9852a : 0xe8a33a, noise, 0.08),
   [MOB_TILE.wayfarerPack]: (px, py, noise) => (py === 5 || py === 6 || px === 3 || px === 12 ? speckle(0x5a4028, noise, 0.08) : speckle(0x8a6a44, noise, 0.1)),
+  // Finlet: silver flanks under an amber back, scales picked out in a staggered grid.
+  [MOB_TILE.finletScale]: finletScale,
+  [MOB_TILE.finletFace]: mobFace(finletScale, FINLET_FACE, { W: 0xfdf8ec, K: 0x14181a, M: 0x7d97a3 }),
+  [MOB_TILE.finletFin]: (px, _py, noise) => speckle(px % 3 === 0 ? 0xc77a28 : 0xeaa648, noise, 0.08),
   [MOB_TILE.mote]: (px, py) => {
     // A four-pointed spark.
     const dx = Math.abs(px - 7.5);

@@ -106,6 +106,7 @@ export const SMELTING: readonly SmeltingRecipe[] = Object.freeze([
   { input: "raw_haunch", output: { key: "cooked_haunch", count: 1 }, seconds: 10, xp: 0.35 },
   { input: "raw_rib", output: { key: "cooked_rib", count: 1 }, seconds: 10, xp: 0.35 },
   { input: "raw_fowl", output: { key: "cooked_fowl", count: 1 }, seconds: 10, xp: 0.35 },
+  { input: "raw_finlet", output: { key: "cooked_finlet", count: 1 }, seconds: 8, xp: 0.35 },
   { input: "cactus", output: { key: "dead_bush", count: 1 }, seconds: 10, xp: 0.2 },
 ].map((recipe) => Object.freeze({ ...recipe, output: Object.freeze({ ...recipe.output }) })));
 

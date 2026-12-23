@@ -646,6 +646,36 @@ test("Craftlands husbandry: creatures follow a treat, pair off and raise young",
   await page.evaluate(() => { game().give("egg", 1); game().give("dewberries", 2); game().advance(0.1); game().press("inventory"); game().advance(0.1); });
   await page.locator('.slot.recipe.ready[data-key="berry_tart"]').click();
   expect(await page.evaluate(() => game().snapshot().craftResult)).toMatchObject({ key: "berry_tart", count: 1 });
+
+  // --- Finlets keep to open water, and one stranded on stone flops about and gives out ---
+  const swim = await page.evaluate(() => {
+    // Watched from under the surface, in creative so the watcher needs no air.
+    game().press("inventory"); game().advance(0.1); game().command("/gamemode creative");
+    game().command("/tp 72.5 60 -120.5"); game().setLook(0, 0); game().advance(0.3); game().command("/spawn finlet"); game().advance(0.05);
+    // The summoned one is the finlet nearest the wayfarer.
+    const here = game().snapshot().player.position;
+    const id = game().snapshot().mobs.filter((mob) => mob.kind === "finlet").sort((a, b) => Math.hypot(a.position.x - here.x, a.position.z - here.z) - Math.hypot(b.position.x - here.x, b.position.z - here.z))[0]!.id;
+    const track: string[] = [];
+    const start = game().snapshot().mobs.find((mob) => mob.id === id)!.position;
+    for (let step = 0; step < 10; step += 1) { game().advance(1); const fish = game().snapshot().mobs.find((mob) => mob.id === id)!; track.push(game().blockAt(Math.floor(fish.position.x), Math.floor(fish.position.y + 0.15), Math.floor(fish.position.z)) ?? ""); }
+    const end = game().snapshot().mobs.find((mob) => mob.id === id)!;
+    return { track, moved: Math.hypot(end.position.x - start.x, end.position.z - start.z), health: end.health };
+  });
+  expect(swim.track.every((key) => key === "water")).toBe(true);
+  expect(swim.moved).toBeGreaterThan(2);
+  expect(swim.health).toBe(3);
+  const stranded = await page.evaluate(() => {
+    game().command("/tp 40.5 66 -167.5"); game().setLook(0, -0.3); game().advance(0.3); game().command("/spawn finlet"); game().advance(0.05);
+    // The summoned one is the finlet nearest the wayfarer.
+    const here = game().snapshot().player.position;
+    const id = game().snapshot().mobs.filter((mob) => mob.kind === "finlet").sort((a, b) => Math.hypot(a.position.x - here.x, a.position.z - here.z) - Math.hypot(b.position.x - here.x, b.position.z - here.z))[0]!.id;
+    game().advance(1.5);
+    const gasping = game().snapshot().mobs.find((mob) => mob.id === id)?.health ?? 0;
+    game().advance(2.5);
+    return { gasping, gone: game().snapshot().mobs.every((mob) => mob.id !== id), dropped: game().snapshot().items.some((item) => item.key === "raw_finlet") || (game().inspectInventory()["raw_finlet"] ?? 0) > 0 };
+  });
+  expect(stranded.gasping).toBeLessThan(3);
+  expect(stranded).toMatchObject({ gone: true, dropped: true });
   expect(pageErrors).toEqual([]);
 });
 

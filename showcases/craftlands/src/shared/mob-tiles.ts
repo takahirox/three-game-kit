@@ -17,4 +17,6 @@ export const MOB_TILE = Object.freeze({
   // The wayfarer (player).
   wayfarerFace: 154, wayfarerSkin: 155, wayfarerHood: 156, wayfarerTunic: 157, wayfarerTrousers: 158, wayfarerScarf: 159, wayfarerPack: 160,
   mote: 161,
+  // Finlet: a small silver fish with an amber back.
+  finletFace: 162, finletScale: 163, finletFin: 164,
 });

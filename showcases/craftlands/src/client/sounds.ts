@@ -80,6 +80,7 @@ const CLIPS: readonly ClipSpec[] = [
   tone("mob.mossback", 0.8, 0.35, (t) => (Math.sin(2 * Math.PI * (88 + Math.sin(t * 9) * 5) * t) * 0.7 + saw(t * 44) * 0.2) * attack(t, 0.15) * decay(t, 2.5)),
   tone("mob.tuftram", 0.6, 0.32, (t) => saw(t * (210 - t * 60)) * (0.6 + 0.4 * Math.sin(t * 2 * Math.PI * 9)) * attack(t, 0.06) * decay(t, 3.5)),
   tone("mob.pipwing", 0.3, 0.3, (t) => { const local = t % 0.15; return Math.sin(2 * Math.PI * (1500 + local * 3800) * local) * decay(local, 22) * attack(local, 0.004); }),
+  tone("mob.finlet", 0.16, 0.22, (t, n) => (n * 0.5 * decay(t, 40) + Math.sin(2 * Math.PI * (620 - t * 1400) * t) * 0.4 * decay(t, 18)) * attack(t, 0.004)),
   tone("mob.gloomkin", 0.9, 0.4, (t, n) => (Math.sin(2 * Math.PI * (70 + Math.sin(t * 2 * Math.PI * 3) * 8) * t) * 0.6 + saw(t * 141) * 0.2 + n * 0.12) * attack(t, 0.2) * decay(t, 2.4)),
   tone("mob.thornback", 0.5, 0.3, (t, n) => { const local = t % 0.055; return (local < 0.012 ? n * decay(local, 160) : 0) + Math.sin(2 * Math.PI * 320 * t) * 0.15 * decay(t, 8); }),
   tone("mob.sporecap", 0.35, 0.3, (t, n) => (n * 0.6 + Math.sin(2 * Math.PI * (420 - t * 500) * t) * 0.4) * decay(t, 9) * attack(t, 0.02)),

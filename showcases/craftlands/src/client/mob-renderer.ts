@@ -138,6 +138,14 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
     part("legL", null, [0.08, 0.36, 0.02], [0.05, 0.36, 0.05], [0, -0.18, 0], uniform(T.pipwingLeg)),
     part("legR", null, [-0.08, 0.36, 0.02], [0.05, 0.36, 0.05], [0, -0.18, 0], uniform(T.pipwingLeg)),
   ],
+  // Finlet: a narrow body with a tail that beats from side to side, a back fin and two small side fins.
+  finlet: [
+    part("body", null, [0, 0.15, 0], [0.14, 0.2, 0.4], [0, 0, 0], withFront(T.finletFace, T.finletScale)),
+    part("tail", "body", [0, 0, 0.2], [0.04, 0.22, 0.18], [0, 0, 0.09], uniform(T.finletFin)),
+    part("backFin", "body", [0, 0.1, 0.02], [0.03, 0.1, 0.18], [0, 0.04, 0], uniform(T.finletFin), [-0.25, 0, 0]),
+    part("finL", "body", [0.07, -0.05, -0.06], [0.1, 0.03, 0.1], [0.05, 0, 0], uniform(T.finletFin), [0, 0, -0.5]),
+    part("finR", "body", [-0.07, -0.05, -0.06], [0.1, 0.03, 0.1], [-0.05, 0, 0], uniform(T.finletFin), [0, 0, 0.5]),
+  ],
   // Gloomkin: short legs, a broad back bent forward, a heavy neckless head and arms that reach the ground.
   gloomkin: [
     part("upper", null, [0, 0.5, 0], null, [0, 0, 0], uniform(0), [0.38, 0, 0]),
@@ -278,6 +286,9 @@ class Renderer implements MobRenderer {
     rotate("legR", -swing);
     rotate("armL", -swing * reach);
     rotate("armR", swing * reach);
+    // A swimmer's tail beats sideways, the body answering a little.
+    const tail = model.parts.get("tail");
+    if (tail !== undefined) { tail.rotation.y = Math.sin(walkPhase * 1.5) * 0.6; const body = model.parts.get("body"); if (body !== undefined) body.rotation.y = -Math.sin(walkPhase * 1.5) * 0.12; }
   }
 
   private animateHead(model: Model, relativeYaw: number, pitch: number): void {

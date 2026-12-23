@@ -5,7 +5,7 @@ export const ITEM_TILE = Object.freeze({
   stick: 64, coal: 65, charcoal: 66, ironIngot: 67, goldIngot: 68, diamond: 69, apple: 70, bread: 71, rawShank: 72, cookedShank: 73, rawHaunch: 74, cookedHaunch: 75, rawRib: 76, cookedRib: 77, amberShard: 78, snowball: 79,
   woodenPickaxe: 80, woodenAxe: 81, woodenShovel: 82, woodenSword: 83, stonePickaxe: 84, stoneAxe: 85, stoneShovel: 86, stoneSword: 87, ironPickaxe: 88, ironAxe: 89, ironShovel: 90, ironSword: 91, diamondPickaxe: 92, diamondAxe: 93, diamondShovel: 94, diamondSword: 95,
   clayBall: 96, brick: 97, sungrain: 98, seeds: 99, string: 100, feather: 101, hide: 102, sporePowder: 103, quill: 104, egg: 105, rawFowl: 106, cookedFowl: 107, flint: 108, bucket: 109, waterBucket: 110, bowl: 111,
-  woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124, emberStew: 125,
+  woodenHoe: 117, stoneHoe: 118, ironHoe: 119, diamondHoe: 120, dewberries: 121, lavaBucket: 122, thornbow: 123, berryTart: 124, emberStew: 125, rawFinlet: 126, cookedFinlet: 127,
   hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235,
 });
 
@@ -162,6 +162,8 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   food("cooked_haunch", "Seared Haunch", ITEM_TILE.cookedHaunch, 0x7a4a2a, 8, 12.8),
   food("raw_rib", "Raw Rib", ITEM_TILE.rawRib, 0xe07070, 2, 1.2),
   food("cooked_rib", "Grilled Rib", ITEM_TILE.cookedRib, 0xa06040, 6, 9.6),
+  food("raw_finlet", "Raw Finlet", ITEM_TILE.rawFinlet, 0x9fc4d4, 2, 0.8),
+  food("cooked_finlet", "Seared Finlet", ITEM_TILE.cookedFinlet, 0xd9a25a, 5, 6),
   food("raw_fowl", "Raw Fowl", ITEM_TILE.rawFowl, 0xf0c8b8, 2, 1.2),
   food("cooked_fowl", "Roast Fowl", ITEM_TILE.cookedFowl, 0xd09050, 6, 7.2),
   tool("pickaxe", 1, ITEM_TILE.woodenPickaxe), tool("axe", 1, ITEM_TILE.woodenAxe), tool("shovel", 1, ITEM_TILE.woodenShovel), tool("sword", 1, ITEM_TILE.woodenSword),

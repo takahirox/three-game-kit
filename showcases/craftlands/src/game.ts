@@ -1394,7 +1394,7 @@ class Game implements CraftlandsGame {
     for (const mob of this.mobs) {
       if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit("sporecap-swell", mob.kind, mob.id); }
       else if (mob.swell === 0 && this.swelling.has(mob.id)) this.swelling.delete(mob.id);
-      if (tick % 60 === mob.id % 60 && mob.deadTicks === 0 && Math.hypot(mob.position.x - this.player.position.x, mob.position.z - this.player.position.z) < 20 && this.mobRng(tick, mob.id * 977 + 5) < (MOB_DEFINITIONS[mob.kind].hostile ? 0.05 : 0.09)) this.emit("mob-say", mob.kind, mob.id);
+      if (tick % 60 === mob.id % 60 && mob.deadTicks === 0 && Math.hypot(mob.position.x - this.player.position.x, mob.position.z - this.player.position.z) < 20 && this.mobRng(tick, mob.id * 977 + 5) < (MOB_DEFINITIONS[mob.kind].hostile ? 0.05 : 0.09) && !MOB_DEFINITIONS[mob.kind].aquatic) this.emit("mob-say", mob.kind, mob.id);
     }
     for (const event of events) {
       if (event.kind === "attack-player") {
@@ -2096,7 +2096,7 @@ class Game implements CraftlandsGame {
       }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
-      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|gloomkin|sporecap|thornback>"); break; } const d = this.viewDirection(); const p = this.player.position; const spot = vec3(Math.floor(p.x + d.x * 4) + 0.5, this.world.topSolid(Math.floor(p.x + d.x * 4), Math.floor(p.z + d.z * 4)) + 1, Math.floor(p.z + d.z * 4) + 0.5); this.mobs.push(createMob(this.nextEntityId++, kind, spot)); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
+      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|gloomkin|sporecap|thornback>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); this.mobs.push(createMob(this.nextEntityId++, kind, spot)); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
       case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /tp x y z, /spawn <mob>, /seed, /kill"); break;
       default: this.chat(`Unknown command: /${name}`);
     }
