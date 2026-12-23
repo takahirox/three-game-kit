@@ -29,7 +29,15 @@ export interface FarPalette {
   readonly snow: Rgb;
   readonly dirt: Rgb;
   readonly water: Rgb;
+  /** What landmarks are built of. */
+  readonly masonry: Rgb;
+  readonly thatch: Rgb;
+  readonly planks: Rgb;
+  readonly sandstone: Rgb;
 }
+
+/** A landmark that stands tall enough to be made out from afar: where it stands, and what kind it is. */
+export interface FarMark { readonly kind: "tower" | "hamlet" | "shrine" | "hut"; readonly x: number; readonly y: number; readonly z: number; readonly salt: number; }
 
 export interface FarTerrain {
   /** Moves the long view to stand round the eye, building tiles for at most `budgetMs` of this frame. */
@@ -40,10 +48,12 @@ export interface FarTerrain {
   readonly tiles: number;
   readonly pending: number;
   readonly triangles: number;
+  /** Landmarks standing in the tiles as built. */
+  readonly marks: number;
   dispose(): void;
 }
 
-interface Tile { readonly mesh: THREE.Mesh | null; readonly step: number; readonly triangles: number; }
+interface Tile { readonly mesh: THREE.Mesh | null; readonly step: number; readonly triangles: number; readonly marks: number; }
 
 const unpack = (hex: number): Rgb => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 const GRASS_TINTS = BIOME_GRASS.map(unpack);
@@ -51,13 +61,14 @@ const FOLIAGE_TINTS = BIOME_FOLIAGE.map(unpack);
 /** How thickly each biome is wooded, as the generator sows it. */
 const WOODED: readonly number[] = [0, 0, 0.004, 0.055, 0.05, 0, 0.022, 0.012, 0, 0, 0.014];
 
-export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, survey: (x: number, z: number) => number, seed: number, palette: FarPalette, radius: number): FarTerrain {
+export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, survey: (x: number, z: number) => number, seed: number, palette: FarPalette, radius: number, marksIn: (x0: number, z0: number, x1: number, z1: number) => readonly FarMark[] = () => []): FarTerrain {
   const tiles = new Map<string, Tile>();
   let queue: { tx: number; tz: number; step: number }[] = [];
   let centreX = Number.NaN;
   let centreZ = Number.NaN;
   let visible = true;
   let triangles = 0;
+  let marks = 0;
   let disposed = false;
 
   const drop = (key: string): void => {
@@ -65,6 +76,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     if (tile === undefined) return;
     if (tile.mesh !== null) { scene.remove(tile.mesh); tile.mesh.geometry.dispose(); }
     triangles -= tile.triangles;
+    marks -= tile.marks;
     tiles.delete(key);
   };
 
@@ -79,6 +91,8 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     const kinds = new Uint8Array(side * side);
     const colours = new Float32Array(side * side * 3);
     const walls = new Float32Array(side * side * 3);
+    // A wooded cell carries a crown over its ground: how tall, how far in from the cell's edge, and its colour.
+    const crowns = new Float32Array(side * side * 5);
     const canopyChance = (biome: number): number => 1 - Math.pow(1 - (WOODED[biome] ?? 0), step * step * 0.45);
     let land = false;
     for (let j = 0; j < side; j += 1) for (let i = 0; i < side; i += 1) {
@@ -99,14 +113,17 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       else if (sandy) { colour = palette.sand; wall = palette.sand; }
       else if (biome === BIOME.snowy) { colour = palette.snow; top += 0.125; }
       else { const tint = GRASS_TINTS[biome] ?? GRASS_TINTS[BIOME.plains]!; const { tinted, plain } = palette.grass; colour = [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; }
-      // Woods show as a canopy standing over the ground, in the colour of their leaves.
+      // Woods show as crowns standing over the ground on their trunks' height, in the colour of their leaves.
       if (!rocky && !sandy && hash2(Math.floor(x / step), Math.floor(z / step), seed + 811) < canopyChance(biome)) {
-        top += 4 + Math.floor(hash2(Math.floor(x / step), Math.floor(z / step), seed + 812) * 3);
         const kind = hash2(Math.floor(x / step), Math.floor(z / step), seed + 813);
-        if (biome === BIOME.snowy || biome === BIOME.mountains) colour = palette.pine;
-        else if (biome === BIOME.birchForest || (biome !== BIOME.fen && kind < 0.1)) colour = palette.birch;
-        else { const tint = FOLIAGE_TINTS[biome] ?? FOLIAGE_TINTS[BIOME.plains]!; const { tinted, plain } = palette.leaves; colour = [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; }
-        wall = [colour[0] * 0.86, colour[1] * 0.86, colour[2] * 0.86];
+        const pine = biome === BIOME.snowy || biome === BIOME.mountains;
+        let leaf: Rgb;
+        if (pine) leaf = palette.pine;
+        else if (biome === BIOME.birchForest || (biome !== BIOME.fen && kind < 0.1)) leaf = palette.birch;
+        else { const tint = FOLIAGE_TINTS[biome] ?? FOLIAGE_TINTS[BIOME.plains]!; const { tinted, plain } = palette.leaves; leaf = [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; }
+        crowns[index * 5] = (pine ? 5 : 3) + Math.floor(hash2(Math.floor(x / step), Math.floor(z / step), seed + 812) * 3);
+        crowns[index * 5 + 1] = pine ? step * 0.25 : step * 0.12;
+        crowns.set(leaf, index * 5 + 2);
       }
       tops[index] = top;
       colours.set(colour, index * 3);
@@ -150,8 +167,38 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
           if (east < top) { const foot = i === n ? east - 6 : east; quad(lx + step, top, lz + step, lx + step, foot, lz + step, lx + step, foot, lz, lx + step, top, lz, 1, 0, 0, wr, wg, wb, 0); }
           if (north < top) { const foot = j === 1 ? north - 6 : north; quad(lx + step, top, lz, lx + step, foot, lz, lx, foot, lz, lx, top, lz, 0, 0, -1, wr, wg, wb, 0); }
           if (south < top) { const foot = j === n ? south - 6 : south; quad(lx, top, lz + step, lx, foot, lz + step, lx + step, foot, lz + step, lx + step, top, lz + step, 0, 0, 1, wr, wg, wb, 0); }
+          const tall = crowns[index * 5]!;
+          if (tall > 0) {
+            // The crown: a block of leaves held clear of the ground, a little in from the cell's edge and darker down its sides.
+            const inset = crowns[index * 5 + 1]!; const cr = crowns[index * 5 + 2]!; const cg = crowns[index * 5 + 3]!; const cb = crowns[index * 5 + 4]!;
+            const ax = lx + inset; const bx = lx + step - inset; const az = lz + inset; const bz = lz + step - inset;
+            const low = top + (tall > 5 ? 1.5 : 2.5); const high = low + tall;
+            const sr = cr * 0.84; const sg = cg * 0.84; const sb = cb * 0.84;
+            quad(ax, high, az, ax, high, bz, bx, high, bz, bx, high, az, 0, 1, 0, cr, cg, cb, 0);
+            quad(ax, high, az, ax, low, az, ax, low, bz, ax, high, bz, -1, 0, 0, sr, sg, sb, 0);
+            quad(bx, high, bz, bx, low, bz, bx, low, az, bx, high, az, 1, 0, 0, sr, sg, sb, 0);
+            quad(bx, high, az, bx, low, az, ax, low, az, ax, high, az, 0, 0, -1, sr, sg, sb, 0);
+            quad(ax, high, bz, ax, low, bz, bx, low, bz, bx, high, bz, 0, 0, 1, sr, sg, sb, 0);
+          }
         }
       }
+    }
+    // Landmarks that stand in this tile, as plain blocks of their own stuff: a watchtower's shaft, a hamlet's roofs.
+    const block = (cx: number, cz: number, halfX: number, halfZ: number, foot: number, top: number, colour: Rgb, roof: Rgb): void => {
+      const ax = cx - halfX - x0; const bx = cx + halfX + 1 - x0; const az = cz - halfZ - z0; const bz = cz + halfZ + 1 - z0;
+      quad(ax, top, az, ax, top, bz, bx, top, bz, bx, top, az, 0, 1, 0, roof[0], roof[1], roof[2], 0);
+      quad(ax, top, az, ax, foot, az, ax, foot, bz, ax, top, bz, -1, 0, 0, colour[0], colour[1], colour[2], 0);
+      quad(bx, top, bz, bx, foot, bz, bx, foot, az, bx, top, az, 1, 0, 0, colour[0], colour[1], colour[2], 0);
+      quad(bx, top, az, bx, foot, az, ax, foot, az, ax, top, az, 0, 0, -1, colour[0], colour[1], colour[2], 0);
+      quad(ax, top, bz, ax, foot, bz, bx, foot, bz, bx, top, bz, 0, 0, 1, colour[0], colour[1], colour[2], 0);
+    };
+    const standing = marksIn(x0, z0, x0 + FAR_TILE, z0 + FAR_TILE);
+    for (const mark of standing) {
+      const foot = mark.y - 3;
+      if (mark.kind === "tower") block(mark.x, mark.z, 2, 2, foot, mark.y + 7 + (mark.salt & 1), palette.masonry, palette.masonry);
+      else if (mark.kind === "shrine") block(mark.x, mark.z, 2, 2, foot, mark.y + 5, palette.sandstone, palette.sandstone);
+      else if (mark.kind === "hut") block(mark.x, mark.z, 2, 2, foot, mark.y + 5, palette.planks, palette.thatch);
+      else for (const [dx, dz] of [[-6, -5], [6, -4], [-5, 6]] as const) block(mark.x + dx, mark.z + dz, 2, 2, foot, mark.y + 5, palette.planks, palette.thatch);
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
@@ -165,7 +212,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     mesh.matrixAutoUpdate = false;
     mesh.visible = visible;
     scene.add(mesh);
-    return { mesh, step, triangles: indices.length / 3 };
+    return { mesh, step, triangles: indices.length / 3, marks: standing.length };
   };
 
   const plan = (tx: number, tz: number): void => {
@@ -200,6 +247,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
         drop(key);
         tiles.set(key, built);
         triangles += built.triangles;
+        marks += built.marks;
       } while (queue.length > 0 && performance.now() - started < budgetMs);
     },
     clear(): void {
@@ -216,6 +264,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     get tiles() { return tiles.size; },
     get pending() { return queue.length; },
     get triangles() { return triangles; },
+    get marks() { return marks; },
     dispose(): void {
       if (disposed) return;
       for (const key of [...tiles.keys()]) drop(key);

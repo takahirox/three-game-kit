@@ -11,7 +11,8 @@ import type { Vec3, World } from "../shared/world.js";
 import { ATLAS_HEIGHT, ATLAS_WIDTH, TILES_PER_ROW, TILE_SIZE, paintAtlas, tileUv } from "./atlas.js";
 import { meshChunk, type ChunkGeometry, type ChunkMeshes, hasModel, meshBlockModel } from "./mesher.js";
 import { createMeshPool, type MeshPool } from "./mesh-pool.js";
-import { FAR_TILE, createFarTerrain, type FarPalette, type FarTerrain } from "./far-terrain.js";
+import { FAR_TILE, createFarTerrain, type FarMark, type FarPalette, type FarTerrain } from "./far-terrain.js";
+import { STRUCTURE_CELL } from "../shared/structures.js";
 import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
 import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, FAR_FRAGMENT, FAR_VERTEX, HALO_FRAGMENT, HALO_VERTEX, MOTE_FRAGMENT, MOTE_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
@@ -52,6 +53,8 @@ export interface CraftlandsRendererInspection {
   readonly farTiles: number;
   readonly farPending: number;
   readonly farTriangles: number;
+  /** Landmarks (watchtowers, hamlets, shrines, huts) standing in the long view. */
+  readonly farMarks: number;
   /** Where the haze closes, in blocks from the eye. */
   readonly fogFar: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
@@ -674,7 +677,17 @@ class Renderer implements CraftlandsRenderer {
     this.meshVersion.clear();
     this.world = world;
     this.far?.dispose();
-    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS);
+    // Landmarks tall enough to be made out from afar stand in the long view too, each in the tile its centre falls in.
+    const marks = (x0: number, z0: number, x1: number, z1: number): FarMark[] => {
+      const found: FarMark[] = [];
+      for (let cellZ = Math.floor(z0 / STRUCTURE_CELL); cellZ <= Math.floor((z1 - 1) / STRUCTURE_CELL); cellZ += 1) for (let cellX = Math.floor(x0 / STRUCTURE_CELL); cellX <= Math.floor((x1 - 1) / STRUCTURE_CELL); cellX += 1) {
+        const structure = world.generator.structureInCell(cellX, cellZ);
+        if (structure === null || structure.x < x0 || structure.x >= x1 || structure.z < z0 || structure.z >= z1) continue;
+        if (structure.kind === "tower" || structure.kind === "hamlet" || structure.kind === "shrine" || structure.kind === "hut") found.push({ kind: structure.kind, x: structure.x, y: structure.y, z: structure.z, salt: structure.x * 31 + structure.z });
+      }
+      return found;
+    };
+    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS, marks);
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
       if (kind === "unloaded") { const entry = this.chunks.get(key); if (entry !== undefined) { this.dropChunk(entry); this.chunks.delete(key); } this.dirty.delete(key); this.meshVersion.delete(key); return; }
@@ -737,6 +750,7 @@ class Renderer implements CraftlandsRenderer {
     return {
       grass: parts(TILE.grassTop), leaves: parts(TILE.leaves), birch: mean(TILE.birchLeaves, [0.92, 0.59, 0.22]), pine: mean(TILE.pineLeaves, [0.24, 0.51, 0.43]),
       sand: mean(TILE.sand), stone: mean(TILE.stone), snow: mean(TILE.snow), dirt: mean(TILE.dirt), water: mean(TILE.water),
+      masonry: mean(TILE.cobblestone), thatch: mean(TILE.thatch), planks: mean(TILE.planks), sandstone: mean(TILE.sandstoneSide),
     };
   }
 
@@ -1785,6 +1799,7 @@ class Renderer implements CraftlandsRenderer {
       farTiles: this.far?.tiles ?? 0,
       farPending: this.far?.pending ?? 0,
       farTriangles: this.far?.triangles ?? 0,
+      farMarks: this.far?.marks ?? 0,
       fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),

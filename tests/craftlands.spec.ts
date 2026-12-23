@@ -5233,7 +5233,7 @@ test("Craftlands long view: the land beyond the loaded chunks is drawn from its 
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
-  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, tiles: r.farTiles, pending: r.farPending, triangles: r.farTriangles, fogFar: r.fogFar }; });
+  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, tiles: r.farTiles, pending: r.farPending, triangles: r.farTriangles, marks: r.farMarks, fogFar: r.fogFar }; });
 
   // The survey is the generator's own answer: the same height and biome a chunk would be built from, kept nowhere.
   const agrees = await page.evaluate(async () => {
@@ -5255,6 +5255,10 @@ test("Craftlands long view: the land beyond the loaded chunks is drawn from its 
   const far = await view();
   expect(far).toMatchObject({ on: true, tiles: 121, fogFar: 640 });
   expect(far.triangles).toBeGreaterThan(2000);
+  // The watchtower and the trapper's hut near spawn stand in it, with whatever else is tall enough for 640 blocks round.
+  expect(far.marks).toBeGreaterThanOrEqual(2);
+  const near = await page.evaluate(() => ["tower", "hut"].map((kind) => { const found = game().nearestLandmark(kind as never)!; const at = game().snapshot().player.position; return Math.max(Math.abs(found.x - at.x), Math.abs(found.z - at.z)); }));
+  for (const distance of near) expect(distance).toBeLessThan(500);
   expect(await page.evaluate(() => game().inspectOptions().far)).toBe(1);
   await expect(page.locator('[data-option="far"]')).toHaveCount(1);
 
