@@ -46,6 +46,8 @@ export interface CraftlandsRendererInspection {
   readonly viewBob: boolean;
   readonly cameraY: number;
   readonly motes: boolean;
+  /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
+  readonly carriedLight: number;
   /** How many small lights in the loaded chunks carry a glow. */
   readonly halos: number;
   readonly fireflies: number;
@@ -147,6 +149,14 @@ const HALO_SPECS: Readonly<Record<string, HaloSpec>> = {
   embercap: { lift: 0.3, reach: 1.0, tint: [1.0, 0.4, 0.14], power: 0.5, flicker: 0.04 },
   starbloom: { lift: 0.4, reach: 1.2, tint: [0.56, 0.8, 1.0], power: 0.5, flicker: 0.04 },
 };
+/** The light an item gives while it is only carried: a block that shines keeps most of its light in the hand. */
+function carriedLight(key: string): number {
+  if (key === "lava_bucket") return 0.6;
+  if (key === "driftwing") return 0.45;
+  const light = blockByKey(key)?.light ?? 0;
+  return light >= 7 ? (light - 1) / 15 : 0;
+}
+
 const HALO_NEIGHBOURS: readonly (readonly [number, number, number])[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const HALO_BY_ID: (HaloSpec | undefined)[] = [];
 for (const [key, spec] of Object.entries(HALO_SPECS)) { const definition = blockByKey(key); if (definition !== undefined) HALO_BY_ID[definition.id] = spec; }
@@ -164,7 +174,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly cutoutMaterial: THREE.ShaderMaterial;
   private readonly waterMaterial: THREE.ShaderMaterial;
   private readonly skyUniforms: { zenithColor: { value: THREE.Color }; horizonColor: { value: THREE.Color }; sunDir: { value: THREE.Vector3 }; glowColor: { value: THREE.Color }; fogTint: { value: THREE.Color }; fogTintMix: { value: number } };
-  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; lightFloor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number } };
+  private readonly lightUniforms: { ambientColor: { value: THREE.Color }; sunColor: { value: THREE.Color }; torchColor: { value: THREE.Color }; lightFloor: { value: THREE.Color }; fogNear: { value: number }; fogFar: { value: number }; fogDarken: { value: number }; time: { value: number }; carried: { value: THREE.Vector4 } };
   private readonly skyDome: THREE.Mesh;
   private readonly skyMaterial: THREE.ShaderMaterial;
   /** Worker pool for streaming chunks (absent in test mode, where meshing stays inline and deterministic). */
@@ -188,6 +198,7 @@ class Renderer implements CraftlandsRenderer {
   private readonly motes: THREE.Points;
   private readonly moteMaterial: THREE.ShaderMaterial;
   private readonly haloMaterial: THREE.ShaderMaterial;
+  private carriedLight = 0;
   private readonly precipitationMaterial: THREE.ShaderMaterial;
   private readonly heightMap: THREE.DataTexture;
   private heightMapKey = "";
@@ -302,7 +313,7 @@ class Renderer implements CraftlandsRenderer {
     this.shadowCamera.layers.set(SHADOW_LAYER);
     this.shadowMaterial = this.mat(new THREE.ShaderMaterial({ vertexShader: SHADOW_VERTEX, fragmentShader: SHADOW_FRAGMENT, uniforms: { atlas: { value: this.atlas } }, side: THREE.DoubleSide, colorWrite: false }));
     this.shadowUniforms = { shadowMap: { value: this.shadowTarget.depthTexture }, shadowMatrix: { value: new THREE.Matrix4() }, shadowStrength: { value: 0 }, shadowTexel: { value: 1 / SHADOW_SIZE } };
-    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, lightFloor: { value: DARK_FLOOR.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 } };
+    this.lightUniforms = { ambientColor: { value: PALETTE.ambientDay.clone() }, sunColor: { value: PALETTE.sunHigh.clone() }, torchColor: { value: PALETTE.torch.clone() }, lightFloor: { value: DARK_FLOOR.clone() }, fogNear: { value: 60 }, fogFar: { value: 120 }, fogDarken: { value: 1 }, time: { value: 0 }, carried: { value: new THREE.Vector4(0, 0, 0, 0) } };
     // The uniform objects are shared by reference, so one update per frame reaches every material.
     const chunkMaterial = (alphaTest: number, transparent: boolean, doubleSide: boolean): THREE.ShaderMaterial => this.mat(new THREE.ShaderMaterial({
       vertexShader: CHUNK_VERTEX,
@@ -1402,7 +1413,8 @@ class Renderer implements CraftlandsRenderer {
     const bz = Math.floor(z);
     const curve = (level: number): number => level * level * (0.55 + 0.45 * level);
     const sky = curve(this.world.skyLight(bx, by, bz) / 15) * this.daylight;
-    const block = curve(this.world.blockLight(bx, by, bz) / 15);
+    const lamp = this.lightUniforms.carried.value;
+    const block = curve(Math.max(this.world.blockLight(bx, by, bz) / 15, lamp.w - Math.hypot(x - lamp.x, y - lamp.y, z - lamp.z) / 15));
     return Math.min(1.1, Math.max(0.05 + this.sight * 0.5 + this.wetSight * 0.3, sky + block * 0.95));
   }
 
@@ -1597,6 +1609,10 @@ class Renderer implements CraftlandsRenderer {
       } else this.handItem.scale.setScalar(1);
       this.poseLine(snapshot);
       this.handVisible = snapshot.phase === "playing" && !snapshot.thirdPerson && !snapshot.hudHidden;
+      // A light in the hand lights the way: as bright as it would be set down, a little shy of that so setting it down is still worth doing.
+      const lampTarget = snapshot.phase === "title" ? 0 : carriedLight(this.handKey);
+      this.carriedLight += (lampTarget - this.carriedLight) * (this.testMode ? 1 : 0.2);
+      this.lightUniforms.carried.value.set(snapshot.player.position.x, snapshot.player.position.y + 1.3, snapshot.player.position.z, this.carriedLight < 0.01 ? 0 : this.carriedLight);
       const brightness = this.brightnessAt(eye.x, eye.y, eye.z);
       (this.handMaterial.uniforms["brightness"]!.value as THREE.Color).setScalar(brightness);
       // Drift silk carries a little light of its own.
@@ -1668,6 +1684,7 @@ class Renderer implements CraftlandsRenderer {
       viewBob: this.viewBob,
       cameraY: this.camera.position.y,
       motes: this.motes.visible,
+      carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),
       fireflies: this.motes.visible && this.fireflies > 0.02 ? this.fireflies : 0,
       shadows: this.shadowsEnabled,

@@ -64,6 +64,7 @@ uniform float fogDarken;
 uniform float alphaTest;
 uniform float liquid;
 uniform float time;
+uniform vec4 carried;
 uniform sampler2D shadowMap;
 uniform mat4 shadowMatrix;
 uniform float shadowStrength;
@@ -111,7 +112,11 @@ void main() {
   float alpha = tex.a;
 
   float sky = curve(vLight.x);
-  float block = curve(vLight.y);
+  // A light carried in the hand reaches as far as one set down would, falling off a level a block, and lights best what faces it.
+  vec3 toLamp = carried.xyz - vWorld;
+  float lampDistance = length(toLamp);
+  float lamp = max(0.0, carried.w - lampDistance / 15.0) * (0.6 + 0.4 * clamp(dot(n, toLamp / max(lampDistance, 0.001)) + 0.35, 0.0, 1.0));
+  float block = curve(max(vLight.y, lamp));
   // Hemisphere fill from the sky plus a directional term from the sun (or the moon at night).
   float hemi = 0.72 + 0.28 * n.y;
   float facing = max(dot(n, sunDir), 0.0);

@@ -5126,7 +5126,7 @@ test("Craftlands reedmire life: stiltwaders keep to the shallows and fly from a 
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands glow: each small light that can be seen carries a halo, and one walled in carries none", async ({ page }) => {
+test("Craftlands glow: each small light that can be seen carries a halo, one walled in carries none, and a light in the hand lights the way", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -5157,5 +5157,18 @@ test("Craftlands glow: each small light that can be seen carries a halo, and one
   // Taking a light away takes its glow.
   await run(["/setblock 40 66 -173 air", "/setblock 42 66 -173 air"]);
   await expect.poll(halos).toBe(base + 3);
+
+  // A light in the hand lights the way: a level shy of what it gives set down, and nothing once it is put away.
+  const carried = async (key: string) => {
+    await page.evaluate((held) => { const slot = game().snapshot().hotbar.findIndex((entry) => entry?.key === held); game().press(`select-${slot + 1}` as never); game().advance(0.1); }, key);
+    await expect.poll(() => page.evaluate(() => game().snapshot().heldItem?.key ?? null)).toBe(key);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return page.evaluate(() => game().inspectRenderer()?.carriedLight ?? -1);
+  };
+  await page.evaluate(() => { game().command("/gamemode survival"); game().give("torch", 1); game().give("lantern", 1); game().give("cobblestone", 1); game().advance(0.2); });
+  expect(await carried("cobblestone")).toBe(0);
+  expect(await carried("torch")).toBeCloseTo(13 / 15, 5);
+  expect(await carried("lantern")).toBeCloseTo(14 / 15, 5);
+  expect(await carried("cobblestone")).toBe(0);
   expect(pageErrors).toEqual([]);
 });
