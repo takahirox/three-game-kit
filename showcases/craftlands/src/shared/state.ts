@@ -10,7 +10,7 @@ export type Action =
   | "jump" | "jump-end" | "attack-start" | "attack-end" | "use-start" | "use-end" | "sprint-start" | "sprint-end" | "sneak-start" | "sneak-end"
   | "select-1" | "select-2" | "select-3" | "select-4" | "select-5" | "select-6" | "select-7" | "select-8" | "select-9"
   | "next-slot" | "previous-slot" | "drop" | "inventory" | "escape" | "start" | "continue" | "respawn" | "save" | "quit" | "toggle-perspective" | "toggle-debug" | "toggle-hud" | "chat" | "fly-toggle";
-export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs" | "homestead";
+export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs" | "homestead" | "landmark" | "tower" | "camp" | "shrine" | "hut" | "stones" | "plot";
 
 export interface HeldInput { readonly attack: boolean; readonly use: boolean; readonly sprint: boolean; readonly sneak: boolean; readonly jump: boolean; }
 export interface MoveInput { readonly x: number; readonly z: number; }
@@ -114,7 +114,9 @@ export interface CraftlandsSnapshot {
   readonly biome: string;
   readonly explosions: readonly Vec3[];
   readonly milestones: readonly string[];
-  readonly toast: Readonly<{ readonly title: string; readonly description: string; readonly item: string }> | null;
+  readonly toast: Readonly<{ readonly title: string; readonly description: string; readonly item: string; readonly label: string }> | null;
+  /** Landmarks the wayfarer has come across so far. */
+  readonly discovered: number;
 }
 
 export type CraftlandsEvent = Readonly<{ readonly kind: string; readonly tick: number; readonly subject?: string; readonly value?: number }>;

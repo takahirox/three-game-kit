@@ -353,6 +353,54 @@ test("Craftlands homesteads: shaped blocks, doors, ladders and farming", async (
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands landmarks: discovery, caches and the next-goal card", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const events = () => page.evaluate(() => game().events().map(({ kind, subject }) => `${kind}:${subject ?? ""}`));
+
+  // --- The HUD nudges a new wayfarer toward the first open milestone ---
+  await page.evaluate(() => game().advance(0.2));
+  await expect(page.locator("#goal")).toBeVisible();
+  await expect(page.locator("#goal b")).toHaveText("First Timber");
+
+  // --- A landmark is the same for everyone on a seed, and walking up to it names it ---
+  const tower = await page.evaluate(() => { game().loadScenario("tower"); game().advance(0.5); return game().nearestLandmark("tower"); });
+  expect(tower).toMatchObject({ kind: "tower", name: "Old Watchtower", radius: 2 });
+  expect(tower!.chest).toEqual({ x: tower!.x - 1, y: tower!.y + 1, z: tower!.z - 1 });
+  expect(await page.evaluate(() => game().snapshot().discovered)).toBe(1);
+  expect(await events()).toContain("discovered:tower");
+  await expect(page.locator("#toast small")).toHaveText("Discovered");
+  await expect(page.locator("#toast b")).toHaveText("Old Watchtower");
+
+  // --- Its chest holds a cache rolled from the seed, handed out once ---
+  const open = () => page.evaluate(([x, y, z]) => {
+    // Stand in the middle of the tower and look at the chest in the north-west corner.
+    game().command(`/tp ${x! + 0.5} ${y! + 1} ${z! + 0.5}`);
+    const eyeY = y! + 1 + 1.62;
+    game().setLook(Math.atan2(1, 1), Math.atan2(y! + 1.5 - eyeY, Math.SQRT2));
+    game().advance(0.1);
+    const target = game().snapshot().target?.blockKey ?? null;
+    game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1);
+    return { target, screen: game().snapshot().screen, chest: game().snapshot().chest?.filter((slot) => slot !== null) ?? [] };
+  }, [tower!.x, tower!.y, tower!.z]);
+  const first = await open();
+  expect(first).toMatchObject({ target: "chest", screen: "chest" });
+  expect(first.chest.length).toBeGreaterThan(1);
+  expect(await events()).toContain("cache-opened:tower");
+  await expect.poll(() => page.evaluate(() => { game().advance(0.1); return game().snapshot().milestones; })).toContain("cache");
+  // Take one stack, close, reopen: the cache is not rolled again.
+  await page.evaluate(() => { const index = game().snapshot().chest!.findIndex((slot) => slot !== null); game().clickSlot("chest", index, "left", true); game().advance(0.05); game().press("inventory"); game().advance(0.1); });
+  expect(await page.evaluate(() => game().snapshot().screen)).toBe("none");
+  const second = await open();
+  expect(second.chest).toEqual(first.chest.slice(1));
+  expect(pageErrors).toEqual([]);
+});
+
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
 

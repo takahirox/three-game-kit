@@ -3,6 +3,7 @@
  * lighting, and a grid ray walk. Authority-neutral: no DOM, no Three.js.
  */
 import { AIR, BEDROCK, LOG, WATER, blockById, type BlockDefinition } from "./blocks.js";
+import type { LootStack, Structure, StructureKind } from "./structures.js";
 import { FULL_BOXES, NO_BOXES, collisionBoxes, fenceMask, selectionBoxes, type Box } from "./shapes.js";
 import { CHUNK, CHUNK_VOLUME, HEIGHT, SEA_LEVEL, TerrainGenerator, chunkIndex, chunkKey, type BiomeId } from "./terrain.js";
 
@@ -56,6 +57,11 @@ export class World {
   constructor(readonly seed: number) {
     this.generator = new TerrainGenerator(seed);
   }
+
+  /** Landmark lookups, straight from the terrain generator. */
+  nearestStructure(x: number, z: number, cells?: number, kind?: StructureKind): Structure | null { return this.generator.nearestStructure(Math.floor(x), Math.floor(z), cells, kind); }
+  structureAt(x: number, z: number): Structure | null { return this.generator.structureAt(Math.floor(x), Math.floor(z)); }
+  lootAt(x: number, y: number, z: number): readonly (LootStack | null)[] | null { return this.generator.lootAt(x, y, z); }
 
   // --- Chunk access ---------------------------------------------------------------
 

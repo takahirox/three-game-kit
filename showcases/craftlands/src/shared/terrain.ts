@@ -6,6 +6,7 @@ import {
   AIR, BEDROCK, BIRCH_LEAVES, BIRCH_LOG, CACTUS, CLAY, COAL_ORE, DANDELION, DEAD_BUSH, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LAVA, LEAVES, LOG, POPPY, SAND, SANDSTONE, SNOW_LAYER, STONE, TALL_GRASS, WATER,
 } from "./blocks.js";
 import { fbm2, hash2, hash3, valueNoise3 } from "./noise.js";
+import { STRUCTURE_CELL, planStructure, stampStructure, structureCovers, structureLoot, type LootStack, type Structure, type StructureKind } from "./structures.js";
 
 export const CHUNK = 16;
 export const HEIGHT = 128;
@@ -34,7 +35,46 @@ export function chunkKey(cx: number, cz: number): string {
 export class TerrainGenerator {
   private readonly columns = new Map<string, ColumnInfo>();
 
+  private readonly structures = new Map<string, Structure | null>();
+
   constructor(readonly seed: number) {}
+
+  /** The landmark rolled for a structure cell, if any. */
+  structureInCell(cellX: number, cellZ: number): Structure | null {
+    const key = `${cellX},${cellZ}`;
+    const cached = this.structures.get(key);
+    if (cached !== undefined) return cached;
+    const structure = planStructure(this.seed, cellX, cellZ, (x, z) => this.column(x, z), SEA_LEVEL, HEIGHT);
+    this.structures.set(key, structure);
+    return structure;
+  }
+
+  /** The landmark of the cell a column lies in; footprints never cross cell borders. */
+  structureAt(x: number, z: number): Structure | null {
+    return this.structureInCell(Math.floor(x / STRUCTURE_CELL), Math.floor(z / STRUCTURE_CELL));
+  }
+
+  /** Closest landmark (optionally of one kind) within `cells` cells of a position. */
+  nearestStructure(x: number, z: number, cells = 3, kind?: StructureKind): Structure | null {
+    const cellX = Math.floor(x / STRUCTURE_CELL);
+    const cellZ = Math.floor(z / STRUCTURE_CELL);
+    let best: Structure | null = null;
+    let bestDistance = Infinity;
+    for (let dz = -cells; dz <= cells; dz += 1) for (let dx = -cells; dx <= cells; dx += 1) {
+      const structure = this.structureInCell(cellX + dx, cellZ + dz);
+      if (structure === null || (kind !== undefined && structure.kind !== kind)) continue;
+      const distance = Math.hypot(structure.x - x, structure.z - z);
+      if (distance < bestDistance) { best = structure; bestDistance = distance; }
+    }
+    return best;
+  }
+
+  /** The cache of a landmark chest at this exact position, or null for any other block. */
+  lootAt(x: number, y: number, z: number): readonly (LootStack | null)[] | null {
+    const structure = this.structureAt(x, z);
+    if (structure === null || structure.chest === null || structure.chest.x !== x || structure.chest.y !== y || structure.chest.z !== z) return null;
+    return structureLoot(structure, this.seed);
+  }
 
   /** Height and biome for a world column; cached because tree stamping reads columns of neighbouring chunks. */
   column(x: number, z: number): ColumnInfo {
@@ -139,6 +179,8 @@ export class TerrainGenerator {
     if (height <= SEA_LEVEL + 1 || height + 9 >= HEIGHT) return null;
     const density = biome === BIOME.forest ? 0.055 : biome === BIOME.birchForest ? 0.05 : biome === BIOME.plains ? 0.004 : biome === BIOME.snowy ? 0.006 : biome === BIOME.mountains ? 0.008 : 0;
     if (density === 0 || hash2(x, z, this.seed + 7) >= density) return null;
+    const structure = this.structureAt(x, z);
+    if (structure !== null && structureCovers(structure, x, z)) return null;
     // Keep canopies from overlapping: the lexicographically first tree within two blocks wins.
     for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) {
       if (dx === 0 && dz === 0) continue;
@@ -180,6 +222,15 @@ export class TerrainGenerator {
         }
       }
       put(x, height + tree.trunk + 1, z, leaves, true);
+    }
+    // Landmarks whose footprint reaches into this chunk.
+    const seen = new Set<Structure>();
+    for (const [x, z] of [[x0, z0], [x0 + CHUNK - 1, z0], [x0, z0 + CHUNK - 1], [x0 + CHUNK - 1, z0 + CHUNK - 1]] as const) {
+      const structure = this.structureAt(x, z);
+      if (structure === null || seen.has(structure)) continue;
+      seen.add(structure);
+      if (structure.x + structure.radius < x0 || structure.x - structure.radius >= x0 + CHUNK || structure.z + structure.radius < z0 || structure.z - structure.radius >= z0 + CHUNK) continue;
+      stampStructure(structure, this.seed, this.column(structure.x, structure.z).biome, (x, z) => this.column(x, z).height, (x, y, z, id) => put(x, y, z, id, false));
     }
     // Ground cover inside this chunk only.
     for (let lz = 0; lz < CHUNK; lz += 1) for (let lx = 0; lx < CHUNK; lx += 1) {

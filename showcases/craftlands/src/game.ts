@@ -32,6 +32,7 @@ import {
 } from "./shared/state.js";
 import { BIOME_NAMES, CHUNK, HEIGHT, SEA_LEVEL } from "./shared/terrain.js";
 import { World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
+import type { Structure, StructureKind } from "./shared/structures.js";
 
 const MAX_STEPS = 1_200;
 const ACTIONS: readonly Action[] = Object.freeze([
@@ -49,20 +50,24 @@ const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
 });
 const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
+const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain" });
+
 export const MILESTONES: readonly Readonly<{ id: string; title: string; description: string; item: string; icon?: string }>[] = Object.freeze([
+  // In the order a new wayfarer is nudged through them; the HUD shows the first one still open as the next goal.
   { id: "wood", title: "First Timber", description: "Bring down a tree and pocket the log", item: "oak_log" },
   { id: "planks", title: "A Place to Work", description: "Saw planks and build a workbench", item: "crafting_table" },
   { id: "pickaxe", title: "Break Ground", description: "Lash planks and sticks into a pickaxe", item: "wooden_pickaxe" },
-  { id: "furnace", title: "Stoke the Kiln", description: "Stack cobblestone into a furnace", item: "furnace" },
-  { id: "iron", title: "Ironworks", description: "Smelt your first iron ingot", item: "iron_ingot" },
-  { id: "iron-pickaxe", title: "Harder Edge", description: "Forge an iron pickaxe", item: "iron_pickaxe" },
-  { id: "diamond", title: "Deep Sparkle", description: "Pry a diamond out of the deep rock", item: "diamond" },
-  { id: "torch", title: "Hold Back the Dusk", description: "Make a torch", item: "torch" },
+  { id: "torch", title: "Hold Back the Dusk", description: "Make a torch from coal and a stick", item: "torch" },
   { id: "food", title: "Square Meal", description: "Eat something", item: "*ate", icon: "apple" },
-  { id: "monster", title: "Night Watch", description: "Drive off a creature of the dusk", item: "*kill", icon: "iron_sword" },
+  { id: "furnace", title: "Stoke the Kiln", description: "Stack cobblestone into a furnace", item: "furnace" },
+  { id: "door", title: "A Door of One's Own", description: "Hang a door", item: "*door", icon: "oak_door" },
   { id: "tilled", title: "Turned Earth", description: "Till a patch of soil with a hoe", item: "*tilled", icon: "wooden_hoe" },
   { id: "harvest", title: "First Harvest", description: "Reap ripe sungrain", item: "*harvest", icon: "sungrain" },
-  { id: "door", title: "A Door of One's Own", description: "Hang a door", item: "*door", icon: "oak_door" },
+  { id: "cache", title: "Something Left Behind", description: "Open the cache at a landmark", item: "*cache", icon: "chest" },
+  { id: "iron", title: "Ironworks", description: "Smelt your first iron ingot", item: "iron_ingot" },
+  { id: "iron-pickaxe", title: "Harder Edge", description: "Forge an iron pickaxe", item: "iron_pickaxe" },
+  { id: "monster", title: "Night Watch", description: "Drive off a creature of the dusk", item: "*kill", icon: "iron_sword" },
+  { id: "diamond", title: "Deep Sparkle", description: "Pry a diamond out of the deep rock", item: "diamond" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 
@@ -100,6 +105,7 @@ export interface CraftlandsGame {
   inspectRuntime(): CraftlandsRuntimeInspection;
   inspectRenderer(): CraftlandsRendererInspection | null;
   inspectWorld(): CraftlandsWorldInspection;
+  nearestLandmark(kind?: StructureKind): Structure | null;
   inspectSave(): CraftlandsSaveInspection;
   inspectInventory(): Readonly<Record<string, number>>;
   inspectLeaks(): CraftlandsLeakInspection;
@@ -179,6 +185,7 @@ type SaveShape = Readonly<{
   readonly mobs: SaveValue;
   readonly stats: Readonly<{ mined: number; placed: number; crafted: number; kills: number; deaths: number; eaten?: number; minedByKey: Readonly<Record<string, number>> }>;
   readonly unlocked?: SaveValue;
+  readonly discovered?: SaveValue;
   readonly timeTicks: number;
   readonly playTicks: number;
   readonly selectedSlot: number;
@@ -254,7 +261,9 @@ class Game implements CraftlandsGame {
   private chatLog: string[] = [];
   private explosions: Vec3[] = [];
   private readonly unlocked = new Set<string>();
-  private toast: Readonly<{ title: string; description: string; item: string; until: number }> | null = null;
+  private toast: Readonly<{ title: string; description: string; item: string; label: string; until: number }> | null = null;
+  /** Structure cells whose landmark the wayfarer has already come across. */
+  private readonly discovered = new Set<string>();
   private hasSave = false;
   private lastSaveTick: number | null = null;
   private dirtySinceSave = false;
@@ -384,6 +393,7 @@ class Game implements CraftlandsGame {
       mobs: serializeMobs(this.mobs) as SaveValue,
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
+      discovered: [...this.discovered],
       timeTicks: this.timeTicks,
       playTicks: this.playTicks,
       selectedSlot: this.selectedSlot,
@@ -430,7 +440,10 @@ class Game implements CraftlandsGame {
     this.items = [];
     this.stats = { mined: data.stats.mined, placed: data.stats.placed, crafted: data.stats.crafted ?? 0, kills: data.stats.kills ?? 0, deaths: data.stats.deaths, eaten: data.stats.eaten ?? 0, minedByKey: { ...data.stats.minedByKey } };
     this.unlocked.clear();
+    this.discovered.clear();
     if (Array.isArray(data.unlocked)) for (const id of data.unlocked) if (typeof id === "string") this.unlocked.add(id);
+    this.discovered.clear();
+    if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
     this.timeTicks = data.timeTicks;
     this.playTicks = data.playTicks;
     this.selectedSlot = Math.max(0, Math.min(8, Math.floor(data.selectedSlot)));
@@ -467,6 +480,7 @@ class Game implements CraftlandsGame {
     this.nextEntityId = 1;
     this.stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} };
     this.unlocked.clear();
+    this.discovered.clear();
     this.toast = null;
     this.timeTicks = Math.round(START_TIME * DAY_TICKS);
     this.playTicks = 0;
@@ -938,7 +952,7 @@ class Game implements CraftlandsGame {
   }
 
   private breakBlock(x: number, y: number, z: number, definition: BlockDefinition, tool: { type: ToolType; tier: number }, tick: number): void {
-    const entity = this.world.blockEntities.get(`${x},${y},${z}`);
+    const entity = definition.id === CHEST ? this.chestAt(x, y, z) : this.world.blockEntities.get(`${x},${y},${z}`);
     if (entity !== undefined) {
       const contents = isChestState(entity) ? entity.slots : [entity.input, entity.fuel, entity.output];
       contents.forEach((slot, index) => { if (slot !== null) this.spawnItem(slot.key, slot.count, slot.damage, vec3(x + 0.5, y + 0.5, z + 0.5), hash3(index, tick, 3, 4) * Math.PI * 2, 0.6); });
@@ -1006,7 +1020,7 @@ class Game implements CraftlandsGame {
             return;
           }
         }
-        if (blockId === CHEST) { const key = `${target.x},${target.y},${target.z}`; if (!isChestState(this.world.blockEntities.get(key))) this.world.blockEntities.set(key, { kind: "chest", slots: new Array<null>(27).fill(null) }); this.openScreen("chest", vec3(target.x, target.y, target.z)); this.emit("use", "chest"); return; }
+        if (blockId === CHEST) { this.chestAt(target.x, target.y, target.z); this.openScreen("chest", vec3(target.x, target.y, target.z)); this.emit("use", "chest"); return; }
         if (blockId === FURNACE || blockId === FURNACE_LIT) { const key = `${target.x},${target.y},${target.z}`; if (!this.world.blockEntities.has(key)) this.world.blockEntities.set(key, { input: null, fuel: null, output: null, burn: 0, burnTotal: 0, progress: 0 }); this.openScreen("furnace", vec3(target.x, target.y, target.z)); this.emit("use", "furnace"); return; }
       }
       if (item?.block !== null && item !== undefined) this.placeBlock(target, item.block, tick);
@@ -1101,6 +1115,8 @@ class Game implements CraftlandsGame {
     }
     if (this.mode === "survival" && this.inventory.take(this.selectedSlot, 1 as number) <= 0) { this.emit("place-rejected", base.key); return; }
     this.world.set(x, y, z, definition.id);
+    // A chest set down by hand starts empty, even where a landmark's cache once stood.
+    if (definition.id === CHEST) this.world.blockEntities.set(`${x},${y},${z}`, { kind: "chest", slots: new Array<null>(27).fill(null) });
     if (definition.shape === "door") { this.world.set(x, y + 1, z, definition.id + 8); this.pendingObtained.add("*door"); }
     this.stats.placed += 1;
     this.dirtySinceSave = true;
@@ -1302,7 +1318,7 @@ class Game implements CraftlandsGame {
 
   // --- Milestones ----------------------------------------------------------------------------
 
-  private readonly toastQueue: Array<Readonly<{ title: string; description: string; item: string }>> = [];
+  private readonly toastQueue: Array<Readonly<{ title: string; description: string; item: string; label: string }>> = [];
   /** Item keys obtained since the last milestone check; UI clicks emit between ticks, so events alone are not enough. */
   private readonly pendingObtained = new Set<string>();
 
@@ -1320,9 +1336,38 @@ class Game implements CraftlandsGame {
         : obtained.has(milestone.item) || (scan && this.inventory.count(milestone.item) > 0);
       if (!done) continue;
       this.unlocked.add(milestone.id);
-      this.toastQueue.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.icon ?? milestone.item }));
+      this.toastQueue.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.icon ?? milestone.item, label: "Milestone" }));
       this.emit("milestone", milestone.id);
     }
+    if (scan) this.stepDiscovery();
+  }
+
+  /** Coming within sight of a landmark for the first time names it and pays a little lore. */
+  private stepDiscovery(): void {
+    const position = this.player.position;
+    const structure = this.world.structureAt(position.x, position.z);
+    if (structure === null) return;
+    const key = `${structure.cellX},${structure.cellZ}`;
+    if (this.discovered.has(key)) return;
+    const reach = structure.radius + 6;
+    if (Math.abs(position.x - structure.x - 0.5) > reach || Math.abs(position.z - structure.z - 0.5) > reach || Math.abs(position.y - structure.y) > 12) return;
+    this.discovered.add(key);
+    this.dirtySinceSave = true;
+    this.toastQueue.push(Object.freeze({ title: structure.name, description: "", item: LANDMARK_ICON[structure.kind], label: "Discovered" }));
+    if (this.mode === "survival") this.addXp(6);
+    this.emit("discovered", structure.kind);
+  }
+
+  /** A landmark chest holds its cache until someone first opens or breaks it. */
+  private chestAt(x: number, y: number, z: number): ChestState {
+    const key = `${x},${y},${z}`;
+    const existing = this.world.blockEntities.get(key);
+    if (isChestState(existing)) return existing;
+    const loot = this.world.lootAt(x, y, z);
+    const state: ChestState = { kind: "chest", slots: loot === null ? new Array<null>(27).fill(null) : loot.map((slot) => (slot === null ? null : { key: slot.key, count: slot.count, damage: 0 })) };
+    this.world.blockEntities.set(key, state);
+    if (loot !== null) { this.pendingObtained.add("*cache"); this.dirtySinceSave = true; this.emit("cache-opened", this.world.structureAt(x, z)?.kind ?? ""); }
+    return state;
   }
 
   // --- Block updates: gravity blocks, unsupported plants, random ticks for saplings ----------------
@@ -1796,7 +1841,8 @@ class Game implements CraftlandsGame {
       biome: BIOME_NAMES[this.world.biomeAt(Math.floor(player.position.x), Math.floor(player.position.z))] ?? "Meadow",
       explosions: Object.freeze([...this.explosions]),
       milestones: Object.freeze([...this.unlocked]),
-      toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item }),
+      toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item, label: this.toast.label }),
+      discovered: this.discovered.size,
     });
   }
 
@@ -1949,6 +1995,18 @@ class Game implements CraftlandsGame {
         player.velocity = vec3(0, 0, 0);
         break;
       }
+      case "landmark": case "tower": case "camp": case "shrine": case "hut": case "stones": case "plot": {
+        // Stand a few steps north of the nearest landmark (of that kind), looking at it.
+        const structure = id === "landmark" ? this.world.nearestStructure(this.spawn.x, this.spawn.z, 3) : this.world.nearestStructure(this.spawn.x, this.spawn.z, 8, id);
+        if (structure === null) { player.position = this.spawn; break; }
+        const x = structure.x;
+        this.loadChunksAround(vec3(x + 0.5, structure.y, structure.z + 0.5), this.simulationDistance, Number.POSITIVE_INFINITY);
+        // The first open column north of the footprint: tree crowns make poor vantage points.
+        let z = structure.z - structure.radius - 3;
+        for (let step = 0; step < 5 && this.world.topSolid(x, z) !== this.world.generator.column(x, z).height; step += 1) z -= 1;
+        lookAt(vec3(structure.x, structure.y + 1, structure.z), vec3(x + 0.5, this.world.topSolid(x, z) + 1, z + 0.5));
+        break;
+      }
       case "mobs": { player.position = this.spawn; player.yaw = 0; player.pitch = 0; const x = Math.floor(this.spawn.x); const z = Math.floor(this.spawn.z) - 4; this.mobs.push(createMob(this.nextEntityId++, "snuffler", vec3(x + 0.5, this.world.topSolid(x, z) + 1, z + 0.5))); this.mobs.push(createMob(this.nextEntityId++, "gloomkin", vec3(x + 2.5, this.world.topSolid(x + 2, z) + 1, z + 0.5))); break; }
     }
     this.miningProgress = 0;
@@ -1968,6 +2026,7 @@ class Game implements CraftlandsGame {
     return Object.freeze({ lifecycleState: life.state, installedFeatureIds: Object.freeze([...life.installedFeatureIds]), scheduleSystemIds: Object.freeze(life.scheduleReport.map(({ systemId }) => systemId)), schedulerTick: this.runtime.tick, debugProviders: this.debug.disposed ? Object.freeze([]) : this.debug.inspect().providerIds });
   }
   inspectRenderer(): CraftlandsRendererInspection | null { return this.renderer?.inspect() ?? null; }
+  nearestLandmark(kind?: StructureKind): Structure | null { return this.world.nearestStructure(this.player.position.x, this.player.position.z, kind === undefined ? 3 : 8, kind); }
   inspectWorld(): CraftlandsWorldInspection { return Object.freeze({ seed: this.world.seed, loadedChunks: this.world.loadedChunkCount, editCount: this.world.editCount, spawn: this.spawn, blockEntities: this.world.blockEntities.size, simulationDistance: this.simulationDistance }); }
   inspectSave(): CraftlandsSaveInspection { return Object.freeze({ ready: this.saveReady, lastLoad: this.lastLoad, lastSave: this.lastSave, hasSave: this.hasSave, editCount: this.world.editCount }); }
   inspectInventory(): Readonly<Record<string, number>> { const result: Record<string, number> = {}; for (const slot of this.inventory.slots) if (slot !== null) result[slot.key] = (result[slot.key] ?? 0) + slot.count; return Object.freeze(result); }

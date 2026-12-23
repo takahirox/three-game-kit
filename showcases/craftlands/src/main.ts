@@ -9,8 +9,9 @@ import { synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockByKey } from "./shared/blocks.js";
 import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRendererInspection } from "./client/renderer.js";
-import { createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
+import { MILESTONES, createCraftlandsGame, type CraftlandsGame, type CraftlandsLeakInspection, type CraftlandsRuntimeInspection, type CraftlandsSaveInspection, type CraftlandsWorldInspection, type SlotContainer } from "./game.js";
 import type { SlotValue } from "./shared/inventory.js";
+import type { Structure, StructureKind } from "./shared/structures.js";
 import { CREATIVE_ITEMS, itemByKey } from "./shared/items.js";
 import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
 import { TUNING, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
@@ -46,6 +47,7 @@ export interface CraftlandsHandle {
   inspectRuntime(): CraftlandsRuntimeInspection | null;
   inspectRenderer(): CraftlandsRendererInspection | null;
   inspectWorld(): CraftlandsWorldInspection | null;
+  nearestLandmark(kind?: StructureKind): Structure | null;
   inspectSave(): CraftlandsSaveInspection | null;
   inspectInventory(): Readonly<Record<string, number>> | null;
   inspectLeaks(): Readonly<{ hostListeners: number; rafActive: boolean; pointerLocked: boolean; hostDisposed: boolean; game: CraftlandsLeakInspection | null }>;
@@ -152,6 +154,10 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const panelHotbar = requireElement<HTMLElement>("#panel-hotbar");
   const cursorItem = requireElement<HTMLElement>("#cursor-item");
   const tooltip = requireElement<HTMLElement>("#tooltip");
+  const goal = requireElement<HTMLElement>("#goal");
+  const goalTitle = requireElement<HTMLElement>("#goal b");
+  const goalText = requireElement<HTMLElement>("#goal span");
+  const goalIcon = requireElement<HTMLElement>("#goal i");
   const recipePanel = requireElement<HTMLElement>("#panel-recipes");
   const recipeGrid = requireElement<HTMLElement>("#recipe-grid");
   let recipeSlots: { element: HTMLElement; layout: readonly RecipeCell[] }[] = [];
@@ -286,10 +292,14 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       root.classList.toggle("is-low-health", snapshot.mode !== "creative" && snapshot.player.health <= 4);
       root.classList.toggle("hud-hidden", snapshot.hudHidden);
       saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
+      // Next goal: the first milestone still open, as a quiet nudge for new wayfarers.
+      const next = snapshot.mode === "creative" || snapshot.phase !== "playing" ? undefined : MILESTONES.find((milestone) => !snapshot.milestones.includes(milestone.id));
+      if (goal.hidden === (next !== undefined)) goal.hidden = next === undefined;
+      if (next !== undefined && goal.dataset["id"] !== next.id) { goal.dataset["id"] = next.id; goalTitle.textContent = next.title; goalText.textContent = next.description; goalIcon.style.backgroundImage = `url("${icons.icon(next.icon ?? next.item)}")`; }
       const toast = requireElement<HTMLElement>("#toast");
       const toastVisible = snapshot.toast !== null && snapshot.phase === "playing";
       if (toast.hidden === toastVisible) toast.hidden = !toastVisible;
-      if (toastVisible && toast.dataset["title"] !== snapshot.toast!.title) { toast.dataset["title"] = snapshot.toast!.title; toast.querySelector("b")!.textContent = snapshot.toast!.title; (toast.querySelector<HTMLElement>(".slot")!).style.backgroundImage = `url("${icons.icon(snapshot.toast!.item)}")`; }
+      if (toastVisible && toast.dataset["title"] !== snapshot.toast!.title) { toast.dataset["title"] = snapshot.toast!.title; toast.querySelector("b")!.textContent = snapshot.toast!.title; toast.querySelector("small")!.textContent = snapshot.toast!.label; (toast.querySelector<HTMLElement>(".slot")!).style.backgroundImage = `url("${icons.icon(snapshot.toast!.item)}")`; }
       const loadingScreen = document.querySelector<HTMLElement>("#loading");
       if (loadingScreen !== null && !loadingScreen.hidden && snapshot.phase !== "title") loadingScreen.hidden = true;
       const lockHint = requireElement<HTMLElement>("#lock-hint");
@@ -774,6 +784,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectRuntime() { return game?.inspectRuntime() ?? null; },
   inspectRenderer() { return game?.inspectRenderer() ?? null; },
   inspectWorld() { return game?.inspectWorld() ?? null; },
+  nearestLandmark(kind?: StructureKind) { return game?.nearestLandmark(kind) ?? null; },
   inspectSave() { return game?.inspectSave() ?? null; },
   inspectInventory() { return game?.inspectInventory() ?? null; },
   inspectTouch() { return touchControls === null ? Object.freeze({ enabled: touchMode, moveTouch: false, lookTouch: false, holding: null, sneaking: false }) : Object.freeze({ enabled: true, ...touchControls.inspect() }); },

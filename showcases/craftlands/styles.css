@@ -38,6 +38,14 @@ body:has(.screen.title:not([hidden])) #status { opacity: 0; }
 
 .debug { position: absolute; left: 10px; top: 10px; margin: 0; padding: 0; font: 600 13px/18px ui-monospace, "SF Mono", Menlo, monospace; color: var(--cream); white-space: pre; }
 .debug span { display: inline-block; background: #12252acc; padding: 0 6px; margin-bottom: 1px; border-radius: 4px; }
+/* Next goal: a quiet card in the top-left corner. */
+.goal { position: absolute; left: 12px; top: 12px; display: flex; align-items: center; gap: 8px; max-width: 300px; padding: 6px 12px 6px 8px; border-radius: 12px; background: #12252a99; }
+.goal[hidden], #hud.hud-hidden > .goal, #hud:has(> .debug:not([hidden])) > .goal, #hud:has(> .panel-screen:not([hidden])) > .goal { display: none; }
+.goal .slot { flex: none; width: 28px; height: 28px; background-size: 24px 24px; pointer-events: none; }
+.goal small { display: inline; margin-right: 6px; color: var(--amber); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+.goal b { font-size: 13px; }
+.goal span { display: block; color: var(--muted); font-size: 12px; line-height: 15px; }
+@media (max-width: 700px) { .goal span { display: none; } }
 .chat-log { position: absolute; left: 10px; bottom: 76px; width: min(640px, 60vw); font-size: 14px; line-height: 19px; white-space: pre-wrap; }
 .chat-log div { background: #12252ab8; padding: 2px 8px; margin-top: 2px; width: fit-content; max-width: 100%; border-radius: 8px; }
 .chat-form { position: absolute; left: 10px; right: 10px; bottom: 10px; pointer-events: auto; }
