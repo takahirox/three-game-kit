@@ -11,6 +11,8 @@ declare global {
   function read(): Record<string, string>;
   function use(): void;
   // The tonic test's helpers.
+  // The pack-handling test's helper.
+  function pack(): (string | null)[];
   // The forestry test's helper.
   function crown(): number;
   function drink(key: string): void;
@@ -1452,6 +1454,70 @@ test("Craftlands builder's parts: gates and hatches swing by hand and on a signa
   expect(rug.over).toBeLessThan(-170.5);
   expect(rug.gone).toBe("air");
   expect(rug.dropped).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, and tooltips name fuel", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__!, pack: () => window.__CRAFTLANDS__!.snapshot().inventory.map((stack, slot) => (stack === null ? null : `${slot}:${stack.key}x${stack.count}`)).filter((entry) => entry !== null) }); });
+  await page.click('[data-hud-action="start"]');
+
+  // Coal split over three slots, and a pickaxe in the pack proper.
+  await page.evaluate(() => {
+    game().loadScenario("basin"); game().advance(0.2);
+    game().give("coal", 40); game().give("iron_pickaxe", 1); game().advance(0.1);
+    game().press("inventory"); game().advance(0.2);
+    // Split the coal: half onto the cursor, set down in the pack; then a few more elsewhere.
+    const coal = game().snapshot().inventory.findIndex((stack) => stack?.key === "coal");
+    game().clickSlot("inventory", coal, "right", false); game().clickSlot("inventory", 20, "left", false);
+    game().clickSlot("inventory", 20, "right", false); game().clickSlot("inventory", 30, "left", false);
+    game().advance(0.1);
+  });
+  const split = await page.evaluate(() => ({ pack: pack(), coal: game().snapshot().inventory.findIndex((stack) => stack?.key === "coal"), pick: game().snapshot().inventory.findIndex((stack) => stack?.key === "iron_pickaxe"), selected: game().snapshot().selectedSlot }));
+  const { coal, pick } = split;
+  expect(coal).toBeLessThan(6);
+  expect(split.pack.filter((entry) => entry!.includes("coal")).sort()).toEqual([`${coal}:coalx20`, "20:coalx10", "30:coalx10"].sort());
+
+  // The 7 key over the pickaxe sends it to the seventh belt slot; over that slot again, the coal's number swaps the two.
+  await page.locator(`.panel .slot[data-container="inventory"][data-index="${pick}"]`).hover();
+  await page.keyboard.press("Digit7");
+  const sent = await page.evaluate(() => ({ pack: pack(), selected: game().snapshot().selectedSlot }));
+  expect(sent.pack).toContain("6:iron_pickaxex1");
+  // The key moved the stack; it did not change which belt slot is in hand.
+  expect(sent.selected).toBe(split.selected);
+  await page.locator('.panel .slot[data-container="inventory"][data-index="6"]').hover();
+  await page.keyboard.press(`Digit${coal + 1}`);
+  expect(await page.evaluate(() => pack())).toEqual(expect.arrayContaining([`${coal}:iron_pickaxex1`, "6:coalx20"]));
+  // Away from any slot the key picks the belt slot, as it does in play.
+  await page.mouse.move(40, 40);
+  await page.keyboard.press("Digit9");
+  expect(await page.evaluate(() => { game().advance(0.05); return game().snapshot().selectedSlot; })).toBe(8);
+
+  // The tooltip says what burns, and for how long.
+  await page.locator('.panel .slot[data-container="inventory"][data-index="6"]').hover();
+  await expect(page.locator("#tooltip")).toContainText("Fuel · burns 80s");
+
+  // A double click on one coal stack gathers the others into it.
+  await page.locator('.panel .slot[data-container="inventory"][data-index="20"]').dblclick();
+  const gathered = await page.evaluate(() => ({ pack: pack().filter((entry) => entry!.includes("coal")), cursor: game().snapshot().cursor }));
+  expect(gathered.pack).toEqual(["20:coalx40"]);
+  expect(gathered.cursor).toBeNull();
+
+  // A full stack takes no more, and the count is never more than there was.
+  const full = await page.evaluate(() => { game().give("coal", 64); game().give("coal", 10); game().advance(0.1); const before = game().inspectInventory()!["coal"]; const slot = game().snapshot().inventory.findIndex((stack) => stack?.key === "coal" && stack.count === 64); return { took: game().gatherStack(slot), before, after: game().inspectInventory()!["coal"] }; });
+  expect(full.took).toBe(false);
+  expect(full.after).toBe(full.before);
+  expect(full.before).toBe(114);
+
+  // In the creative stores a number key fills that belt slot with a full stack.
+  await page.evaluate(() => { game().press("inventory"); game().advance(0.1); game().command("/gamemode creative"); game().advance(0.1); game().press("inventory"); game().advance(0.2); });
+  await page.locator('.palette .slot[data-key="glowlamp"]').hover();
+  await page.keyboard.press("Digit8");
+  expect(await page.evaluate(() => game().snapshot().inventory[7])).toMatchObject({ key: "glowlamp", count: 64 });
   expect(pageErrors).toEqual([]);
 });
 

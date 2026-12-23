@@ -101,6 +101,14 @@ export const OAK_HATCH = 138;
 /** Rugs: white, then one per dye in the order of DYES. */
 export const RUG = 154;
 export const GLASS_PANE = 163;
+/** More slabs (base id + 1 for the top half) and stairs (base id + facing). */
+export const BRICK_SLAB = 164;
+export const BASALT_BRICK_SLAB = 166;
+export const THATCH_SLAB = 168;
+export const BRICK_STAIRS = 170;
+export const BASALT_BRICK_STAIRS = 174;
+export const SANDSTONE_STAIRS = 178;
+export const THATCH_STAIRS = 182;
 /** The role a block plays in amberwork. */
 export type AmberPart = "thread" | "lever" | "plate" | "lamp";
 /** Dyed wool: eight block ids from here, in the order of `DYES`. */
@@ -367,6 +375,13 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   ...stairSet(OAK_STAIRS, "oak_stairs", "Oak Stairs", { hardness: 2, tool: "axe", top: TILE.planks, color: 0xc8955a, sound: "wood" }),
   ...stairSet(COBBLESTONE_STAIRS, "cobblestone_stairs", "Cobblestone Stairs", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.cobblestone, color: 0x7a7a7a }),
   ...stairSet(STONE_BRICK_STAIRS, "stone_brick_stairs", "Stone Brick Stairs", { hardness: 1.5, tool: "pickaxe", tier: 1, top: TILE.stoneBricks, color: 0x7a7a7a }),
+  ...slabPair(BRICK_SLAB, "brick_slab", "Brick Slab", "bricks", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.bricks, color: 0x976654 }),
+  ...slabPair(BASALT_BRICK_SLAB, "basalt_brick_slab", "Basalt Brick Slab", "basalt_bricks", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.basaltBricks, color: 0x4d5361 }),
+  ...slabPair(THATCH_SLAB, "thatch_slab", "Thatch Slab", "thatch", { hardness: 0.5, top: TILE.thatch, color: 0xd9b25a, sound: "grass" }),
+  ...stairSet(BRICK_STAIRS, "brick_stairs", "Brick Stairs", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.bricks, color: 0x976654 }),
+  ...stairSet(BASALT_BRICK_STAIRS, "basalt_brick_stairs", "Basalt Brick Stairs", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.basaltBricks, color: 0x4d5361 }),
+  ...stairSet(SANDSTONE_STAIRS, "sandstone_stairs", "Sandstone Stairs", { hardness: 0.8, tool: "pickaxe", tier: 1, top: TILE.sandstoneTop, side: TILE.sandstoneSide, bottom: TILE.sandstoneTop, color: 0xd9cfa0 }),
+  ...stairSet(THATCH_STAIRS, "thatch_stairs", "Thatch Stairs", { hardness: 0.5, top: TILE.thatch, color: 0xd9b25a, sound: "grass" }),
   ...doorSet(OAK_DOOR, "oak_door", "Oak Door", { hardness: 3, tool: "axe", top: TILE.doorLower, color: 0xc8955a, sound: "wood" }),
   block(OAK_FENCE, "oak_fence", "Oak Fence", { opaque: false, shape: "fence", lightFilter: 0, hardness: 2, tool: "axe", top: TILE.planks, color: 0xc8955a, sound: "wood" }),
   ...FACING_NAME.map((facing, index) => block(LADDER + index, index === 0 ? "ladder" : `ladder_${facing}`, "Ladder", { solid: false, opaque: false, shape: "ladder", hardness: 0.4, tool: "axe", top: TILE.ladder, color: 0xc8955a, sound: "wood", item: "ladder", facing: index as Facing })),

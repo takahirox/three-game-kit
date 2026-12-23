@@ -38,6 +38,8 @@ export interface CraftlandsHandle {
   press(action: Action): void;
   clickSlot(container: SlotContainer, index: number, button?: "left" | "right", shift?: boolean): void;
   fillRecipe(index: number, all?: boolean): boolean;
+  beltSwap(container: SlotContainer, index: number, belt: number): boolean;
+  gatherStack(index: number): boolean;
   writeSign(text: string): boolean;
   trade(index: number, all?: boolean): boolean;
   command(text: string): void;
@@ -100,6 +102,8 @@ let disposed = false;
 let lastTime = 0;
 let lastForwardTap = -1000;
 let mouseX = 0;
+/** The pack, chest or stores slot the pointer is over, for number-key swaps. */
+let hoverSlot: HTMLElement | null = null;
 let mouseY = 0;
 /** Intentional pointer-lock exits (inventory, chat) must not read as the user pressing Esc. */
 let suppressPauseUntil = 0;
@@ -593,7 +597,13 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "Space") game?.press("jump");
   else if (event.code === "ShiftLeft" || event.code === "ShiftRight") game?.press("sneak-start");
   else if (event.code === "ControlLeft" || event.code === "ControlRight") game?.press("sprint-start");
-  else if (event.code.startsWith("Digit")) game?.press(`select-${event.code.slice(5)}` as Action);
+  else if (event.code.startsWith("Digit")) {
+    // A number key over a slot in an open panel swaps that slot with the belt slot of that number.
+    const over = snapshot?.phase === "playing" && snapshot.screen !== "none" && hoverSlot?.isConnected === true && hoverSlot.offsetParent !== null ? hoverSlot : null;
+    const belt = Number(event.code.slice(5)) - 1;
+    if (over !== null && belt >= 0 && belt <= 8) { if (game?.beltSwap(over.dataset["container"] as SlotContainer, Number(over.dataset["index"]), belt) === true) playSound("click", 0.5, 1.2); }
+    else game?.press(`select-${event.code.slice(5)}` as Action);
+  }
   else if (event.code === "KeyQ") game?.press("drop");
   else if (event.code === "KeyE") { const open = snapshot?.screen !== "none"; game?.press("inventory"); if (mode === "normal") { if (!open && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } else if (open) lockPointer(); } }
   else if (event.code === "KeyF") game?.press("save");
@@ -618,6 +628,13 @@ listen(window, "blur", (() => { held.clear(); updateMove(); game?.press("sprint-
 listen(canvas, "click", (() => {
   if (mode === "normal" && game?.snapshot().phase === "playing" && game.snapshot().screen === "none" && !pointerLocked()) lockPointer();
 }) as EventListener);
+// A double click on a pack slot gathers the rest of that kind into it.
+listen(document, "dblclick", ((event: MouseEvent) => {
+  const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>('.panel .slot[data-container="inventory"]') ?? null;
+  if (slot === null || game === null || game.snapshot().phase !== "playing" || game.snapshot().screen === "none") return;
+  if (game.gatherStack(Number(slot.dataset["index"]))) playSound("click", 0.5, 0.9);
+  stepTestFrame();
+}) as EventListener);
 listen(document, "mousemove", ((event: MouseEvent) => {
   mouseX = event.clientX;
   mouseY = event.clientY;
@@ -625,6 +642,7 @@ listen(document, "mousemove", ((event: MouseEvent) => {
   if (cursorItem !== null && !cursorItem.hidden) { cursorItem.style.left = `${mouseX}px`; cursorItem.style.top = `${mouseY}px`; }
   const tooltip = document.querySelector<HTMLElement>("#tooltip");
   const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".panel .slot, .panel-recipes .slot") ?? null;
+  hoverSlot = slot?.dataset["container"] === undefined ? null : slot;
   if (tooltip !== null) {
     const key = slot?.dataset["key"] ?? "";
     const item = key === "" ? undefined : itemByKey(key);
@@ -645,6 +663,7 @@ listen(document, "mousemove", ((event: MouseEvent) => {
       const draught = tonicEffect(item.key);
       const kind = draught !== null ? `Tonic · ${EFFECTS[draught].summary} · ${Math.round(EFFECTS[draught].ticks / 60)}s` : worn !== null ? `${ARMOR_SLOT_NAMES[worn.slot]} armour · +${worn.defence} defence · ${item.tool?.durability ?? 0} blows` : item.tool !== null ? `${item.tool.type} · ${item.tool.durability} uses` : item.food !== null ? `Food · restores ${item.food.hunger * 5}%` : item.block !== null ? "Block" : "Material";
       const small = document.createElement("small"); small.textContent = kind; tooltip.append(small);
+      if (item.fuel > 0) { const burns = document.createElement("small"); burns.textContent = `Fuel · burns ${item.fuel}s`; tooltip.append(burns); }
       const grade = Number(slot?.dataset["grade"] ?? 0);
       if (grade > 0 && item.tool !== null) {
         const edge = document.createElement("small"); edge.className = "edge";
@@ -1131,6 +1150,8 @@ const handle: CraftlandsHandle = Object.freeze({
   press(action: Action) { game?.press(action); },
   clickSlot(container: SlotContainer, index: number, button: "left" | "right" = "left", shift = false) { game?.clickSlot(container, index, button, shift); },
   fillRecipe(index: number, all = false) { return game?.fillRecipe(index, all) ?? false; },
+  beltSwap(container: SlotContainer, index: number, belt: number) { return game?.beltSwap(container, index, belt) ?? false; },
+  gatherStack(index: number) { return game?.gatherStack(index) ?? false; },
   writeSign(text: string) { const done = game?.writeSign(text) ?? false; stepTestFrame(); return done; },
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   command(text: string) { game?.command(text); },

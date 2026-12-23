@@ -109,6 +109,10 @@ export interface CraftlandsGame {
   press(action: Action): void;
   clickSlot(container: SlotContainer, index: number, button: "left" | "right", shift: boolean): void;
   fillRecipe(index: number, all?: boolean): boolean;
+  /** Swaps what a slot holds with a belt slot (a number key pressed over it); from the creative stores, fills the belt slot. */
+  beltSwap(container: SlotContainer, index: number, belt: number): boolean;
+  /** Gathers matching stacks from the rest of the pack into a pack slot, up to a full stack (a double click). */
+  gatherStack(index: number): boolean;
   writeSign(text: string): boolean;
   /** Makes one of the open peddler's swaps (as many times as the pack covers with `all`); false if it cannot be made. */
   trade(index: number, all?: boolean): boolean;
@@ -2826,6 +2830,57 @@ class Game implements CraftlandsGame {
     });
     this.updateCraftResult();
     this.emit("recipe-filled", recipe.result.key, sets);
+    this.publishFrame();
+    return true;
+  }
+
+  beltSwap(container: SlotContainer, index: number, belt: number): boolean {
+    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign") return false;
+    if (!Number.isInteger(belt) || belt < 0 || belt > 8 || !Number.isInteger(index) || index < 0) return false;
+    if (container === "creative") {
+      const key = CREATIVE_ITEMS[index];
+      if (this.mode !== "creative" || key === undefined) return false;
+      this.inventory.set(belt, stack(key, itemByKey(key)?.maxStack ?? 64));
+    } else if (container === "inventory") {
+      if (index === belt || index >= this.inventory.size) return false;
+      const moved = this.inventory.get(index);
+      this.inventory.set(index, this.inventory.get(belt));
+      this.inventory.set(belt, moved);
+    } else if (container === "chest") {
+      const chest = this.currentChest();
+      if (chest === null || index >= chest.slots.length) return false;
+      const moved = chest.slots[index] ?? null;
+      const from = this.inventory.get(belt);
+      chest.slots[index] = from === null ? null : { key: from.key, count: from.count, damage: from.damage };
+      this.inventory.set(belt, moved === null ? null : stack(moved.key, moved.count, moved.damage));
+    } else return false;
+    this.dirtySinceSave = true;
+    this.emit("belt-swap", container, belt);
+    this.publishFrame();
+    return true;
+  }
+
+  gatherStack(index: number): boolean {
+    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign") return false;
+    const into = this.inventory.get(index);
+    if (into === null) return false;
+    const room = (itemByKey(into.key)?.maxStack ?? 64) - into.count;
+    if (room <= 0) return false;
+    let count = into.count;
+    let left = room;
+    // Smaller stacks are emptied first, so loose ends get tidied away.
+    const others = Array.from({ length: this.inventory.size }, (_, slot) => slot).filter((slot) => slot !== index && this.inventory.get(slot) !== null && sameItem(this.inventory.get(slot)!, into)).sort((a, b) => this.inventory.get(a)!.count - this.inventory.get(b)!.count);
+    for (const slot of others) {
+      if (left <= 0) break;
+      const other = this.inventory.get(slot)!;
+      const take = Math.min(left, other.count);
+      this.inventory.set(slot, take === other.count ? null : stack(other.key, other.count - take, other.damage));
+      count += take; left -= take;
+    }
+    if (count === into.count) return false;
+    this.inventory.set(index, stack(into.key, count, into.damage));
+    this.dirtySinceSave = true;
+    this.emit("gathered", into.key, count);
     this.publishFrame();
     return true;
   }
