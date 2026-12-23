@@ -21,4 +21,5 @@ export const MOB_TILE = Object.freeze({
   finletFace: 162, finletScale: 163, finletFin: 164,
   peddlerFace: 165, peddlerCoat: 166, peddlerPack: 167, peddlerHat: 168, peddlerRoll: 169,
   armorHide: 170, armorIron: 171, armorDiamond: 172,
+  stonewakeBody: 183, stonewakeFace: 184, stonewakeCore: 185,
 });

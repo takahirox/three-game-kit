@@ -8,7 +8,7 @@ import { bodyInLiquid, moveWithCollision, vec3 } from "./physics.js";
 import { HEIGHT } from "./terrain.js";
 import type { Vec3, World } from "./world.js";
 
-export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "peddler" | "gloomkin" | "sporecap" | "thornback";
+export type MobKind = "mossback" | "snuffler" | "tuftram" | "pipwing" | "finlet" | "peddler" | "gloomkin" | "sporecap" | "thornback" | "stonewake";
 
 export interface MobDrop { readonly key: string; readonly min: number; readonly max: number; }
 
@@ -32,6 +32,8 @@ export interface MobDefinition {
   readonly aquatic: boolean;
   /** Keeps to a post, turns to face a visitor, and cannot be harmed. */
   readonly steadfast: boolean;
+  /** Roused rather than met by chance: never spawns or thins out on its own, and its health shows across the top of the view. */
+  readonly boss: boolean;
 }
 
 /** Ticks a newborn takes to grow up, a fed adult stays fond, and a parent rests before pairing again. */
@@ -39,8 +41,8 @@ export const YOUNG_TICKS = 14400;
 export const FOND_TICKS = 900;
 export const REST_TICKS = 7200;
 
-function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic" | "steadfast"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean; readonly steadfast?: boolean }): MobDefinition {
-  return Object.freeze({ kind, name, aquatic: false, steadfast: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
+function define(kind: MobKind, name: string, options: Omit<MobDefinition, "kind" | "name" | "drops" | "aquatic" | "steadfast" | "boss"> & { readonly drops: readonly MobDrop[]; readonly aquatic?: boolean; readonly steadfast?: boolean; readonly boss?: boolean }): MobDefinition {
+  return Object.freeze({ kind, name, aquatic: false, steadfast: false, boss: false, ...options, drops: Object.freeze(options.drops.map((drop) => Object.freeze({ ...drop }))) });
 }
 
 export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.freeze({
@@ -52,6 +54,7 @@ export const MOB_DEFINITIONS: Readonly<Record<MobKind, MobDefinition>> = Object.
   finlet: define("finlet", "Finlet", { halfWidth: 0.2, height: 0.3, eyeHeight: 0.15, maxHealth: 3, speed: 1.5, hostile: false, drops: [{ key: "raw_finlet", min: 1, max: 1 }], xp: 1, attackDamage: 0, attackReach: 0, favourite: null, aquatic: true }),
   gloomkin: define("gloomkin", "Gloomkin", { halfWidth: 0.35, height: 1.7, eyeHeight: 1.35, maxHealth: 20, speed: 2.3, hostile: true, drops: [{ key: "amber_shard", min: 0, max: 2 }], xp: 5, attackDamage: 3, attackReach: 1.6, favourite: null }),
   sporecap: define("sporecap", "Sporecap", { halfWidth: 0.3, height: 1.5, eyeHeight: 0.8, maxHealth: 18, speed: 2.5, hostile: true, drops: [{ key: "spore_powder", min: 0, max: 2 }], xp: 5, attackDamage: 0, attackReach: 3, favourite: null }),
+  stonewake: define("stonewake", "Stonewake", { halfWidth: 0.7, height: 2.8, eyeHeight: 2.35, maxHealth: 150, speed: 1.8, hostile: true, drops: [{ key: "wakeheart", min: 1, max: 1 }, { key: "amber_shard", min: 4, max: 8 }], xp: 60, attackDamage: 9, attackReach: 4, favourite: null, boss: true }),
   thornback: define("thornback", "Thornback", { halfWidth: 0.42, height: 1.0, eyeHeight: 0.75, maxHealth: 16, speed: 2.2, hostile: true, drops: [{ key: "quill", min: 0, max: 3 }], xp: 5, attackDamage: 2, attackReach: 1.6, favourite: null }),
 });
 
@@ -108,6 +111,10 @@ export type MobEvent = Readonly<
   | { readonly kind: "mob-died"; readonly mobId: number; readonly mobKind: MobKind; readonly x: number; readonly y: number; readonly z: number; readonly drops: readonly Readonly<{ readonly key: string; readonly count: number }>[]; readonly xp: number }
   | { readonly kind: "explosion"; readonly mobId: number; readonly x: number; readonly y: number; readonly z: number; readonly radius: number }
   | { readonly kind: "shoot"; readonly mobId: number; readonly x: number; readonly y: number; readonly z: number; readonly vx: number; readonly vy: number; readonly vz: number }
+  /** A stonewake's fists come down: everything on the ground within the radius is struck and thrown. */
+  | { readonly kind: "slam"; readonly mobId: number; readonly x: number; readonly y: number; readonly z: number; readonly radius: number; readonly damage: number }
+  /** A stonewake tears a boulder loose and lobs it from (x, y, z) at (tx, ty, tz). */
+  | { readonly kind: "hurl"; readonly mobId: number; readonly x: number; readonly y: number; readonly z: number; readonly tx: number; readonly ty: number; readonly tz: number }
   | { readonly kind: "mob-spawned"; readonly mobId: number; readonly mobKind: MobKind }
   | { readonly kind: "mob-despawned"; readonly mobId: number }
   | { readonly kind: "mob-born"; readonly mobId: number; readonly mobKind: MobKind; readonly x: number; readonly y: number; readonly z: number }
@@ -148,6 +155,10 @@ const JUMP_SPEED = 8.9;
 const DEATH_TICKS = 20;
 const SWELL_TICKS = 90;
 const CHASE_RANGE = 20;
+/** A roused stonewake keeps after the wayfarer from further off, rears this long before its fists land, and strikes this wide. */
+const BOSS_CHASE_RANGE = 30;
+export const SLAM_WINDUP = 36;
+export const SLAM_RADIUS = 5.5;
 const PASSIVE_CAP = 12;
 const AQUATIC_CAP = 8;
 const HOSTILE_CAP = 10;
@@ -305,7 +316,7 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
     let wishX = 0;
     let wishZ = 0;
     let exploded = false;
-    const chasing = definition.hostile && player.alive && !player.creative && distance <= CHASE_RANGE;
+    const chasing = definition.hostile && player.alive && !player.creative && distance <= (definition.boss ? BOSS_CHASE_RANGE : CHASE_RANGE);
     if (chasing) {
       mob.yaw = Math.atan2(-dx, -dz);
       mob.headYaw = mob.yaw;
@@ -322,6 +333,23 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
         } else if (distance > 6) {
           mob.swell = Math.max(0, mob.swell - 1);
         }
+      } else if (mob.kind === "stonewake") {
+        // Its blows are slow and plain to read: close in, it rears and brings both fists down; from afar it tears a boulder loose and hurls it.
+        if (mob.swell > 0) {
+          mob.moving = false;
+          mob.swell += 1;
+          if (mob.swell >= SLAM_WINDUP) {
+            events.push(Object.freeze({ kind: "slam" as const, mobId: mob.id, x: mob.position.x, y: mob.position.y, z: mob.position.z, radius: SLAM_RADIUS, damage: definition.attackDamage }));
+            mob.swell = 0;
+            mob.attackCooldown = 70;
+          }
+        } else if (mob.attackCooldown === 0 && horizontal <= definition.attackReach && Math.abs(dy) < 3.5) {
+          mob.swell = 1;
+          mob.moving = false;
+        } else if (mob.attackCooldown === 0 && distance > 7 && distance <= 24) {
+          events.push(Object.freeze({ kind: "hurl" as const, mobId: mob.id, x: mob.position.x, y: mob.position.y + definition.height * 0.9, z: mob.position.z, tx: player.position.x, ty: player.position.y + 0.9, tz: player.position.z }));
+          mob.attackCooldown = 150;
+        } else if (horizontal < 2.2) mob.moving = false;
       } else if (mob.kind === "thornback" && distance <= 15 && distance > 3 && mob.attackCooldown === 0) {
         // Thornbacks keep their distance and fling a quill every two seconds with a slight lob.
         mob.moving = distance > 8;
@@ -351,8 +379,9 @@ export function stepMobs(mobs: Mob[], context: MobWorldContext, nextId?: () => n
       if (mob.moving) { wishX = -Math.sin(mob.yaw) * definition.speed; wishZ = -Math.cos(mob.yaw) * definition.speed; }
     } else {
       if (mob.kind === "sporecap") mob.swell = Math.max(0, mob.swell - 1);
+      else if (mob.kind === "stonewake") mob.swell = 0;
       // Hostiles far from a target thin out: two percent per second beyond 32 blocks.
-      if (definition.hostile && distance > 32 && context.tick % 60 === 0 && roll(9) < 0.02) {
+      if (definition.hostile && !definition.boss && distance > 32 && context.tick % 60 === 0 && roll(9) < 0.02) {
         mobs.splice(index, 1);
         events.push(Object.freeze({ kind: "mob-despawned" as const, mobId: mob.id }));
         continue;
@@ -581,7 +610,7 @@ export function spawnMobs(mobs: Mob[], context: MobWorldContext, nextId: () => n
   let passive = 0;
   let hostile = 0;
   let aquatic = 0;
-  for (const mob of mobs) if (mob.deadTicks === 0) { if (MOB_DEFINITIONS[mob.kind].hostile) hostile += 1; else if (MOB_DEFINITIONS[mob.kind].aquatic) aquatic += 1; else if (!mob.kept) passive += 1; }
+  for (const mob of mobs) if (mob.deadTicks === 0) { if (MOB_DEFINITIONS[mob.kind].boss) continue; if (MOB_DEFINITIONS[mob.kind].hostile) hostile += 1; else if (MOB_DEFINITIONS[mob.kind].aquatic) aquatic += 1; else if (!mob.kept) passive += 1; }
   const px = player.position.x;
   const pz = player.position.z;
   const spawn = (kind: MobKind, x: number, y: number, z: number, yaw: number): void => {

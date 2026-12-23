@@ -218,6 +218,9 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     if (compassCaption.textContent !== caption) compassCaption.textContent = caption;
   };
   const prompt = requireElement<HTMLElement>("#prompt");
+  const bossBar = requireElement<HTMLElement>("#boss");
+  const bossName = requireElement<HTMLElement>("#boss b");
+  const bossFill = requireElement<HTMLElement>("#boss i");
   // The wayfinder's chart: one pixel a block, north up, redrawn when the wayfarer has moved or a second has passed.
   const chart = requireElement<HTMLElement>("#chart");
   const chartCanvas = requireElement<HTMLCanvasElement>("#chart canvas");
@@ -421,6 +424,9 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
       updateCompass(snapshot);
       updateChart(snapshot);
+      const foe = snapshot.phase === "playing" ? snapshot.boss : null;
+      if (bossBar.hidden === (foe !== null)) bossBar.hidden = foe === null;
+      if (foe !== null) { if (bossName.textContent !== foe.name) bossName.textContent = foe.name; const width = `${Math.round((foe.health / foe.maxHealth) * 100)}%`; if (bossFill.style.width !== width) bossFill.style.width = width; }
       const promptText = snapshot.phase === "playing" && snapshot.screen === "none" ? snapshot.prompt?.text ?? "" : "";
       if (prompt.textContent !== promptText) { prompt.textContent = promptText; prompt.hidden = promptText === ""; }
       prompt.classList.toggle("urgent", snapshot.prompt?.urgent === true);
@@ -845,6 +851,13 @@ function wireSounds(target: CraftlandsGame): void {
       case "bow-draw": playSound("dig.cloth", 0.35, 1.7); break;
       case "bow-shot": playSound("pop", 0.6, 0.55 + (event.value ?? 50) / 250); playSound("dig.cloth", 0.5, 2.2); break;
       case "bow-empty": playSound("click", 0.4, 0.7); break;
+      case "wake-roused": playSound("slam", 0.9, 0.7); playSound("mob.stonewake", 1, 0.8); break;
+      case "wake-rears": playSound("mob.stonewake", 0.9, 1.25, mobAt(event.value)); break;
+      case "wake-slam": playSound("slam", 1, 1, mobAt(Number(event.subject))); break;
+      case "wake-hurl": playSound("dig.stone", 0.9, 0.6, mobAt(Number(event.subject))); break;
+      case "boulder-burst": playSound("dig.stone", 1, 0.5); playSound("fall", 0.6, 0.7); break;
+      case "hearth-return": playSound("levelup", 0.6, 0.7); break;
+      case "hearth-cold": playSound("click", 0.3, 0.6); break;
       case "lever": playSound("click", 0.7, event.subject === "on" ? 0.85 : 0.65); break;
       case "plate": playSound("click", 0.5, event.subject === "down" ? 0.55 : 0.75); break;
       case "bucket-filled": playSound("splash", 0.6, event.subject === "lava" ? 0.6 : 1.3); break;

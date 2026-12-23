@@ -157,6 +157,8 @@ class Renderer implements CraftlandsRenderer {
   private skiffParts: THREE.BoxGeometry[] | null = null;
   private readonly kegs = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
   private kegGeometry: THREE.BoxGeometry | null = null;
+  private readonly boulders = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
+  private boulderGeometry: THREE.BoxGeometry | null = null;
   /** The angling float (a red cap over a pale keel) and the line that runs to it from the rod. */
   private float: { group: THREE.Group; cap: THREE.MeshBasicMaterial; keel: THREE.MeshBasicMaterial; line: THREE.Line; points: THREE.BufferAttribute; thread: THREE.LineBasicMaterial } | null = null;
   private readonly orbs = new Map<number, THREE.Mesh>();
@@ -677,6 +679,7 @@ class Renderer implements CraftlandsRenderer {
     this.syncItems(snapshot);
     this.syncSkiffs(snapshot);
     this.syncKegs(snapshot);
+    this.syncBoulders(snapshot);
     this.syncBobber(snapshot);
     this.syncQuills(snapshot);
     this.syncOrbs(snapshot);
@@ -728,6 +731,26 @@ class Renderer implements CraftlandsRenderer {
       (entry.material.uniforms["brightness"]!.value as THREE.Color).setScalar(flash ? 2.6 : this.brightnessAt(keg.position.x, keg.position.y + 0.5, keg.position.z));
     }
     for (const [id, entry] of this.kegs) if (!seen.has(id)) { this.scene.remove(entry.mesh); entry.material.dispose(); this.kegs.delete(id); }
+  }
+
+  /** Thrown boulders: tumbling lumps of basalt. */
+  private syncBoulders(snapshot: CraftlandsSnapshot): void {
+    const seen = new Set<number>();
+    for (const boulder of snapshot.boulders) {
+      seen.add(boulder.id);
+      let entry = this.boulders.get(boulder.id);
+      if (entry === undefined) {
+        if (this.boulderGeometry === null) { this.boulderGeometry = this.geo(new THREE.BoxGeometry(0.7, 0.7, 0.7)); this.paintBlockGeometry(this.boulderGeometry, blockByKey("basalt")!); }
+        const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } } });
+        entry = { mesh: new THREE.Mesh(this.boulderGeometry, material), material };
+        this.boulders.set(boulder.id, entry);
+        this.scene.add(entry.mesh);
+      }
+      entry.mesh.position.set(boulder.position.x, boulder.position.y, boulder.position.z);
+      entry.mesh.rotation.set(snapshot.tick * 0.21 + boulder.id, snapshot.tick * 0.13, 0);
+      (entry.material.uniforms["brightness"]!.value as THREE.Color).setScalar(this.brightnessAt(boulder.position.x, boulder.position.y, boulder.position.z));
+    }
+    for (const [id, entry] of this.boulders) if (!seen.has(id)) { this.scene.remove(entry.mesh); entry.material.dispose(); this.boulders.delete(id); }
   }
 
   private syncBobber(snapshot: CraftlandsSnapshot): void {
@@ -1197,6 +1220,8 @@ class Renderer implements CraftlandsRenderer {
     this.skiffs.clear();
     for (const entry of this.kegs.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
     this.kegs.clear();
+    for (const entry of this.boulders.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
+    this.boulders.clear();
     this.quills.clear();
     for (const mesh of this.orbs.values()) this.scene.remove(mesh);
     this.orbs.clear();

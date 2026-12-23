@@ -1000,6 +1000,26 @@ const RUSH_TIP = sprite([
 ], RUSH_PALETTE);
 const RUSH_STALK_SPRITE = sprite(Array.from({ length: 16 }, () => "..DG.LG.GD.GDLG."), RUSH_PALETTE);
 
+// The stonewake's face, and the same carving on the idol that wakes it: a heavy brow, amber eyes, a slot of a mouth.
+const STONEWAKE_FACE = [
+  "................",
+  "................",
+  "..KKKKKKKKKKKK..",
+  "..KDDDDDDDDDDK..",
+  "................",
+  "..AAAA....AAAA..",
+  "..AYYA....AYYA..",
+  "..AAAA....AAAA..",
+  "................",
+  "......KKKK......",
+  "................",
+  "...KKKKKKKKKK...",
+  "...KAKAKKAKAK...",
+  "...KKKKKKKKKK...",
+  "................",
+  "................",
+];
+
 const PEDDLER_FACE = [
   "................",
   "................",
@@ -1387,6 +1407,8 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     const reach = Math.hypot(px - 7.5, py - 7.5) / 10;
     return lit ? solid(0xffd98a, 1.12 - reach * 0.32 + (noise - 0.5) * 0.04) : solid(0x7a5a2e, 0.95 - reach * 0.25 + (noise - 0.5) * 0.06);
   }])),
+  [TILE.wakeIdol]: mobFace(basalt, STONEWAKE_FACE, { K: 0x1f222b, D: 0x2f3340, A: 0x8a5a1c, Y: 0xd99a3a }),
+  [TILE.wakeIdolTop]: (px, py, noise) => { const ring = Math.max(Math.abs(px - 7.5), Math.abs(py - 7.5)); return ring > 2 && ring < 4 ? speckle(0x8a5a1c, noise, 0.06) : ring < 1 ? speckle(0xd99a3a, noise, 0.05) : basalt(px, py, noise); },
   [TILE.thatch]: (px, py, noise) => {
     const course = py % 5;
     if (course === 4) return speckle(0x8f6f2c, noise, 0.08);
@@ -1736,6 +1758,42 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
     "................",
     "................",
   ], { S: 0x9a7b4f, D: 0x6b4f2c, G: 0xe8e4d8, R: 0xd9483b, W: 0xf4f1e6 }),
+  [ITEM_TILE.wakeheart]: item([
+    "................",
+    "................",
+    "....KKK..KKK....",
+    "...KAAAKKAAAK...",
+    "..KAYYAAAAYAAK..",
+    "..KAYAAAAAAAAK..",
+    "..KAAAAKAAAAAK..",
+    "..KAAAAAKAAAAK..",
+    "...KAAAAKKAAK...",
+    "....KAAAAKAK....",
+    ".....KAAAAK.....",
+    "......KAAK......",
+    ".......KK.......",
+    "................",
+    "................",
+    "................",
+  ], { K: 0x2a2d38, A: 0xf6a531, Y: 0xfff0b8 }),
+  [ITEM_TILE.hearthstone]: item([
+    "................",
+    "................",
+    ".....BBBBBB.....",
+    "....BLLBBBBB....",
+    "...BLBBAABBBB...",
+    "...BBBAYYABBD...",
+    "..BBBAYYYYABDB..",
+    "..BBBAYYYYABDB..",
+    "..BBBBAYYABBDB..",
+    "...BBBBAABBDD...",
+    "...BBBBBBBDDD...",
+    "....BDDDDDDD....",
+    ".....DDDDDD.....",
+    "................",
+    "................",
+    "................",
+  ], { B: 0x5a6070, L: 0x7d8496, D: 0x3a3d4a, A: 0xf6a531, Y: 0xfff0b8 }),
   [ITEM_TILE.chart]: item([
     "................",
     "..PPPPPPPPPPPP..",
@@ -1917,6 +1975,13 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   }])),
   // Peddler: a moss-green coat with a stitched hem, a weathered face under a straw hat, and a canvas pack bound in cord.
   [MOB_TILE.peddlerCoat]: (px, py, noise) => py === 13 && px % 3 !== 0 ? speckle(0xe6c487, noise, 0.06) : px === 7 || px === 8 ? speckle(0x3f5a40, noise, 0.06) : speckle(0x56784f, noise, 0.1),
+  // Stonewake: rough basalt, a carved face, and a cracked chest with amber burning through.
+  [MOB_TILE.stonewakeBody]: (px, py, noise) => { const pixel = basalt(px, py, noise); return (px * 3 + py * 5) % 23 === 0 ? speckle(0x2a2d38, noise, 0.05) : pixel; },
+  [MOB_TILE.stonewakeFace]: mobFace(basalt, STONEWAKE_FACE, { K: 0x1f222b, D: 0x2f3340, A: 0xf6a531, Y: 0xfff0b8 }),
+  [MOB_TILE.stonewakeCore]: (px, py, noise) => {
+    const crack = Math.abs(px - 7.5 + Math.sin(py * 0.9) * 2.2) < 1.4 || (py > 5 && py < 10 && Math.abs(py - 7.5 + Math.sin(px * 0.7) * 1.5) < 1.1);
+    return crack ? solid(0xffc24a, 1.05 - Math.hypot(px - 7.5, py - 7.5) * 0.03 + (noise - 0.5) * 0.06) : basalt(px, py, noise);
+  },
   [MOB_TILE.peddlerFace]: mobFace((_px, py, noise) => speckle(py < 3 ? 0xd9b25a : py > 12 ? 0x56784f : 0xc98f62, noise, 0.06), PEDDLER_FACE, { K: 0x2a1c14, W: 0xf3ead8, M: 0x8a4f38, B: 0xe8e4d8 }),
   [MOB_TILE.peddlerHat]: (px, py, noise) => speckle((px + py * 2) % 4 === 0 ? 0xb8923f : 0xd9b25a, noise, 0.08),
   [MOB_TILE.peddlerPack]: (px, py, noise) => py === 4 || py === 11 ? speckle(0x5a4630, noise, 0.06) : px === 3 || px === 12 ? speckle(0x6b5338, noise, 0.06) : speckle(0x9c7f55, noise, 0.1),

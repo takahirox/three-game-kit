@@ -101,6 +101,9 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "lever", count: 1 }, ["S", "C"], { S: ["stick"], C: ["cobblestone"] }),
   shaped({ key: "tread_plate", count: 1 }, ["CC"], { C: ["stone"] }),
   shaped({ key: "glowlamp", count: 1 }, [" G ", "GAG", " G "], { G: ["glass"], A: ["amber_shard"] }),
+  // The idol that wakes a stonewake, and the stone made from what it leaves behind.
+  shaped({ key: "wake_idol", count: 1 }, ["BAB", "ADA", "BAB"], { B: ["basalt_bricks"], A: ["amber_shard"], D: ["diamond"] }),
+  shaped({ key: "hearthstone", count: 1 }, [" A ", "AWA", " A "], { A: ["amber_shard"], W: ["wakeheart"] }),
   shaped({ key: "chart", count: 1 }, ["RRR", "RAR", "RRR"], { R: ["rushes"], A: ["amber_shard"] }),
   shaped({ key: "thatch", count: 1 }, ["RR", "RR"], { R: ["rushes"] }),
   shaped({ key: "string", count: 1 }, ["RRR"], { R: ["rushes"] }),

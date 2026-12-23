@@ -169,6 +169,17 @@ const MODEL_SPECS: Readonly<Record<ModelKind, readonly PartSpec[]>> = Object.fre
     part("finR", "body", [-0.07, -0.05, -0.06], [0.1, 0.03, 0.1], [-0.05, 0, 0], uniform(T.finletFin), [0, 0, 0.5]),
   ],
   // Gloomkin: short legs, a broad back bent forward, a heavy neckless head and arms that reach the ground.
+  // Stonewake: a slab-shouldered giant of basalt, arms hanging to its knees, amber burning in its chest.
+  stonewake: [
+    part("upper", null, [0, 1.15, 0], null, [0, 0, 0], uniform(0), [0.1, 0, 0]),
+    part("torso", "upper", [0, 0, 0], [1.3, 1.05, 0.72], [0, 0.52, 0], withFront(T.stonewakeCore, T.stonewakeBody)),
+    part("shoulders", "torso", [0, 0.95, 0], [1.7, 0.36, 0.8], [0, 0.1, 0], uniform(T.stonewakeBody)),
+    part("head", "upper", [0, 1.22, -0.08], [0.66, 0.6, 0.62], [0, 0.3, -0.04], withFront(T.stonewakeFace, T.stonewakeBody)),
+    part("armL", "upper", [0.86, 0.98, 0], [0.42, 1.55, 0.46], [0, -0.7, 0], uniform(T.stonewakeBody), [-0.1, 0, 0]),
+    part("armR", "upper", [-0.86, 0.98, 0], [0.42, 1.55, 0.46], [0, -0.7, 0], uniform(T.stonewakeBody), [-0.1, 0, 0]),
+    part("legL", null, [0.36, 1.15, 0], [0.5, 1.15, 0.54], [0, -0.575, 0], uniform(T.stonewakeBody)),
+    part("legR", null, [-0.36, 1.15, 0], [0.5, 1.15, 0.54], [0, -0.575, 0], uniform(T.stonewakeBody)),
+  ],
   gloomkin: [
     part("upper", null, [0, 0.5, 0], null, [0, 0, 0], uniform(0), [0.38, 0, 0]),
     part("torso", "upper", [0, 0, 0], [0.66, 0.7, 0.42], [0, 0.35, 0], withFront(T.gloomkinBelly, T.gloomkinHide)),
@@ -366,7 +377,13 @@ class Renderer implements MobRenderer {
       const young = view.young === true;
       model.root.scale.setScalar(young ? 0.55 : 1);
       model.parts.get("head")?.scale.setScalar(young ? 1.35 : 1);
-      this.animateLimbs(model, view.deadTicks > 0 ? 0 : view.walkPhase, view.kind === "gloomkin" ? 0.45 : 1);
+      this.animateLimbs(model, view.deadTicks > 0 ? 0 : view.walkPhase, view.kind === "gloomkin" ? 0.45 : view.kind === "stonewake" ? 0.35 : 1);
+      // A stonewake rears before its blow: both arms go up over its head, then come down as the count runs out.
+      if (view.kind === "stonewake" && view.swell > 0 && view.deadTicks === 0) {
+        const lift = Math.min(1, view.swell / 26);
+        for (const role of ["armL", "armR"]) { const arm = model.parts.get(role); if (arm !== undefined) arm.rotation.x = -0.1 - lift * 2.7; }
+        const upper = model.parts.get("upper"); if (upper !== undefined) upper.rotation.x = 0.1 - lift * 0.28;
+      } else if (view.kind === "stonewake") { const upper = model.parts.get("upper"); if (upper !== undefined) upper.rotation.x = 0.1; }
       this.animateHead(model, view.headYaw - view.yaw, view.headPitch ?? 0);
       // A sporecap's cap balloons and pulses pale as it gets ready to burst.
       const cap = model.parts.get("cap");

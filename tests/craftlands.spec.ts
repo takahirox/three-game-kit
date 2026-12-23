@@ -909,6 +909,101 @@ test("Craftlands amberwork: levers and tread plates send a signal down thread to
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands stonewake: an idol fed amber wakes a giant that slams, hurls boulders and leaves a heart", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  // An idol four blocks ahead, amber in hand.
+  const idol = await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/time set noon"); game().advance(0.2);
+    game().command("/setblock 40 66 -172 wake_idol"); game().give("amber_shard", 2); game().advance(0.1);
+    game().setLook(0, -0.28); game().advance(0.2);
+    const empty = game().snapshot().prompt?.text;
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "amber_shard") + 1}` as never); game().advance(0.2);
+    return { target: game().snapshot().target?.blockKey, empty, prompt: game().snapshot().prompt?.text, boss: game().snapshot().boss };
+  });
+  expect(idol).toEqual({ target: "wake_idol", empty: "It hungers for amber", prompt: "Feed it amber", boss: null });
+  await expect(page.locator("#boss")).toBeHidden();
+  const roused = await page.evaluate(() => {
+    game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.2);
+    return { boss: game().snapshot().boss, idol: game().blockAt(40, 66, -172), amber: game().inspectInventory()!["amber_shard"], giants: game().snapshot().mobs.filter((mob) => mob.kind === "stonewake").length };
+  });
+  expect(roused).toMatchObject({ boss: { name: "Stonewake", health: 150, maxHealth: 150 }, idol: "air", amber: 1, giants: 1 });
+  await expect(page.locator("#boss")).toBeVisible();
+  await expect(page.locator("#boss b")).toHaveText("Stonewake");
+
+  // Close in, it rears for over half a second, then its fists land: nine hearts' worth and a throw back.
+  const slammed = await page.evaluate(() => {
+    let reared = 0;
+    for (let step = 0; step < 80 && game().events().every((event) => event.kind !== "wake-slam"); step += 1) { game().advance(0.05); reared = Math.max(reared, game().snapshot().mobs.find((mob) => mob.kind === "stonewake")?.swell ?? 0); }
+    game().advance(0.3);
+    return { reared, health: game().snapshot().player.health, slams: game().events().filter((event) => event.kind === "wake-slam").map((event) => event.value), rears: game().events().filter((event) => event.kind === "wake-rears").length };
+  });
+  expect(slammed.reared).toBeGreaterThan(30);
+  expect(slammed).toMatchObject({ health: 11, slams: [9], rears: 1 });
+
+  // From fifteen blocks off it lobs a boulder instead, which bursts where the wayfarer stood.
+  const hurled = await page.evaluate(() => {
+    const giant = game().snapshot().mobs.find((mob) => mob.kind === "stonewake")!;
+    game().command("/gamemode creative"); game().command("/gamemode survival");
+    game().command(`/tp ${giant.position.x} ${giant.position.y + 0.2} ${giant.position.z + 15}`); game().advance(0.1);
+    let inFlight = 0;
+    for (let step = 0; step < 80 && inFlight === 0; step += 1) { game().advance(0.05); inFlight = game().snapshot().boulders.length; }
+    // Step aside while it is in the air.
+    const here = game().snapshot().player.position;
+    game().command(`/tp ${here.x + 6} ${here.y} ${here.z}`);
+    for (let step = 0; step < 60 && game().events().every((event) => event.kind !== "boulder-burst"); step += 1) game().advance(0.05);
+    const burst = game().events().find((event) => event.kind === "boulder-burst")!;
+    const [bx, , bz] = burst.subject!.split(",").map(Number) as [number, number, number];
+    return { inFlight, hurls: game().events().filter((event) => event.kind === "wake-hurl").length, miss: Math.hypot(bx + 0.5 - here.x, bz + 0.5 - here.z), dealt: burst.value, left: game().snapshot().boulders.length };
+  });
+  expect(hurled).toMatchObject({ inFlight: 1, hurls: 1, dealt: 0, left: 0 });
+  expect(hurled.miss).toBeLessThan(2.5);
+
+  // Brought down with a keen blade, it leaves its heart; the bar goes with it.
+  const felled = await page.evaluate(() => {
+    game().command("/gamemode creative"); game().give("diamond_sword", 1); game().advance(0.1);
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "diamond_sword") + 1}` as never); game().advance(0.1);
+    let blows = 0;
+    for (; blows < 60; blows += 1) {
+      const giant = game().snapshot().mobs.find((mob) => mob.kind === "stonewake" && mob.deadTicks === 0);
+      if (giant === undefined) break;
+      game().command(`/tp ${giant.position.x} ${giant.position.y} ${giant.position.z + 2.2}`); game().advance(1 / 60);
+      game().setLook(0, -0.1); game().advance(1 / 60);
+      game().setHeld({ attack: true }); game().advance(0.05); game().setHeld({ attack: false }); game().advance(0.2);
+    }
+    game().advance(1.5);
+    const hearts = game().snapshot().items.filter((item) => item.key === "wakeheart").reduce((sum, item) => sum + item.count, 0) + (game().inspectInventory()!["wakeheart"] ?? 0);
+    return { blows, boss: game().snapshot().boss, hearts, giants: game().snapshot().mobs.filter((mob) => mob.kind === "stonewake").length };
+  });
+  expect(felled.blows).toBeLessThan(60);
+  expect(felled).toMatchObject({ boss: null, hearts: 1, giants: 0 });
+  await expect(page.locator("#boss")).toBeHidden();
+
+  // A hearthstone carries its holder back to camp, then lies cold for a while.
+  const home = await page.evaluate(() => {
+    game().command("/gamemode survival"); game().give("hearthstone", 1); game().advance(0.1);
+    game().press(`select-${game().snapshot().inventory.findIndex((stack) => stack?.key === "hearthstone") + 1}` as never);
+    const camp = game().inspectWorld()!.spawn;
+    game().command(`/tp ${camp.x + 20} ${camp.y + 6} ${camp.z + 3}`); game().setLook(0, 0.6); game().advance(0.1);
+    const use = () => { game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1); };
+    use();
+    const back = game().snapshot().player.position;
+    game().command(`/tp ${camp.x + 20} ${camp.y + 6} ${camp.z + 3}`); game().advance(0.05);
+    use();
+    const cold = game().snapshot().player.position;
+    return { gap: Math.hypot(back.x - camp.x, back.z - camp.z), still: Math.hypot(cold.x - camp.x - 20, cold.z - camp.z - 3), events: game().events().filter((event) => event.kind.startsWith("hearth")).map((event) => event.kind), held: game().inspectInventory()!["hearthstone"] };
+  });
+  expect(home.gap).toBeLessThan(0.5);
+  expect(home.still).toBeLessThan(0.5);
+  expect(home).toMatchObject({ events: ["hearth-return", "hearth-cold"], held: 1 });
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands husbandry: creatures follow a treat, pair off and raise young", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];

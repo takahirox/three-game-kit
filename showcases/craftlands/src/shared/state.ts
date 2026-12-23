@@ -105,6 +105,10 @@ export interface CraftlandsSnapshot {
   readonly prompt: Readonly<{ readonly text: string; readonly urgent: boolean }> | null;
   /** Lit sporekegs: `fuse` is the ticks left before each goes up. */
   readonly kegs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly fuse: number }>[];
+  /** Boulders in the air. */
+  readonly boulders: readonly Readonly<{ readonly id: number; readonly position: Vec3 }>[];
+  /** The roused creature near enough to fight, or null. */
+  readonly boss: Readonly<{ readonly id: number; readonly name: string; readonly health: number; readonly maxHealth: number }> | null;
   /** The peddler being bartered with and what they have set out; `stock` is how many times the pack can cover each swap. */
   readonly barter: Readonly<{ readonly name: string; readonly offers: readonly Readonly<{ readonly give: Readonly<{ key: string; count: number }>; readonly get: Readonly<{ key: string; count: number }>; readonly stock: number }>[] }> | null;
   /** The angling rod's float while it is out: in the air, riding the water (dipping while a catch is on), or caught on something. */

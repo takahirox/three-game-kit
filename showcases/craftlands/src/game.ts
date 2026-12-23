@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
-import { GLOWLAMP_LIT } from "./shared/blocks.js";
+import { GLOWLAMP_LIT, WAKE_IDOL } from "./shared/blocks.js";
 import { planAmberwork } from "./shared/amberwork.js";
 import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
@@ -77,6 +77,8 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "skiff", title: "Out on the Water", description: "Climb aboard a skiff", item: "*rowed", icon: "skiff" },
   { id: "barter", title: "Fair Exchange", description: "See what a peddler has set out", item: "*barter", icon: "lantern" },
   { id: "catch", title: "First Catch", description: "Land something with an angling rod", item: "*catch", icon: "angling_rod" },
+  { id: "roused", title: "What Sleeps in Basalt", description: "Feed amber to a wake idol", item: "*roused", icon: "wake_idol" },
+  { id: "stonefall", title: "Stonefall", description: "Bring a stonewake down and take its heart", item: "wakeheart" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
@@ -181,6 +183,8 @@ const SKIFF_DECK = 0.28;
 const SKIFF_DRAUGHT = 0.16;
 
 interface Quill { id: number; position: Vec3; velocity: Vec3; age: number; stuck: boolean; /** Loosed by the wayfarer: harms creatures and can be picked up again. */ mine: boolean; damage: number; }
+/** A boulder a stonewake has thrown: it flies in an arc and bursts where it lands. */
+interface Boulder { id: number; position: Vec3; velocity: Vec3; age: number; }
 interface XpOrb { id: number; position: Vec3; velocity: Vec3; value: number; age: number; }
 
 interface Player {
@@ -293,6 +297,9 @@ class Game implements CraftlandsGame {
   private skiffs: Skiff[] = [];
   private bobber: Bobber | null = null;
   private kegs: Keg[] = [];
+  private boulders: Boulder[] = [];
+  /** Ticks until the hearthstone will answer again. */
+  private hearthTicks = 0;
   /** Places where amberwork changed and its network has yet to settle. */
   private readonly amberDirty = new Map<string, readonly [number, number, number]>();
   /** Levers and plates that changed this tick, with the state they had before. */
@@ -587,6 +594,8 @@ class Game implements CraftlandsGame {
     this.riding = null;
     this.bobber = null;
     this.kegs = [];
+    this.boulders = [];
+    this.hearthTicks = 0;
     this.plates.clear();
     this.amberDirty.clear();
     this.orbs = [];
@@ -817,6 +826,8 @@ class Game implements CraftlandsGame {
     this.stepQuills(tick);
     this.stepBobber(tick);
     this.stepKegs(tick);
+    this.stepBoulders(tick);
+    if (this.hearthTicks > 0) this.hearthTicks -= 1;
     if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
     // The wares fold away if the peddler is lost sight of or left behind.
     if (this.screen === "barter") { const post = this.barterPost(); if (post === null || Math.hypot(post.mob.position.x - this.player.position.x, post.mob.position.z - this.player.position.z) > 6) this.closeScreen(); }
@@ -1341,12 +1352,14 @@ class Game implements CraftlandsGame {
     if (item?.key === "angling_rod" && !this.targetAnswersUse()) { if (this.bobber === null) this.cast(); else this.reel(tick); return; }
     if (armorOf(item?.key) !== null && !this.targetAnswersUse() && this.don()) return;
     if (item?.key === "bucket" && this.scoop()) return;
+    if (item?.key === "hearthstone" && !this.targetAnswersUse()) { this.hearthReturn(tick); return; }
     const target = this.target;
     if (target !== null) {
       const blockId = blockByKey(target.blockKey)?.id;
       if (!this.player.sneaking) {
         if (blockId === CRAFTING_TABLE) { this.openScreen("crafting"); this.emit("use", "crafting_table"); return; }
         if (blockId === WHETSTONE) { this.hone(target, tick); return; }
+        if (blockId === WAKE_IDOL && item?.key === "amber_shard") { this.rouse(target.x, target.y, target.z, tick); return; }
         // A spark from flint, or a torch's flame, lights a sporekeg's fuse.
         if (blockId === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) { this.swing = 1; this.prime(target.x, target.y, target.z, KEG_FUSE_TICKS); return; }
         if (blockId === BED) { this.trySleep(target); return; }
@@ -1688,7 +1701,7 @@ class Game implements CraftlandsGame {
     const context = { world: this.world, tick, dt: DT, daylight, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null }, rng: (salt: number) => this.mobRng(tick, salt) };
     const events = [...stepMobs(this.mobs, context, () => this.nextEntityId++), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
-      if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit("sporecap-swell", mob.kind, mob.id); }
+      if (mob.swell > 0 && !this.swelling.has(mob.id)) { this.swelling.add(mob.id); this.emit(mob.kind === "stonewake" ? "wake-rears" : "sporecap-swell", mob.kind, mob.id); }
       else if (mob.swell === 0 && this.swelling.has(mob.id)) this.swelling.delete(mob.id);
       if (tick % 60 === mob.id % 60 && mob.deadTicks === 0 && Math.hypot(mob.position.x - this.player.position.x, mob.position.z - this.player.position.z) < 20 && this.mobRng(tick, mob.id * 977 + 5) < (MOB_DEFINITIONS[mob.kind].hostile ? 0.05 : 0.09) && !MOB_DEFINITIONS[mob.kind].aquatic) this.emit("mob-say", mob.kind, mob.id);
     }
@@ -1718,6 +1731,26 @@ class Game implements CraftlandsGame {
         this.quills.push({ id: this.nextEntityId++, position: vec3(event.x, event.y, event.z), velocity: vec3(event.vx, event.vy, event.vz), age: 0, stuck: false, mine: false, damage: 2 });
         if (this.quills.length > 64) this.quills.shift();
         this.emit("quill-shot", String(event.mobId));
+      } else if (event.kind === "slam") {
+        // The ground jumps: whoever stands inside the ring is struck — hardest close in — and thrown back and up.
+        const p = this.player.position;
+        const flat = Math.hypot(p.x - event.x, p.z - event.z);
+        let dealt = 0;
+        if (this.phase === "playing" && this.mode !== "creative" && flat < event.radius && Math.abs(p.y - event.y) < 3 && (this.player.grounded || p.y - event.y < 1.2)) {
+          dealt = flat < 2.6 ? event.damage : Math.ceil(event.damage * 0.55);
+          this.hurt(dealt, `mob:${event.mobId}`, 20);
+          const away = Math.max(0.2, flat);
+          this.player.velocity = vec3(this.player.velocity.x + (p.x - event.x) / away * 8, Math.max(this.player.velocity.y, 7.5), this.player.velocity.z + (p.z - event.z) / away * 8);
+          this.player.grounded = false;
+        }
+        this.renderer?.emitDebris(vec3(event.x, event.y + 0.2, event.z), 0x454b57, 60, tick);
+        this.emit("wake-slam", String(event.mobId), dealt);
+      } else if (event.kind === "hurl") {
+        // A lob timed by distance, so far throws hang longer rather than fly flatter.
+        const flat = Math.hypot(event.tx - event.x, event.tz - event.z);
+        const flight = Math.max(0.7, Math.min(1.5, flat / 14));
+        this.boulders.push({ id: this.nextEntityId++, position: vec3(event.x, event.y, event.z), velocity: vec3((event.tx - event.x) / flight, (event.ty - event.y) / flight + 0.5 * TUNING.gravity * flight, (event.tz - event.z) / flight), age: 0 });
+        this.emit("wake-hurl", String(event.mobId));
       } else if (event.kind === "mob-spawned") {
         this.emit("mob-spawned", event.mobKind, event.mobId);
       }
@@ -1811,6 +1844,7 @@ class Game implements CraftlandsGame {
       if (block.id === BED) return say("Rest");
       if (block.shape === "door") return say(block.open ? "Close the door" : "Open the door");
       if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
+      if (block.id === WAKE_IDOL) return say(item?.key === "amber_shard" ? "Feed it amber" : "It hungers for amber");
       if (block.id === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) return say("Light the fuse");
       if (block.id === WHETSTONE) {
         if (item === undefined || item.tool === null || slot === null) return say("Hold a tool or armour to hone it");
@@ -1957,6 +1991,79 @@ class Game implements CraftlandsGame {
       this.renderer?.emitDebris(vec3(x, surface, z), 0xbfe6f2, 6, tick);
       this.emit("rod-bite", PLAYER_ID);
     }
+  }
+
+  /** Boulders arc under gravity and burst on the first thing they meet, striking the wayfarer if close by. */
+  private stepBoulders(tick: number): void {
+    if (this.boulders.length === 0) return;
+    const player = this.player;
+    const survivors: Boulder[] = [];
+    for (const boulder of this.boulders) {
+      boulder.age += 1;
+      const vy = boulder.velocity.y - TUNING.gravity * DT;
+      const next = vec3(boulder.position.x + boulder.velocity.x * DT, boulder.position.y + vy * DT, boulder.position.z + boulder.velocity.z * DT);
+      const landed = this.world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z)) || next.y < 0 || boulder.age > 360;
+      const struck = this.phase === "playing" && next.x > player.position.x - TUNING.halfWidth - 0.3 && next.x < player.position.x + TUNING.halfWidth + 0.3 && next.y > player.position.y - 0.3 && next.y < player.position.y + TUNING.height + 0.3 && next.z > player.position.z - TUNING.halfWidth - 0.3 && next.z < player.position.z + TUNING.halfWidth + 0.3;
+      if (!landed && !struck) { boulder.position = next; boulder.velocity = vec3(boulder.velocity.x, vy, boulder.velocity.z); survivors.push(boulder); continue; }
+      const gap = Math.hypot(player.position.x - next.x, player.position.y + 0.9 - next.y, player.position.z - next.z);
+      let dealt = 0;
+      if (this.phase === "playing" && this.mode !== "creative" && (struck || gap < 2.2)) {
+        dealt = struck ? 7 : 4;
+        this.hurt(dealt, "boulder", 20);
+        const push = Math.max(0.1, Math.hypot(boulder.velocity.x, boulder.velocity.z));
+        player.velocity = vec3(player.velocity.x + boulder.velocity.x / push * 5, Math.max(player.velocity.y, 4.5), player.velocity.z + boulder.velocity.z / push * 5);
+        player.grounded = false;
+      }
+      this.renderer?.emitDebris(boulder.position, 0x454b57, 28, tick);
+      this.emit("boulder-burst", `${Math.floor(next.x)},${Math.floor(next.y)},${Math.floor(next.z)}`, dealt);
+    }
+    this.boulders = survivors;
+  }
+
+  /** The roused creature nearest the wayfarer, for the bar across the top of the view. */
+  private bossView(): Readonly<{ id: number; name: string; health: number; maxHealth: number }> | null {
+    let nearest: Mob | null = null;
+    let best = 56;
+    for (const mob of this.mobs) {
+      if (!MOB_DEFINITIONS[mob.kind].boss || mob.deadTicks > 0) continue;
+      const gap = Math.hypot(mob.position.x - this.player.position.x, mob.position.y - this.player.position.y, mob.position.z - this.player.position.z);
+      if (gap < best) { best = gap; nearest = mob; }
+    }
+    return nearest === null ? null : Object.freeze({ id: nearest.id, name: MOB_DEFINITIONS[nearest.kind].name, health: Math.max(0, nearest.health), maxHealth: MOB_DEFINITIONS[nearest.kind].maxHealth });
+  }
+
+  /** Feeds amber to a wake idol: the idol cracks apart and a stonewake stands where it was. */
+  private rouse(x: number, y: number, z: number, tick: number): void {
+    if (this.world.get(x, y, z) !== WAKE_IDOL) return;
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    this.world.set(x, y, z, AIR);
+    const mob = createMob(this.nextEntityId++, "stonewake", vec3(x + 0.5, y, z + 0.5));
+    mob.kept = true;
+    mob.yaw = Math.atan2(-(this.player.position.x - mob.position.x), -(this.player.position.z - mob.position.z));
+    mob.attackCooldown = 80;
+    this.mobs.push(mob);
+    this.swing = 1;
+    this.dirtySinceSave = true;
+    this.pendingObtained.add("*roused");
+    this.renderer?.emitDebris(vec3(x + 0.5, y + 0.6, z + 0.5), 0xf6a531, 50, tick);
+    this.emit("wake-roused", String(mob.id));
+    this.updateTarget();
+  }
+
+  /** The hearthstone carries its holder back to camp, then lies cold for a while. */
+  private hearthReturn(tick: number): void {
+    if (this.hearthTicks > 0) { this.emit("hearth-cold", "hearthstone", Math.ceil(this.hearthTicks / 60)); this.chat(`The hearthstone is still cold (${Math.ceil(this.hearthTicks / 60)}s)`); return; }
+    const from = this.player.position;
+    this.riding = null;
+    this.bobber = null;
+    this.player.position = this.spawn;
+    this.player.velocity = vec3(0, 0, 0);
+    this.player.fallStart = this.spawn.y;
+    this.hearthTicks = 1800;
+    this.swing = 1;
+    this.renderer?.emitDebris(vec3(from.x, from.y + 1, from.z), 0xffd98a, 30, tick);
+    this.renderer?.emitDebris(vec3(this.spawn.x, this.spawn.y + 1, this.spawn.z), 0xffd98a, 30, tick);
+    this.emit("hearth-return", "hearthstone");
   }
 
   private stepQuills(tick: number): void {
@@ -2636,7 +2743,7 @@ class Game implements CraftlandsGame {
       }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
-      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|peddler|gloomkin|sporecap|thornback>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
+      case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|finlet|peddler|gloomkin|sporecap|thornback|stonewake>"); break; } const d = this.viewDirection(); const p = this.player.position; const sx = Math.floor(p.x + d.x * 4); const sz = Math.floor(p.z + d.z * 4); const surface = this.world.heightAt(sx, sz); const spot = vec3(sx + 0.5, MOB_DEFINITIONS[kind].aquatic && this.world.isLiquid(sx, surface, sz) ? surface - 0.7 : this.world.topSolid(sx, sz) + 1, sz + 0.5); const summoned = createMob(this.nextEntityId++, kind, spot); if (MOB_DEFINITIONS[kind].steadfast) { summoned.kept = true; summoned.home = Object.freeze({ x: spot.x, z: spot.z }); } this.mobs.push(summoned); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
       case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /xp <levels>, /tp x y z, /setblock x y z <block>, /spawn <mob>, /seed, /kill"); break;
       default: this.chat(`Unknown command: /${name}`);
     }
@@ -2778,6 +2885,8 @@ class Game implements CraftlandsGame {
       riding: this.riding,
       prompt: this.prompt !== null && this.prompt.text !== "" ? this.prompt : null,
       kegs: Object.freeze(this.kegs.map((keg) => Object.freeze({ id: keg.id, position: keg.position, fuse: keg.fuse }))),
+      boulders: Object.freeze(this.boulders.map((boulder) => Object.freeze({ id: boulder.id, position: boulder.position }))),
+      boss: this.bossView(),
       barter: (() => {
         const post = this.barterPost();
         if (post === null) return null;
