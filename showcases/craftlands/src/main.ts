@@ -209,6 +209,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     for (const [id, element] of compassMarks) if (!live.has(id)) { element.remove(); compassMarks.delete(id); }
     if (compassCaption.textContent !== caption) compassCaption.textContent = caption;
   };
+  const prompt = requireElement<HTMLElement>("#prompt");
   const goal = requireElement<HTMLElement>("#goal");
   const goalTitle = requireElement<HTMLElement>("#goal b");
   const goalText = requireElement<HTMLElement>("#goal span");
@@ -368,6 +369,9 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       root.classList.toggle("hud-hidden", snapshot.hudHidden);
       saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
       updateCompass(snapshot);
+      const promptText = snapshot.phase === "playing" && snapshot.screen === "none" ? snapshot.prompt?.text ?? "" : "";
+      if (prompt.textContent !== promptText) { prompt.textContent = promptText; prompt.hidden = promptText === ""; }
+      prompt.classList.toggle("urgent", snapshot.prompt?.urgent === true);
       // Next goal: the first milestone still open, as a quiet nudge for new wayfarers.
       const next = snapshot.mode === "creative" || snapshot.phase !== "playing" ? undefined : MILESTONES.find((milestone) => !snapshot.milestones.includes(milestone.id));
       if (goal.hidden === (next !== undefined)) goal.hidden = next === undefined;

@@ -101,6 +101,8 @@ export interface CraftlandsSnapshot {
   readonly heldItem: SlotValue;
   readonly items: readonly ItemEntitySnapshot[];
   readonly orbs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly value: number }>[];
+  /** What using the thing under the reticle would do right now, in a few words; `urgent` asks for it at once. */
+  readonly prompt: Readonly<{ readonly text: string; readonly urgent: boolean }> | null;
   /** Lit sporekegs: `fuse` is the ticks left before each goes up. */
   readonly kegs: readonly Readonly<{ readonly id: number; readonly position: Vec3; readonly fuse: number }>[];
   /** The peddler being bartered with and what they have set out; `stock` is how many times the pack can cover each swap. */

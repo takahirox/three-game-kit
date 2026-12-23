@@ -288,6 +288,9 @@ class Game implements CraftlandsGame {
   private skiffs: Skiff[] = [];
   private bobber: Bobber | null = null;
   private kegs: Keg[] = [];
+  /** The line under the reticle, refreshed a few times a second, and the tick the wayfarer last climbed aboard a skiff. */
+  private prompt: Readonly<{ text: string; urgent: boolean }> | null = null;
+  private boardedTick = -10_000;
   /** Id of the peddler whose wares are open. */
   private barterMob: number | null = null;
   /** Id of the skiff the wayfarer is sitting in, if any. */
@@ -787,6 +790,7 @@ class Game implements CraftlandsGame {
     this.stepQuills(tick);
     this.stepBobber(tick);
     this.stepKegs(tick);
+    if (tick % 4 === 0) this.prompt = uiOpen ? null : this.readPrompt(tick);
     // The wares fold away if the peddler is lost sight of or left behind.
     if (this.screen === "barter") { const post = this.barterPost(); if (post === null || Math.hypot(post.mob.position.x - this.player.position.x, post.mob.position.z - this.player.position.z) > 6) this.closeScreen(); }
     this.stepOrbs();
@@ -1275,7 +1279,7 @@ class Game implements CraftlandsGame {
     // A skiff under the crosshair is boarded; one in hand is set down on the water.
     if (pressedUse && this.riding === null) {
       const found = this.skiffUnderCrosshair(4);
-      if (found !== null) { this.riding = found.skiff.id; this.drawTicks = 0; this.swing = 1; this.pendingObtained.add("*rowed"); this.emit("skiff-boarded", PLAYER_ID); return; }
+      if (found !== null) { this.riding = found.skiff.id; this.boardedTick = tick; this.drawTicks = 0; this.swing = 1; this.pendingObtained.add("*rowed"); this.emit("skiff-boarded", PLAYER_ID); return; }
     }
     if (pressedUse && item?.key === "skiff" && this.launchSkiff()) return;
     // A peddler under the crosshair lays out their wares.
@@ -1698,6 +1702,39 @@ class Game implements CraftlandsGame {
     this.addExhaustion(0.05);
     this.dirtySinceSave = true;
     this.emit("bow-shot", "quill", Math.round(charge * 100));
+  }
+
+  // --- Prompt ------------------------------------------------------------------------
+
+  /** What using the thing under the reticle would do, in the order `stepUse` would try it. */
+  private readPrompt(tick: number): Readonly<{ text: string; urgent: boolean }> | null {
+    const say = (text: string, urgent = false): Readonly<{ text: string; urgent: boolean }> => Object.freeze({ text, urgent });
+    const slot = this.heldStack();
+    const item = itemByKey(slot?.key ?? "");
+    if (this.riding === null && this.skiffUnderCrosshair(4) !== null) return say("Board the skiff");
+    const peddler = this.mobUnderCrosshair(3.5, (mob) => mob.kind === "peddler");
+    if (peddler !== null) return say(`Barter with ${peddlerName(peddler.home?.x ?? peddler.position.x, peddler.home?.z ?? peddler.position.z, this.world.seed)}`);
+    if (item !== undefined && this.mobUnderCrosshair(this.mode === "creative" ? TUNING.creativeReach : TUNING.reach, (mob) => MOB_DEFINITIONS[mob.kind].favourite === item.key && mob.deadTicks === 0) !== null) return say(`Offer ${item.name}`);
+    if (item?.key === "angling_rod" && this.bobber !== null) return this.bobber.bite > 0 ? say("Pull!", true) : say(this.bobber.state === "floating" ? "Waiting for a bite" : this.bobber.state === "snagged" ? "Reel in" : "");
+    const target = this.target;
+    const block = target === null ? undefined : blockByKey(target.blockKey);
+    if (block !== undefined && !this.player.sneaking) {
+      if (block.id === CRAFTING_TABLE) return say("Use the workbench");
+      if (block.id === CHEST) return say("Open the chest");
+      if (block.id === FURNACE || block.id === FURNACE_LIT) return say("Tend the furnace");
+      if (block.id === BED) return say("Rest");
+      if (block.shape === "door") return say(block.open ? "Close the door" : "Open the door");
+      if (block.id === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) return say("Light the fuse");
+      if (block.id === WHETSTONE) {
+        if (item === undefined || item.tool === null || slot === null) return say("Hold a tool or armour to hone it");
+        const grade = gradeOf(slot.damage);
+        if (grade >= MAX_GRADE) return say(`${item.name} will take no finer edge`);
+        const cost = honingCost(grade);
+        return say(this.mode === "creative" ? `Hone ${item.name}` : `Hone ${item.name} · ${cost.levels} levels, ${cost.shards} amber`);
+      }
+    }
+    if (this.riding !== null && tick - this.boardedTick < 420) return say("Sneak to step out");
+    return null;
   }
 
   // --- Sporekegs ---------------------------------------------------------------------
@@ -2631,6 +2668,7 @@ class Game implements CraftlandsGame {
       orbs: Object.freeze(this.orbs.map((orb) => Object.freeze({ id: orb.id, position: orb.position, value: orb.value }))),
       skiffs: Object.freeze(this.skiffs.map((skiff) => Object.freeze({ id: skiff.id, position: skiff.position, yaw: skiff.yaw }))),
       riding: this.riding,
+      prompt: this.prompt !== null && this.prompt.text !== "" ? this.prompt : null,
       kegs: Object.freeze(this.kegs.map((keg) => Object.freeze({ id: keg.id, position: keg.position, fuse: keg.fuse }))),
       barter: (() => {
         const post = this.barterPost();

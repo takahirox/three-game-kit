@@ -773,9 +773,11 @@ test("Craftlands skiff and angling: launch, row, land a catch, step out and take
   // Boarding lifts the wayfarer out of the water onto the thwart; rowing carries both along the bow's heading.
   const rowed = await page.evaluate(() => {
     const aim = () => { const skiff = game().snapshot().skiffs[0]!; const p = game().snapshot().player.position; const dx = skiff.position.x - p.x; const dz = skiff.position.z - p.z; const dy = skiff.position.y + 0.3 - (p.y + 1.62); game().setLook(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz))); game().advance(1 / 60); };
-    aim();
+    aim(); game().advance(0.1);
+    const offered = game().snapshot().prompt?.text;
     game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.3);
     const boarded = game().snapshot().riding === game().snapshot().skiffs[0]!.id;
+    const aboard = game().snapshot().prompt?.text;
     const start = game().snapshot().skiffs[0]!.position;
     const dry = !game().snapshot().player.inWater;
     game().setMove(0, -1); game().advance(4);
@@ -784,9 +786,9 @@ test("Craftlands skiff and angling: launch, row, land a catch, step out and take
     game().setMove(1, -1); game().advance(1);
     const turned = game().snapshot().skiffs[0]!.yaw;
     game().setMove(0, 0); game().advance(0.5);
-    return { boarded, dry, north: start.z - straight.position.z, drift: Math.abs(straight.position.x - start.x), level: Math.abs(straight.position.y - start.y), seated: Math.hypot(seat.x - straight.position.x, seat.z - straight.position.z), turned };
+    return { offered, aboard, boarded, dry, north: start.z - straight.position.z, drift: Math.abs(straight.position.x - start.x), level: Math.abs(straight.position.y - start.y), seated: Math.hypot(seat.x - straight.position.x, seat.z - straight.position.z), turned };
   });
-  expect(rowed).toMatchObject({ boarded: true, dry: true });
+  expect(rowed).toMatchObject({ offered: "Board the skiff", aboard: "Sneak to step out", boarded: true, dry: true });
   expect(rowed.north).toBeGreaterThan(8);
   expect(rowed.drift).toBeLessThan(0.5);
   expect(rowed.level).toBeLessThan(0.1);
@@ -814,12 +816,13 @@ test("Craftlands skiff and angling: launch, row, land a catch, step out and take
     while (game().snapshot().bobber?.biting !== true && waited < 15) { game().advance(0.1); waited += 0.1; }
     game().advance(0.25);
     const biting = game().snapshot().bobber;
+    const urged = game().snapshot().prompt;
     pull(); game().advance(3);
     const catches = game().events().filter((event) => event.kind === "rod-catch");
     const key = catches[0]?.subject ?? "";
-    return { flying, afloat: afloat?.state, under, early, dipped: biting !== null && biting.biting && biting.position.y < resting - 0.15, catches: catches.length, landed: (game().inspectInventory()[key] ?? 0) + game().snapshot().items.filter((item) => item.key === key).length, wear: game().snapshot().inventory[slot]?.damage, out: game().snapshot().bobber !== null };
+    return { urged, flying, afloat: afloat?.state, under, early, dipped: biting !== null && biting.biting && biting.position.y < resting - 0.15, catches: catches.length, landed: (game().inspectInventory()[key] ?? 0) + game().snapshot().items.filter((item) => item.key === key).length, wear: game().snapshot().inventory[slot]?.damage, out: game().snapshot().bobber !== null };
   });
-  expect(angled).toMatchObject({ flying: "flying", afloat: "floating", under: "water", early: { out: false, caught: false }, dipped: true, catches: 1, wear: 1, out: false });
+  expect(angled).toMatchObject({ urged: { text: "Pull!", urgent: true }, flying: "flying", afloat: "floating", under: "water", early: { out: false, caught: false }, dipped: true, catches: 1, wear: 1, out: false });
   expect(angled.landed).toBeGreaterThan(0);
 
   // Sneak steps out over the side.
@@ -945,6 +948,9 @@ test("Craftlands honing: a whetstone trades levels and amber for a finer edge", 
     return { placed, slot, damage: game().snapshot().inventory[slot]?.damage, shards: game().inspectInventory()["amber_shard"], said: game().snapshot().chatLog.at(-1), refused: game().events().some((event) => event.kind === "hone-refused" && event.subject === "cost") };
   });
   expect(refused).toMatchObject({ placed: "whetstone", damage: 0, shards: 3, said: "Honing Iron Sword takes 2 levels and 1 amber shard", refused: true });
+  // The line under the reticle says what the stone would do, and what it would take.
+  await page.evaluate(() => game().advance(0.1));
+  await expect(page.locator("#prompt")).toHaveText("Hone Iron Sword · 2 levels, 1 amber");
 
   // Two grades cost 2 + 4 levels and 1 + 2 shards; the third is out of reach.
   const honed = await page.evaluate((slot) => {

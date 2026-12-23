@@ -21,7 +21,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { background: #0b1518; }
 #game-canvas { width: 100%; height: 100%; display: block; outline: none; cursor: crosshair; image-rendering: pixelated; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 #hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; user-select: none; text-shadow: 0 1px 2px #0009; }
-#hud.hud-hidden > .bottom, #hud.hud-hidden > .reticle, #hud.hud-hidden > .chat-log { display: none; }
+#hud.hud-hidden > .bottom, #hud.hud-hidden > .reticle, #hud.hud-hidden > .prompt, #hud.hud-hidden > .chat-log { display: none; }
 #hud:has(> .screen:not([hidden])) > .bottom, #hud:has(> .screen:not([hidden])) > .reticle, #hud:has(> .panel-screen:not([hidden])) > .reticle { opacity: 0; }
 body:has(.screen.title:not([hidden])) #status { opacity: 0; }
 
@@ -34,6 +34,10 @@ body:has(.screen.title:not([hidden])) #status { opacity: 0; }
 @keyframes scorch { from { transform: translateY(0) scaleY(1); } to { transform: translateY(6px) scaleY(.94); } }
 /* Reticle: a small ring with a centre dot. */
 .reticle { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #f6efe0cc; border-radius: 50%; box-shadow: 0 0 0 1px #0006; }
+/* What using the thing under the reticle would do, said quietly just beneath it. */
+.prompt { position: absolute; left: 50%; top: calc(50% + 22px); transform: translateX(-50%); padding: 3px 10px; border-radius: 999px; background: #0f1f24b3; color: var(--cream); font-size: 12px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; text-shadow: 0 1px 0 #0008; pointer-events: none; }
+.prompt.urgent { background: #f6bd55; color: #1a1408; text-shadow: none; }
+#hud:has(> .screen:not([hidden])) > .prompt, #hud:has(> .panel-screen:not([hidden])) > .prompt { display: none; }
 .reticle::after { content: ""; position: absolute; left: 50%; top: 50%; width: 2px; height: 2px; margin: -1px 0 0 -1px; background: #f6efe0; border-radius: 50%; }
 
 .debug { position: absolute; left: 10px; top: 10px; margin: 0; padding: 0; font: 600 13px/18px ui-monospace, "SF Mono", Menlo, monospace; color: var(--cream); white-space: pre; }
