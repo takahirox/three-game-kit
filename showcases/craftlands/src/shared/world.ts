@@ -2,7 +2,7 @@
  * Infinite chunked voxel world with a sparse edit journal, block entities, flood-fill sky and block
  * lighting, and a grid ray walk. Authority-neutral: no DOM, no Three.js.
  */
-import { AIR, BEDROCK, LOG, WATER, blockById, fluidHeight, type BlockDefinition } from "./blocks.js";
+import { AIR, BEDROCK, LOG, SNOW_LAYER, WATER, blockById, fluidHeight, type BlockDefinition } from "./blocks.js";
 import type { LootStack, Structure, StructureKind } from "./structures.js";
 import { FULL_BOXES, NO_BOXES, collisionBoxes, linkMask, selectionBoxes, type Box } from "./shapes.js";
 import { CHUNK, CHUNK_VOLUME, HEIGHT, SEA_LEVEL, TerrainGenerator, chunkIndex, chunkKey, type BiomeId } from "./terrain.js";
@@ -43,11 +43,58 @@ function posKey(x: number, y: number, z: number): string {
   return `${x},${y},${z}`;
 }
 
+/** Cells along a chunk's side in its skyline: each is four blocks square. */
+export const SKYLINE_CELLS = 4;
+/** Which blocks stand in a skyline (solid things, liquids and lying snow, not plants or fittings), and which of them are parts of trees. */
+const STANDS = new Uint8Array(256);
+const TREE_PART = new Uint8Array(256);
+const SEEN_AS = new Uint8Array(256);
+for (let id = 1; id < 256; id += 1) {
+  const definition = blockById(id);
+  if (definition.id !== id) continue;
+  if (definition.solid || definition.liquid || id === SNOW_LAYER) STANDS[id] = 1;
+  // Things that grow or float in water are the water they stand in, from afar.
+  SEEN_AS[id] = definition.fluid === "water" && !definition.liquid ? WATER : id;
+  if (SEEN_AS[id] === WATER) STANDS[id] = 1;
+  if (definition.key.endsWith("_leaves") || definition.key.endsWith("_log")) TREE_PART[id] = 1;
+}
+
+/**
+ * A chunk as the long view needs to remember it: for each four-block cell, the ground under the cell's middle
+ * (height, block id — under any tree standing there) and the tallest thing standing anywhere in the cell (height, block id).
+ */
+function skylineOf(chunk: Chunk): Uint8Array {
+  const out = new Uint8Array(SKYLINE_CELLS * SKYLINE_CELLS * 4);
+  const stands = (lx: number, lz: number): number => {
+    let y = chunk.heights[lz * CHUNK + lx] ?? -1;
+    while (y > 0 && STANDS[chunk.blocks[chunkIndex(lx, y, lz)]!] === 0) y -= 1;
+    return Math.max(0, y);
+  };
+  const size = CHUNK / SKYLINE_CELLS;
+  for (let b = 0; b < SKYLINE_CELLS; b += 1) for (let a = 0; a < SKYLINE_CELLS; a += 1) {
+    const sx = a * size + (size >> 1); const sz = b * size + (size >> 1);
+    let ground = stands(sx, sz);
+    while (ground > 0) { const id = chunk.blocks[chunkIndex(sx, ground, sz)]!; if (STANDS[id] === 1 && TREE_PART[id] === 0) break; ground -= 1; }
+    let top = ground; let topId = chunk.blocks[chunkIndex(sx, ground, sz)]!;
+    for (let dz = 0; dz < size; dz += 1) for (let dx = 0; dx < size; dx += 1) {
+      const y = stands(a * size + dx, b * size + dz);
+      if (y > top) { top = y; topId = chunk.blocks[chunkIndex(a * size + dx, y, b * size + dz)]!; }
+    }
+    const offset = (b * SKYLINE_CELLS + a) * 4;
+    out[offset] = ground; out[offset + 1] = SEEN_AS[chunk.blocks[chunkIndex(sx, ground, sz)]!]!; out[offset + 2] = top; out[offset + 3] = SEEN_AS[topId]!;
+  }
+  return out;
+}
+
 export class World {
   readonly generator: TerrainGenerator;
   private readonly chunks = new Map<string, Chunk>();
   /** Persistent journal of edits per chunk key: local index → block id. Survives chunk unloads. */
   private readonly journal = new Map<string, Map<number, number>>();
+  /** What a changed chunk looked like from afar when it was last let go: see `skylineOf`. */
+  private readonly skylines = new Map<string, Uint8Array>();
+  /** Changed chunks whose skyline has not been taken yet, because the changes came out of a save. */
+  private readonly staleSkylines = new Map<string, readonly [number, number]>();
   readonly blockEntities = new Map<string, BlockEntityState>();
   private readonly blockListeners = new Set<BlockListener>();
   private readonly chunkListeners = new Set<ChunkListener>();
@@ -124,11 +171,42 @@ export class World {
 
   unloadChunk(cx: number, cz: number): boolean {
     const key = chunkKey(cx, cz);
-    if (!this.chunks.delete(key)) return false;
+    const leaving = this.chunks.get(key);
+    if (leaving === undefined) return false;
+    // A chunk that has been changed leaves its skyline behind, so the long view can show it as it was left.
+    if ((this.journal.get(key)?.size ?? 0) > 0) { this.skylines.set(key, skylineOf(leaving)); this.staleSkylines.delete(key); }
+    this.chunks.delete(key);
     this.forgetSlots();
     this.dirtyChunks.delete(key);
     for (const listener of this.chunkListeners) listener(cx, cz, "unloaded");
     return true;
+  }
+
+  /** The skyline a changed chunk left behind, if it has been taken: sixteen cells of [ground height, ground id, top height, top id]. */
+  skyline(cx: number, cz: number): Uint8Array | undefined { return this.skylines.get(chunkKey(cx, cz)); }
+
+  /**
+   * Takes the skyline of one changed, unloaded chunk within `radius` chunks that has none yet, by generating it to one
+   * side and laying its journal over it. Returns the chunk's coordinates, or null when none is owed.
+   */
+  takeStaleSkyline(centerX: number, centerZ: number, radius: number): readonly [number, number] | null {
+    // Nearest first: what is closest is what is looked at.
+    const owed = [...this.staleSkylines].filter(([, [cx, cz]]) => Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ)) <= radius);
+    owed.sort((a, b) => Math.max(Math.abs(a[1][0] - centerX), Math.abs(a[1][1] - centerZ)) - Math.max(Math.abs(b[1][0] - centerX), Math.abs(b[1][1] - centerZ)));
+    for (const [key, [cx, cz]] of owed) {
+      this.staleSkylines.delete(key);
+      // A loaded chunk leaves its own skyline when it goes.
+      if (this.chunks.has(key)) continue;
+      const edits = this.journal.get(key);
+      if (edits === undefined || edits.size === 0) continue;
+      const scratch = new Chunk(cx, cz);
+      this.generator.generate(cx, cz, scratch.blocks, scratch.biomes);
+      for (const [index, id] of edits) scratch.blocks[index] = id;
+      this.recomputeHeights(scratch);
+      this.skylines.set(key, skylineOf(scratch));
+      return [cx, cz];
+    }
+    return null;
   }
 
   /** Unloads every chunk farther than `radius` chunks (Chebyshev) from the given chunk. */
@@ -308,6 +386,7 @@ export class World {
       const key = chunkKey(cx, cz);
       let edits = this.journal.get(key);
       if (edits === undefined) { edits = new Map(); this.journal.set(key, edits); }
+      this.staleSkylines.set(key, [cx, cz]);
       for (let cursor = 2; cursor + 1 < group.length; cursor += 2) {
         const index = group[cursor]!;
         const id = group[cursor + 1]!;
@@ -330,6 +409,8 @@ export class World {
   reset(): void {
     for (const chunk of [...this.chunks.values()]) this.unloadChunk(chunk.cx, chunk.cz);
     this.journal.clear();
+    this.skylines.clear();
+    this.staleSkylines.clear();
     this.blockEntities.clear();
     this.dirtyChunks.clear();
     this.lightQueue = [];

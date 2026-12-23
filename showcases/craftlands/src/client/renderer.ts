@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { createParticleEmitter, type ParticleEmitter } from "@three-game-kit/client/particles";
 import type { RenderingFeatureAdapter } from "@three-game-kit/client/rendering";
-import { AIR, TILE, blockByKey, type BlockDefinition } from "../shared/blocks.js";
+import { AIR, GRASS, SNOW_LAYER, TILE, blockById, blockByKey, type BlockDefinition } from "../shared/blocks.js";
 import { armorOf, itemByKey } from "../shared/items.js";
 import { BIOME, CHUNK, HEIGHT, chunkKey } from "../shared/terrain.js";
 import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
@@ -11,7 +11,7 @@ import type { Vec3, World } from "../shared/world.js";
 import { ATLAS_HEIGHT, ATLAS_WIDTH, TILES_PER_ROW, TILE_SIZE, paintAtlas, tileUv } from "./atlas.js";
 import { meshChunk, type ChunkGeometry, type ChunkMeshes, hasModel, meshBlockModel } from "./mesher.js";
 import { createMeshPool, type MeshPool } from "./mesh-pool.js";
-import { FAR_TILE, createFarTerrain, type FarMark, type FarPalette, type FarTerrain } from "./far-terrain.js";
+import { FAR_TILE, createFarTerrain, type FarMark, type FarPalette, type FarStuff, type FarTerrain } from "./far-terrain.js";
 import { STRUCTURE_CELL } from "../shared/structures.js";
 import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
@@ -57,6 +57,9 @@ export interface CraftlandsRendererInspection {
   readonly farTriangles: number;
   /** Landmarks (watchtowers, hamlets, shrines, huts) standing in the long view. */
   readonly farMarks: number;
+  /** Cells of the long view drawn from the skylines changed chunks left behind, and how many of those show something built. */
+  readonly farRemembered: number;
+  readonly farBuilds: number;
   /** Where the haze closes, in blocks from the eye. */
   readonly fogFar: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
@@ -226,6 +229,11 @@ class Renderer implements CraftlandsRenderer {
   private carriedLight = 0;
   private readonly farMaterial: THREE.ShaderMaterial;
   private far: FarTerrain | null = null;
+  /** What each block looks like from afar, as the long view asks. */
+  private readonly farStuff: (FarStuff | undefined)[] = [];
+  /** Far tiles waiting to be drawn again once the skylines owed to them have been taken. */
+  private readonly farStale = new Set<string>();
+  private farStaleFrames = 0;
   private longView = false;
   private zoom = false;
   private longViewLive = false;
@@ -690,9 +698,12 @@ class Renderer implements CraftlandsRenderer {
       }
       return found;
     };
-    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS, marks);
+    this.far = createFarTerrain(this.scene, this.farMaterial, (x, z) => world.generator.survey(x, z), world.seed, this.farPalette(), FAR_RADIUS, marks, { skyline: (cx, cz) => world.skyline(cx, cz), describe: (id) => this.describeFar(id) });
+    this.farStale.clear();
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
+      // A changed chunk going out of reach leaves its skyline to the long view.
+      if (kind === "unloaded" && world.skyline(cx, cz) !== undefined) this.far?.invalidate(cx * 16, cz * 16);
       if (kind === "unloaded") { const entry = this.chunks.get(key); if (entry !== undefined) { this.dropChunk(entry); this.chunks.delete(key); } this.dirty.delete(key); this.meshVersion.delete(key); return; }
       this.dirty.add(key);
     });
@@ -730,10 +741,23 @@ class Renderer implements CraftlandsRenderer {
   }
 
   /** Mean colours of the ground's tiles, read off the atlas, for painting the far land to match the near. */
-  private farPalette(): FarPalette {
-    const context = this.atlasCanvas.getContext("2d");
-    // A tile's mean colour in two parts: the pixels that take a tint (full alpha) and those flagged just under it that do not.
-    const parts = (tile: number): Readonly<{ tinted: [number, number, number]; plain: [number, number, number] }> => {
+  /** What a block looks like from afar: grass, snow, water and the three kinds of crown take the long view's own colours; anything else, its top tile's mean. */
+  private describeFar(id: number): FarStuff {
+    const known = this.farStuff[id];
+    if (known !== undefined) return known;
+    const definition = blockById(id);
+    const leaf = definition.key.endsWith("_leaves");
+    const kind: FarStuff["kind"] = id === GRASS ? "grass" : definition.key === "snow" || definition.key === "snow_block" ? "snow" : definition.fluid === "water" ? "water" : leaf && definition.tint === "foliage" ? "oak" : definition.tint === "pine" ? "pine" : definition.tint === "amber" ? "birch" : "other";
+    const { tinted, plain } = this.tileParts(definition.tiles.top);
+    const stuff: FarStuff = { kind, colour: [tinted[0] + plain[0], tinted[1] + plain[1], tinted[2] + plain[2]], leaf, thin: id === SNOW_LAYER };
+    this.farStuff[id] = stuff;
+    return stuff;
+  }
+
+  /** A tile's mean colour in two parts: the pixels that take a tint (full alpha) and those flagged just under it that do not. */
+  private tileParts(tile: number): Readonly<{ tinted: [number, number, number]; plain: [number, number, number] }> {
+    const context = this.atlasCanvas.getContext("2d", { willReadFrequently: true });
+    {
       const tinted: [number, number, number] = [0, 0, 0]; const plain: [number, number, number] = [0, 0, 0];
       if (context === null) return { tinted: [0.5, 0.5, 0.5], plain };
       const pixels = context.getImageData((tile % TILES_PER_ROW) * TILE_SIZE, Math.floor(tile / TILES_PER_ROW) * TILE_SIZE, TILE_SIZE, TILE_SIZE).data;
@@ -748,7 +772,11 @@ class Renderer implements CraftlandsRenderer {
       if (count === 0) return { tinted: [0.5, 0.5, 0.5], plain };
       for (let channel = 0; channel < 3; channel += 1) { tinted[channel] = tinted[channel]! / count; plain[channel] = plain[channel]! / count; }
       return { tinted, plain };
-    };
+    }
+  }
+
+  private farPalette(): FarPalette {
+    const parts = (tile: number): Readonly<{ tinted: [number, number, number]; plain: [number, number, number] }> => this.tileParts(tile);
     const mean = (tile: number, tint: readonly [number, number, number] = [1, 1, 1]): readonly [number, number, number] => { const { tinted, plain } = parts(tile); return [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; };
     return {
       grass: parts(TILE.grassTop), leaves: parts(TILE.leaves), birch: mean(TILE.birchLeaves, [0.92, 0.59, 0.22]), pine: mean(TILE.pineLeaves, [0.24, 0.51, 0.43]),
@@ -1608,7 +1636,23 @@ class Renderer implements CraftlandsRenderer {
       // The long view: beyond the loaded chunks the land is drawn from its survey, and the haze stands back to show it. Rain closes it in again.
       this.longViewLive = this.longView && !gloam && !underwater && this.far !== null;
       this.far?.setVisible(this.longViewLive);
-      if (this.longViewLive) { this.far!.update(eye.x, eye.z, this.testMode ? 40 : 2.5); this.updateCover(eye); }
+      if (this.longViewLive) {
+        // Changed chunks that came out of a save owe the long view their skylines: a few are taken each frame, and the tiles
+        // they stand in are drawn again once the last of them is in (or, on a long catch-up, every second or so).
+        const world = this.world;
+        if (world !== null) {
+          this.farStaleFrames += 1;
+          let owed = true;
+          for (let take = this.testMode ? 24 : this.farStaleFrames % 3 === 0 ? 1 : 0; take > 0 && owed; take -= 1) {
+            const taken = world.takeStaleSkyline(Math.floor(eye.x / 16), Math.floor(eye.z / 16), FAR_REACH / 16 + 12);
+            if (taken === null) owed = false;
+            else this.farStale.add(`${taken[0] * 16},${taken[1] * 16}`);
+          }
+          if (this.farStale.size > 0 && (!owed || this.farStaleFrames % 60 === 0)) { for (const key of this.farStale) { const [x, z] = key.split(",").map(Number) as [number, number]; this.far!.invalidate(x, z); } this.farStale.clear(); }
+        }
+        this.far!.update(eye.x, eye.z, this.testMode ? 40 : 2.5);
+        this.updateCover(eye);
+      }
       const reach = this.renderDistance * CHUNK;
       light.fogNear.value = underwater ? 1 : this.longViewLive ? Math.max(reach * (0.62 - 0.4 * overcast), FAR_REACH * (0.3 - 0.2 * overcast)) : reach * (gloam ? 0.4 : 0.62 - 0.4 * overcast);
       light.fogFar.value = underwater ? 18 : this.longViewLive ? Math.max(reach * (1.0 - 0.2 * overcast), FAR_REACH * (1.0 - 0.55 * overcast)) : reach * (1.0 - 0.2 * overcast);
@@ -1809,6 +1853,8 @@ class Renderer implements CraftlandsRenderer {
       farPending: this.far?.pending ?? 0,
       farTriangles: this.far?.triangles ?? 0,
       farMarks: this.far?.marks ?? 0,
+      farRemembered: this.far?.remembered ?? 0,
+      farBuilds: this.far?.builds ?? 0,
       fogFar: this.lightUniforms.fogFar.value,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),

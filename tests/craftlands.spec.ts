@@ -5578,3 +5578,70 @@ test("Craftlands odds and ends: trundles bump and pass their pace on, a door sho
   expect(await fov()).toBeCloseTo(70, 3);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands long memory: what was built stands in the long view once its chunks are let go, and again after the save is loaded", async ({ page }) => {
+  test.setTimeout(150_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const view = () => page.evaluate(() => { game().advance(0.05); const r = game().inspectRenderer()!; return { on: r.longView, pending: r.farPending, remembered: r.farRemembered, builds: r.farBuilds }; });
+  const away = (home: { x: number; y: number; z: number }) => page.evaluate((home) => { game().command(`/tp ${home.x + 220.5} ${home.y + 30} ${home.z + 60.5}`); for (let i = 0; i < 5; i += 1) game().advance(1); }, home);
+
+  // A tower of sandstone with a brick cap, and a long wall of red wool beside it, raised where the wayfarer starts.
+  const home = await page.evaluate(() => {
+    game().command("/gamemode creative"); game().command("/peace on"); game().command("/time set noon"); game().setOption("far", 1); game().advance(0.2); game().press("fly-toggle");
+    const at = game().snapshot().player.position; const x = Math.floor(at.x); const z = Math.floor(at.z);
+    let y = 120; while (y > 0 && game().blockAt(x, y, z) === "air") y -= 1;
+    for (let dy = 1; dy <= 24; dy += 1) for (let dz = 0; dz < 3; dz += 1) for (let dx = 0; dx < 3; dx += 1) game().command(`/setblock ${x + dx} ${y + dy} ${z + dz} ${dy > 21 ? "bricks" : "sandstone"}`);
+    for (let dy = 1; dy <= 8; dy += 1) for (let dx = 6; dx < 22; dx += 1) game().command(`/setblock ${x + dx} ${y + dy} ${z + 1} red_wool`);
+    game().advance(0.3);
+    return { x, y, z };
+  });
+  await expect.poll(async () => (await view()).pending, { timeout: 30_000 }).toBe(0);
+  // While its chunks are loaded the long view has nothing to remember: the real blocks are on show.
+  expect(await view()).toMatchObject({ on: true, remembered: 0, builds: 0 });
+
+  // From two hundred blocks off, with those chunks let go, the tower and the wall stand in the long view.
+  await away(home);
+  await expect.poll(async () => (await view()).builds, { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
+  const left = await view();
+  expect(left.remembered).toBeGreaterThanOrEqual(8);
+  const memory = () => page.evaluate((home) => ({ tower: game().skylineAt(home.x + 1, home.z + 1), wall: game().skylineAt(home.x + 12, home.z + 1), beside: game().skylineAt(home.x + 12, home.z + 5), loaded: game().blockAt(home.x + 1, home.y + 5, home.z + 1) }), home);
+  const remembered = await memory();
+  expect(remembered.loaded).toBe("air");
+  expect(remembered.tower).toMatchObject({ top: home.y + 24, topKey: "bricks" });
+  expect(remembered.wall).toMatchObject({ top: home.y + 8, topKey: "red_wool" });
+  // Beside the wall the ground is remembered as it lies, with nothing standing on it taller than a tree.
+  expect(remembered.beside!.top).toBeLessThan(home.y + 12);
+  expect(remembered.beside!.topKey).not.toBe("red_wool");
+
+  // The memory is not saved: it is taken again from the save's changes, a chunk at a time.
+  await page.evaluate(() => { game().press("save"); game().advance(0.2); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  await page.evaluate(() => { game().advance(0.3); game().setOption("far", 1); game().advance(0.2); });
+  expect((await memory()).loaded).toBe("air");
+  await expect.poll(async () => (await memory()).tower, { timeout: 30_000 }).not.toBeNull();
+  await expect.poll(async () => { const now = await view(); return now.pending === 0 ? now.builds : -1; }, { timeout: 30_000 }).toBe(left.builds);
+  expect((await view()).remembered).toBe(left.remembered);
+  expect(await memory()).toEqual(remembered);
+
+  // Back home the wall comes down; from afar again, only the tower is left standing.
+  await page.evaluate((home) => {
+    game().command(`/tp ${home.x + 0.5} ${home.y + 30} ${home.z + 0.5}`); for (let i = 0; i < 3; i += 1) game().advance(1);
+    for (let dy = 1; dy <= 8; dy += 1) for (let dx = 6; dx < 22; dx += 1) game().command(`/setblock ${home.x + dx} ${home.y + dy} ${home.z + 1} air`);
+    game().advance(0.3);
+  }, home);
+  expect(await page.evaluate((home) => game().blockAt(home.x + 10, home.y + 4, home.z + 1), home)).toBe("air");
+  await away(home);
+  await expect.poll(async () => { const now = await view(); return now.pending === 0 && now.remembered > 0 ? now.builds : -1; }, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+  const after = await memory();
+  expect(after.tower).toEqual(remembered.tower);
+  expect(after.wall!.topKey).not.toBe("red_wool");
+  expect(after.wall!.top).toBeLessThan(home.y + 8);
+  expect(pageErrors).toEqual([]);
+});

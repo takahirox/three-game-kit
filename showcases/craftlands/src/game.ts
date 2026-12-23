@@ -160,6 +160,8 @@ export interface CraftlandsGame {
   inspectWorld(): CraftlandsWorldInspection;
   nearestLandmark(kind?: StructureKind): Structure | null;
   blockAt(x: number, y: number, z: number): string;
+  /** What the long view remembers of the four-block cell round a column in a changed chunk that has been let go: null where nothing is remembered. */
+  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string }> | null;
   inspectSave(): CraftlandsSaveInspection;
   inspectInventory(): Readonly<Record<string, number>>;
   inspectLeaks(): CraftlandsLeakInspection;
@@ -4965,6 +4967,13 @@ class Game implements CraftlandsGame {
   }
   inspectRenderer(): CraftlandsRendererInspection | null { return this.renderer?.inspect() ?? null; }
   blockAt(x: number, y: number, z: number): string { return this.world.definition(Math.floor(x), Math.floor(y), Math.floor(z)).key; }
+  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string }> | null {
+    const bx = Math.floor(x); const bz = Math.floor(z);
+    const skyline = this.world.skyline(Math.floor(bx / CHUNK), Math.floor(bz / CHUNK));
+    if (skyline === undefined) return null;
+    const at = ((((bz % CHUNK) + CHUNK) % CHUNK >> 2) * 4 + (((bx % CHUNK) + CHUNK) % CHUNK >> 2)) * 4;
+    return Object.freeze({ ground: skyline[at]!, groundKey: blockById(skyline[at + 1]!).key, top: skyline[at + 2]!, topKey: blockById(skyline[at + 3]!).key });
+  }
   nearestLandmark(kind?: StructureKind): Structure | null { return this.world.nearestStructure(this.player.position.x, this.player.position.z, kind === undefined ? 3 : 8, kind); }
   inspectWorld(): CraftlandsWorldInspection { return Object.freeze({ seed: this.world.seed, loadedChunks: this.world.loadedChunkCount, editCount: this.world.editCount, spawn: this.spawn, blockEntities: this.world.blockEntities.size, simulationDistance: this.simulationDistance }); }
   inspectSave(): CraftlandsSaveInspection { return Object.freeze({ ready: this.saveReady, lastLoad: this.lastLoad, lastSave: this.lastSave, hasSave: this.hasSave, editCount: this.world.editCount }); }

@@ -64,6 +64,7 @@ export interface CraftlandsHandle {
   inspectWorld(): CraftlandsWorldInspection | null;
   nearestLandmark(kind?: StructureKind): Structure | null;
   blockAt(x: number, y: number, z: number): string;
+  skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string }> | null;
   inspectSave(): CraftlandsSaveInspection | null;
   /** The ambient mix wanted for where the wayfarer stands: a level from 0 to 1 for each looping bed. */
   inspectAmbience(): AmbienceMix | null;
@@ -1456,6 +1457,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectWorld() { return game?.inspectWorld() ?? null; },
   nearestLandmark(kind?: StructureKind) { return game?.nearestLandmark(kind) ?? null; },
   blockAt(x: number, y: number, z: number) { return game?.blockAt(x, y, z) ?? "air"; },
+  skylineAt(x: number, z: number) { return game?.skylineAt(x, z) ?? null; },
   inspectSave() { return game?.inspectSave() ?? null; },
   inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
   inspectGamepad() { return padControls?.inspect() ?? null; },
