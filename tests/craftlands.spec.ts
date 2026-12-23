@@ -554,7 +554,7 @@ test("Craftlands liquids: flows thin out, dry up, well up and set", async ({ pag
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands thornbow: draw, loose, strike and gather the quill", async ({ page }) => {
+test("Craftlands thornbow and sporekegs: draw, loose, strike, gather the quill, and set off a chain", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -603,6 +603,30 @@ test("Craftlands thornbow: draw, loose, strike and gather the quill", async ({ p
   await page.evaluate(() => { game().setHeld({ use: true }); game().advance(0.3); game().setHeld({ use: false }); game().advance(0.1); });
   expect(await events()).toContain("bow-empty:");
   expect(await page.evaluate(() => game().snapshot().bowDraw)).toBe(0);
+
+  // --- Sporekegs: flint lights the fuse, the keg leaves the grid, and its blast sets off the one beside it ---
+  const kegs = await page.evaluate(() => {
+    const select = (key: string) => { const slot = game().snapshot().inventory.findIndex((stack) => stack?.key === key); game().press(`select-${slot + 1}` as never); game().advance(1 / 60); };
+    const use = () => { game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.1); };
+    game().loadScenario("basin"); game().advance(0.2);
+    game().give("sporekeg", 2); game().give("flint", 1); game().advance(1 / 60);
+    select("sporekeg"); game().setLook(0, -0.6); game().advance(1 / 60); use();
+    const first = game().snapshot().target!;
+    game().setLook(-0.42, -0.56); game().advance(1 / 60); use();
+    const placed = [game().blockAt(first.x, first.y, first.z), game().blockAt(first.x + 1, first.y, first.z)];
+    // Bare hands do nothing to it; flint does.
+    select("flint"); game().setLook(0, -0.45); game().advance(1 / 60); use();
+    const lit = game().snapshot().kegs.map((keg) => keg.fuse);
+    const gone = game().blockAt(first.x, first.y, first.z);
+    const here = game().snapshot().player.position;
+    game().command(`/tp ${here.x} ${here.y} ${here.z + 9}`); game().advance(1.0);
+    const waiting = game().events().filter((event) => event.kind === "explosion").length;
+    game().advance(1.0);
+    const blasts = game().events().filter((event) => event.kind === "explosion");
+    return { placed, lit: lit.length, fuse: lit[0] ?? 0, gone, waiting, blasts: blasts.map((event) => event.value), left: game().snapshot().kegs.length, floor: game().blockAt(first.x, first.y - 1, first.z), beside: game().blockAt(first.x + 1, first.y, first.z), health: game().snapshot().player.health, hissed: game().events().filter((event) => event.kind === "keg-lit").length };
+  });
+  expect(kegs).toMatchObject({ placed: ["sporekeg", "sporekeg"], lit: 1, gone: "air", waiting: 0, blasts: [3.6, 3.6], left: 0, floor: "air", beside: "air", health: 20, hissed: 2 });
+  expect(kegs.fuse).toBeGreaterThan(60);
   expect(pageErrors).toEqual([]);
 });
 

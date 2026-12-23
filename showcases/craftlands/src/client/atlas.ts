@@ -1265,6 +1265,21 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   },
   [TILE.basalt]: basalt,
   [TILE.basaltBricks]: (px, py, noise) => dressed(px, py, noise, 0x4d5361),
+  // Sporekeg: staves bound by two dark hoops, a violet stain where the powder has worked through, and a lid with a fuse hole.
+  [TILE.sporekegSide]: (px, py, noise) => {
+    if (py === 2 || py === 3 || py === 12 || py === 13) return speckle(py === 2 || py === 12 ? 0x4a4038 : 0x2f2924, noise, 0.06);
+    const stain = py >= 6 && py <= 9 && hash2(px, py, 77) < 0.75 - Math.abs(py - 7.5) * 0.2;
+    if (stain) return speckle((px + py) % 3 === 0 ? 0xc3a6e6 : 0x9a7fc0, noise, 0.1);
+    return px % 4 === 3 ? speckle(0x6b4a2a, noise, 0.06) : speckle(0xa97a48, noise, 0.1);
+  },
+  [TILE.sporekegTop]: (px, py, noise) => {
+    const r = Math.hypot(px - 7.5, py - 7.5);
+    if (r > 7.6) return speckle(0x2f2924, noise, 0.06);
+    if (r > 6.2) return speckle(0x4a4038, noise, 0.06);
+    if (r < 1.4) return speckle(0x1c1814, noise, 0.04);
+    if (r < 2.6) return speckle(0x9a7fc0, noise, 0.1);
+    return py % 4 === 3 ? speckle(0x6b4a2a, noise, 0.06) : speckle(0xa97a48, noise, 0.1);
+  },
   // Whetstone: a basalt block banded in amber, its top a grey grinding face worn into rings round an amber boss.
   [TILE.whetstoneSide]: (px, py, noise) => {
     if (px === 0 || px === 15 || py === 15) return solid(0x4d5361, 0.62 + noise * 0.05);

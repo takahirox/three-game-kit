@@ -77,6 +77,7 @@ export const BASALT_BRICKS = 107;
 export const AMBER_ORE = 108;
 export const EMBERCAP = 109;
 export const WHETSTONE = 110;
+export const SPOREKEG = 111;
 
 /** Atlas tile indices: a 16 × 16 grid of 16 px tiles (256 × 256 px), row-major. Rows 0–3 are blocks, 4–7 items, 8–11 mob skins. */
 export const TILE = Object.freeze({
@@ -84,7 +85,7 @@ export const TILE = Object.freeze({
   leaves: 16, glass: 17, diamondOre: 18, craftingTop: 19, craftingSide: 20, craftingFront: 21, furnaceSide: 22, furnaceFront: 23, furnaceFrontLit: 24, furnaceTop: 25, torch: 26, snow: 27, grassSideSnow: 28, sandstoneTop: 29, sandstoneSide: 30, bricks: 31,
   stoneBricks: 32, obsidian: 33, tallGrass: 34, dandelion: 35, poppy: 36, wool: 37, mossyCobblestone: 38, cactusSide: 39, cactusTop: 40, deadBush: 41, birchLogSide: 42, birchLogTop: 43, birchLeaves: 44, glowstone: 45, bookshelf: 46, ice: 47,
   chestTop: 112, chestSide: 113, chestFront: 114, bedTop: 115, bedSide: 116,
-  doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214,
+  doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216,
   clay: 48, sapling: 49, crack0: 50, crack1: 51, crack2: 52, crack3: 53, crack4: 54, crack5: 55, crack6: 56, crack7: 57, crack8: 58, crack9: 59, sun: 60, moon: 61, cloud: 62, arm: 63,
 });
 
@@ -278,6 +279,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(BIRCH_LOG, "birch_log", "Birch Log", { hardness: 2, tool: "axe", top: TILE.birchLogTop, side: TILE.birchLogSide, color: 0xd7d3c8, sound: "wood" }),
   block(BASALT, "basalt", "Basalt", { hardness: 2.2, tool: "pickaxe", tier: 1, top: TILE.basalt, color: 0x454b57 }),
   block(BASALT_BRICKS, "basalt_bricks", "Basalt Bricks", { hardness: 2, tool: "pickaxe", tier: 1, top: TILE.basaltBricks, color: 0x4d5361 }),
+  block(SPOREKEG, "sporekeg", "Sporekeg", { hardness: 0.6, tool: "axe", top: TILE.sporekegTop, side: TILE.sporekegSide, color: 0x9a7fc0, sound: "wood" }),
   block(WHETSTONE, "whetstone", "Whetstone", { hardness: 2.5, tool: "pickaxe", tier: 1, top: TILE.whetstoneTop, side: TILE.whetstoneSide, bottom: TILE.basalt, color: 0x8d97a3 }),
   block(AMBER_ORE, "amber_ore", "Amber Vein", { hardness: 3, tool: "pickaxe", tier: 2, drop: "amber_shard", dropCount: [1, 3], light: 4, top: TILE.amberOre, color: 0xf2a23a, xp: [1, 3] }),
   block(EMBERCAP, "embercap", "Embercap", { solid: false, opaque: false, shape: "cross", hardness: 0, light: 7, top: TILE.embercap, color: 0xf29a2e, sound: "grass" }),

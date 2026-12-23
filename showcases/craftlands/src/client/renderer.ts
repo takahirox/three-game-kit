@@ -155,6 +155,8 @@ class Renderer implements CraftlandsRenderer {
   private readonly skiffs = new Map<number, { group: THREE.Group; material: THREE.ShaderMaterial; oars: THREE.Group[]; x: number; z: number; stroke: number }>();
   private oarPart: THREE.BoxGeometry[] | null = null;
   private skiffParts: THREE.BoxGeometry[] | null = null;
+  private readonly kegs = new Map<number, { mesh: THREE.Mesh; material: THREE.ShaderMaterial }>();
+  private kegGeometry: THREE.BoxGeometry | null = null;
   /** The angling float (a red cap over a pale keel) and the line that runs to it from the rod. */
   private float: { group: THREE.Group; cap: THREE.MeshBasicMaterial; keel: THREE.MeshBasicMaterial; line: THREE.Line; points: THREE.BufferAttribute; thread: THREE.LineBasicMaterial } | null = null;
   private readonly orbs = new Map<number, THREE.Mesh>();
@@ -674,6 +676,7 @@ class Renderer implements CraftlandsRenderer {
     if (snapshot.held.attack && target !== null && playing) this.swing = Math.max(this.swing, 0.4);
     this.syncItems(snapshot);
     this.syncSkiffs(snapshot);
+    this.syncKegs(snapshot);
     this.syncBobber(snapshot);
     this.syncQuills(snapshot);
     this.syncOrbs(snapshot);
@@ -703,6 +706,28 @@ class Renderer implements CraftlandsRenderer {
       if (!quill.stuck) { const v = quill.velocity; const length = Math.hypot(v.x, v.y, v.z); if (length > 0.01) mesh.lookAt(quill.position.x + v.x / length, quill.position.y + v.y / length, quill.position.z + v.z / length); }
     }
     for (const [id, mesh] of this.quills) if (!seen.has(id)) { this.scene.remove(mesh); this.quills.delete(id); }
+  }
+
+  /** Lit sporekegs flash as the fuse burns — faster toward the end — and swell just before they go. */
+  private syncKegs(snapshot: CraftlandsSnapshot): void {
+    const seen = new Set<number>();
+    for (const keg of snapshot.kegs) {
+      seen.add(keg.id);
+      let entry = this.kegs.get(keg.id);
+      if (entry === undefined) {
+        if (this.kegGeometry === null) { this.kegGeometry = this.geo(new THREE.BoxGeometry(0.98, 0.98, 0.98)); this.kegGeometry.translate(0, 0.49, 0); this.paintBlockGeometry(this.kegGeometry, blockByKey("sporekeg")!); }
+        const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } } });
+        entry = { mesh: new THREE.Mesh(this.kegGeometry, material), material };
+        this.kegs.set(keg.id, entry);
+        this.scene.add(entry.mesh);
+      }
+      entry.mesh.position.set(keg.position.x, keg.position.y, keg.position.z);
+      const swell = keg.fuse < 14 ? 1 + (14 - keg.fuse) * 0.012 : 1;
+      entry.mesh.scale.set(swell, swell, swell);
+      const flash = Math.floor(keg.fuse / (keg.fuse < 30 ? 4 : 8)) % 2 === 0;
+      (entry.material.uniforms["brightness"]!.value as THREE.Color).setScalar(flash ? 2.6 : this.brightnessAt(keg.position.x, keg.position.y + 0.5, keg.position.z));
+    }
+    for (const [id, entry] of this.kegs) if (!seen.has(id)) { this.scene.remove(entry.mesh); entry.material.dispose(); this.kegs.delete(id); }
   }
 
   private syncBobber(snapshot: CraftlandsSnapshot): void {
@@ -1170,6 +1195,8 @@ class Renderer implements CraftlandsRenderer {
     for (const mesh of this.quills.values()) this.scene.remove(mesh);
     for (const entry of this.skiffs.values()) { this.scene.remove(entry.group); entry.material.dispose(); }
     this.skiffs.clear();
+    for (const entry of this.kegs.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
+    this.kegs.clear();
     this.quills.clear();
     for (const mesh of this.orbs.values()) this.scene.remove(mesh);
     this.orbs.clear();

@@ -713,6 +713,7 @@ function wireSounds(target: CraftlandsGame): void {
       case "rod-snagged": playSound("hit.wood", 0.4, 1.6); break;
       case "honed": playSound("hit.stone", 0.6, 1.9); playSound("pop", 0.5, 1.6 + (event.value ?? 1) * 0.15); break;
       case "hone-refused": playSound("hit.stone", 0.35, 0.8); break;
+      case "keg-lit": playSound("swell", 0.7, 1.3); break;
       case "barter-opened": playSound("mob.peddler", 0.7, 1); break;
       case "traded": playSound("pop", 0.6, 1.2); playSound("orb", 0.4, 0.9); break;
       case "trade-refused": playSound("click", 0.3, 0.7); break;

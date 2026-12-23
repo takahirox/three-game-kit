@@ -19,7 +19,7 @@ import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from 
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, STONE_BRICKS, fluidId, type Fluid } from "./shared/blocks.js";
-import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
+import { AIR, BED, BEDROCK, CACTUS, CHEST, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
@@ -163,6 +163,11 @@ const CATCHES: readonly (readonly [number, string, number, number])[] = [
   [0.7, "raw_finlet", 1, 1], [0.78, "string", 1, 2], [0.84, "stick", 1, 2], [0.88, "bowl", 1, 1], [0.92, "hide", 1, 1], [0.97, "amber_shard", 1, 2], [1, "iron_ingot", 1, 1],
 ];
 
+/** A lit sporekeg, loose in the world until its fuse runs out. `position` is the middle of its underside. */
+interface Keg { id: number; position: Vec3; velocity: Vec3; fuse: number; }
+const KEG_FUSE_TICKS = 80;
+const KEG_RADIUS = 3.6;
+
 /** A small boat: `position` is the middle of the hull's underside. */
 interface Skiff { id: number; position: Vec3; velocity: Vec3; yaw: number; }
 const SKIFF_HALF_WIDTH = 0.55;
@@ -282,6 +287,7 @@ class Game implements CraftlandsGame {
   private quills: Quill[] = [];
   private skiffs: Skiff[] = [];
   private bobber: Bobber | null = null;
+  private kegs: Keg[] = [];
   /** Id of the peddler whose wares are open. */
   private barterMob: number | null = null;
   /** Id of the skiff the wayfarer is sitting in, if any. */
@@ -496,6 +502,7 @@ class Game implements CraftlandsGame {
     this.nextEntityId = this.mobs.reduce((max, mob) => Math.max(max, mob.id + 1), 1);
     this.riding = null;
     this.bobber = null;
+    this.kegs = [];
     this.skiffs = [];
     if (Array.isArray(data.skiffs)) for (const entry of data.skiffs) {
       if (!Array.isArray(entry) || entry.length !== 4 || !entry.every((value) => typeof value === "number" && Number.isFinite(value))) continue;
@@ -551,6 +558,7 @@ class Game implements CraftlandsGame {
     this.skiffs = [];
     this.riding = null;
     this.bobber = null;
+    this.kegs = [];
     this.orbs = [];
     this.mobs = [];
     this.nextEntityId = 1;
@@ -778,6 +786,7 @@ class Game implements CraftlandsGame {
     this.stepMobs(tick);
     this.stepQuills(tick);
     this.stepBobber(tick);
+    this.stepKegs(tick);
     // The wares fold away if the peddler is lost sight of or left behind.
     if (this.screen === "barter") { const post = this.barterPost(); if (post === null || Math.hypot(post.mob.position.x - this.player.position.x, post.mob.position.z - this.player.position.z) > 6) this.closeScreen(); }
     this.stepOrbs();
@@ -1301,6 +1310,8 @@ class Game implements CraftlandsGame {
       if (!this.player.sneaking) {
         if (blockId === CRAFTING_TABLE) { this.openScreen("crafting"); this.emit("use", "crafting_table"); return; }
         if (blockId === WHETSTONE) { this.hone(target, tick); return; }
+        // A spark from flint, or a torch's flame, lights a sporekeg's fuse.
+        if (blockId === SPOREKEG && (item?.key === "flint" || item?.key === "torch")) { this.swing = 1; this.prime(target.x, target.y, target.z, KEG_FUSE_TICKS); return; }
         if (blockId === BED) { this.trySleep(target); return; }
         const targeted = blockByKey(target.blockKey);
         if (targeted?.shape === "door") { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
@@ -1634,7 +1645,11 @@ class Game implements CraftlandsGame {
     for (let step = 0; step < steps; step += 1) {
       const vy = quill.velocity.y - TUNING.gravity * 0.6 * dt;
       const next = vec3(quill.position.x + quill.velocity.x * dt, quill.position.y + vy * dt, quill.position.z + quill.velocity.z * dt);
-      if (this.world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) { quill.stuck = true; quill.velocity = vec3(0, 0, 0); this.emit("quill-hit", "block"); return true; }
+      if (this.world.isSolid(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z))) {
+        // A quill driven into a sporekeg sets it off.
+        if (this.world.get(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z)) === SPOREKEG) { this.prime(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z), KEG_FUSE_TICKS); this.emit("quill-hit", "block"); return false; }
+        quill.stuck = true; quill.velocity = vec3(0, 0, 0); this.emit("quill-hit", "block"); return true;
+      }
       for (const mob of this.mobs) {
         if (mob.deadTicks > 0) continue;
         const definition = MOB_DEFINITIONS[mob.kind];
@@ -1683,6 +1698,33 @@ class Game implements CraftlandsGame {
     this.addExhaustion(0.05);
     this.dirtySinceSave = true;
     this.emit("bow-shot", "quill", Math.round(charge * 100));
+  }
+
+  // --- Sporekegs ---------------------------------------------------------------------
+
+  /** Lights the keg at a block position: it leaves the grid and sits loose, hissing, until the fuse is spent. */
+  private prime(x: number, y: number, z: number, fuse: number): void {
+    if (this.world.get(x, y, z) !== SPOREKEG) return;
+    this.world.set(x, y, z, AIR);
+    this.kegs.push({ id: this.nextEntityId++, position: vec3(x + 0.5, y, z + 0.5), velocity: vec3(0, 3, 0), fuse });
+    this.dirtySinceSave = true;
+    this.emit("keg-lit", `${x},${y},${z}`, fuse);
+  }
+
+  private stepKegs(tick: number): void {
+    if (this.kegs.length === 0) return;
+    const spent: Keg[] = [];
+    for (const keg of this.kegs) {
+      const vy = Math.max(-40, keg.velocity.y - TUNING.gravity * DT);
+      const moved = moveWithCollision(this.world, keg.position, 0.49, 0.98, keg.velocity.x * DT, vy * DT, keg.velocity.z * DT);
+      keg.position = moved.position;
+      keg.velocity = vec3(moved.hitX ? 0 : keg.velocity.x * 0.9, moved.hitY ? 0 : vy, moved.hitZ ? 0 : keg.velocity.z * 0.9);
+      keg.fuse -= 1;
+      if (keg.fuse <= 0) spent.push(keg);
+    }
+    if (spent.length === 0) return;
+    this.kegs = this.kegs.filter((keg) => keg.fuse > 0);
+    for (const keg of spent) this.explode(keg.position.x, keg.position.y + 0.5, keg.position.z, KEG_RADIUS, tick);
   }
 
   // --- Honing ------------------------------------------------------------------------
@@ -1833,6 +1875,8 @@ class Game implements CraftlandsGame {
       const bx = Math.floor(x) + dx; const by = Math.floor(y) + dy; const bz = Math.floor(z) + dz;
       const id = this.world.get(bx, by, bz);
       if (id === AIR || id === BEDROCK || id === OBSIDIAN || blockById(id).liquid) continue;
+      // A keg caught in a blast goes up a moment later rather than being swept away.
+      if (id === SPOREKEG) { this.prime(bx, by, bz, 8 + Math.floor(hash3(bx, by, bz, tick) * 20)); continue; }
       const definition = blockById(id);
       this.world.set(bx, by, bz, AIR);
       if (definition.drop !== null && hash3(bx, by, bz, tick + 1) < 0.3) this.spawnItem(definition.drop.key, 1, 0, vec3(bx + 0.5, by + 0.5, bz + 0.5), 0, 0.5);
@@ -2587,6 +2631,7 @@ class Game implements CraftlandsGame {
       orbs: Object.freeze(this.orbs.map((orb) => Object.freeze({ id: orb.id, position: orb.position, value: orb.value }))),
       skiffs: Object.freeze(this.skiffs.map((skiff) => Object.freeze({ id: skiff.id, position: skiff.position, yaw: skiff.yaw }))),
       riding: this.riding,
+      kegs: Object.freeze(this.kegs.map((keg) => Object.freeze({ id: keg.id, position: keg.position, fuse: keg.fuse }))),
       barter: (() => {
         const post = this.barterPost();
         if (post === null) return null;
