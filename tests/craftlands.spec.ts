@@ -2041,6 +2041,28 @@ test.describe("touch", () => {
     await page.tap('#hotbar .slot[data-index="3"]');
     await page.evaluate(() => game().advance(0.05));
     expect((await page.evaluate(() => game().snapshot())).selectedSlot).toBe(3);
+
+    // The squint button narrows the view until it is tapped again.
+    const wide = await page.evaluate(() => game().inspectRenderer()!.fov);
+    await page.tap('[data-touch="squint"]');
+    await page.evaluate(() => game().advance(0.1));
+    const narrowed = await page.evaluate(() => ({ fov: game().inspectRenderer()!.fov, touch: game().inspectTouch().squinting, veil: document.querySelector<HTMLElement>("#squint")!.hidden }));
+    expect(narrowed.touch).toBe(true);
+    expect(narrowed.veil).toBe(false);
+    expect(narrowed.fov).toBeLessThan(wide * 0.5);
+    await page.tap('[data-touch="squint"]');
+    await page.evaluate(() => game().advance(0.1));
+    expect(await page.evaluate(() => game().inspectRenderer()!.fov)).toBeCloseTo(wide, 3);
+
+    // A long press with a buckler in hand raises it rather than swinging it; letting go lowers it.
+    await page.evaluate(() => { game().give("buckler", 1); const i = game().snapshot().hotbar.findIndex((x) => x?.key === "buckler"); game().press(`select-${i + 1}` as never); game().advance(0.05); });
+    await touch("touchstart", [{ id: 5, x: 600, y: 200 }]);
+    await page.waitForTimeout(400);
+    await page.evaluate(() => game().advance(0.1));
+    expect(await page.evaluate(() => ({ holding: game().inspectTouch().holding, guarding: game().snapshot().guarding }))).toEqual({ holding: "use", guarding: true });
+    await touch("touchend", [{ id: 5, x: 600, y: 200 }]);
+    await page.evaluate(() => game().advance(0.1));
+    expect(await page.evaluate(() => game().snapshot().guarding)).toBe(false);
     await page.screenshot({ path: testInfo.outputPath("craftlands-touch-play.png") });
     await page.tap('[data-touch="pause"]');
     await page.evaluate(() => game().advance(0.1));

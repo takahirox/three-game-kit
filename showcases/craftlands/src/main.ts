@@ -71,7 +71,7 @@ export interface CraftlandsHandle {
   inspectGamepad(): ReturnType<GamepadControls["inspect"]> | null;
   inspectInventory(): Readonly<Record<string, number>> | null;
   inspectLeaks(): Readonly<{ hostListeners: number; rafActive: boolean; pointerLocked: boolean; hostDisposed: boolean; game: CraftlandsLeakInspection | null }>;
-  inspectTouch(): Readonly<{ enabled: boolean; moveTouch: boolean; lookTouch: boolean; holding: string | null; sneaking: boolean }>;
+  inspectTouch(): Readonly<{ enabled: boolean; moveTouch: boolean; lookTouch: boolean; holding: string | null; sneaking: boolean; squinting: boolean }>;
 }
 
 declare global { interface Window { __CRAFTLANDS__?: CraftlandsHandle; } }
@@ -1184,8 +1184,9 @@ const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]
 const OPTIONS_KEY = "craftlands:options";
 let forcedSquint = false;
 let padSquint = false;
+let touchSquint = false;
 /** Whether the wayfarer is narrowing their eyes at something far off: C held (or a test holding it for them). */
-function squinting(): boolean { return forcedSquint || padSquint || held.has("KeyC"); }
+function squinting(): boolean { return forcedSquint || padSquint || touchSquint || held.has("KeyC"); }
 
 /** Fills the journal from the world as it stands and shows it over the pause menu. */
 function openJournal(): void {
@@ -1388,8 +1389,9 @@ function boot(): void {
       setMove: (x, z) => bound.setMove(x, z),
       setHeld: (patch) => { bound.setHeld(patch); stepTestFrame(); },
       look: (yaw, pitch) => bound.look(yaw, options.invert >= 1 ? -pitch : pitch),
-      sensitivity: () => options.sensitivity / 100,
+      sensitivity: () => options.sensitivity / 100 * (squinting() ? 0.35 : 1),
       onGesture: () => unlockAudio(),
+      squint: (on) => { touchSquint = on; stepTestFrame(); },
     });
     requireElement<HTMLElement>("#touch").hidden = false;
     // Phones: shorter render distance by default unless the user already chose one.
@@ -1473,7 +1475,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
   inspectGamepad() { return padControls?.inspect() ?? null; },
   inspectInventory() { return game?.inspectInventory() ?? null; },
-  inspectTouch() { return touchControls === null ? Object.freeze({ enabled: touchMode, moveTouch: false, lookTouch: false, holding: null, sneaking: false }) : Object.freeze({ enabled: true, ...touchControls.inspect() }); },
+  inspectTouch() { return touchControls === null ? Object.freeze({ enabled: touchMode, moveTouch: false, lookTouch: false, holding: null, sneaking: false, squinting: false }) : Object.freeze({ enabled: true, ...touchControls.inspect() }); },
   inspectLeaks() { return Object.freeze({ hostListeners: removers.length, rafActive: raf !== null, pointerLocked: pointerLocked(), hostDisposed: disposed, game: game?.inspectLeaks() ?? null }); },
 });
 

@@ -45,10 +45,10 @@ On a coarse-pointer device the HUD switches to touch controls (`?touch=1` forces
 | Touch and drag on the left half | Floating joystick; push it to the rim for a moment to sprint |
 | Drag on the right half | Look around |
 | Tap the world | Place the held block / use a workbench, furnace, chest or bed |
-| Press and hold the world | Dig or strike; with food in hand, eat |
+| Press and hold the world | Dig or strike; with food in hand, eat; with a thornbow, draw (let go to loose); with a buckler, raise it |
 | ▲ / ▼ buttons | Jump (hold to keep swimming up or, in creative, fly up; double-tap to toggle flight) / sneak toggle (fly down) |
 | … / ⤓ beside the belt | Pack (long-press a slot to shift-move it; ✕ closes) / drop one item |
-| ◎ / ▐▐ | Camera perspective / game menu |
+| ◎ / ⌖ / ▐▐ | Camera perspective / squint (tap again to stop) / game menu |
 | Tap a belt slot | Select it |
 
 Phones default to a four-chunk render distance and a 1.5× pixel ratio; both can be raised in **Options**. Landscape orientation is recommended.

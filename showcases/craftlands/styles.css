@@ -284,6 +284,7 @@ body[data-mode="normal"] #status { display: none; }
 .touch-button.jump { right: 24px; bottom: calc(160px + env(safe-area-inset-bottom)); width: 72px; height: 72px; font-size: 26px; }
 .touch-button.sneak { right: 112px; bottom: calc(160px + env(safe-area-inset-bottom)); }
 .touch-button.perspective { right: 24px; bottom: calc(250px + env(safe-area-inset-bottom)); width: 48px; height: 48px; font-size: 18px; }
+.touch-button.peer { right: 84px; bottom: calc(250px + env(safe-area-inset-bottom)); width: 48px; height: 48px; font-size: 20px; }
 .touch-button.pause { right: 16px; top: calc(12px + env(safe-area-inset-top)); width: 44px; height: 44px; font-size: 14px; }
 .touch-button.inventory { left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); margin-left: 232px; width: 44px; height: 44px; font-size: 22px; }
 .touch-button.drop { left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); margin-left: -276px; width: 44px; height: 44px; font-size: 18px; }
