@@ -4483,3 +4483,112 @@ test("Craftlands sea bed: ribbonweed stands in the water it grows in, and a barg
   expect(planted.kept).toBe(0);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands storms: some showers bring lightning, which takes the tallest thing near where it falls and leaves its mark there", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // A storm throws a bolt every several seconds, never on top of the wayfarer; a plain shower and a clear sky throw none.
+  const sky = await page.evaluate(() => {
+    const bolts = (seconds: number) => { const start = game().events().length; for (let second = 0; second < seconds; second += 1) game().advance(1); return game().events().slice(start).filter((event) => event.kind === "lightning").map((event) => event.value ?? -1); };
+    game().command("/weather storm"); game().advance(0.2);
+    const stormy = { ...game().snapshot().weather };
+    const said = game().snapshot().chatLog.at(-1);
+    const storm = bolts(60);
+    const health = game().snapshot().player.health;
+    const renderer = game().inspectRenderer();
+    game().command("/weather rain"); game().advance(0.2);
+    const showery = { ...game().snapshot().weather };
+    const shower = bolts(30);
+    game().command("/weather clear"); game().advance(0.2);
+    const clear = bolts(20);
+    return { stormy, said, storm, health, showery, shower, clear, overcast: renderer.overcast };
+  });
+  expect(sky.stormy).toMatchObject({ kind: "rain", storm: true });
+  expect(sky.said).toBe("A storm comes up");
+  expect(sky.storm.length).toBeGreaterThanOrEqual(3);
+  expect(sky.storm.length).toBeLessThanOrEqual(16);
+  expect(Math.min(...sky.storm)).toBeGreaterThanOrEqual(10);
+  expect(Math.max(...sky.storm)).toBeLessThanOrEqual(80);
+  expect(sky.health).toBe(20);
+  expect(sky.showery).toMatchObject({ kind: "rain", storm: false });
+  expect(sky.shower).toEqual([]);
+  expect(sky.clear).toEqual([]);
+
+  // What a bolt does where it lands: the tallest thing within two blocks draws it; sand fuses to glass; a sporekeg
+  // is lit; whoever stands within three blocks is hurt, and whoever stands under a roof is not.
+  const struck = await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/clear"); game().command("/peace on"); game().advance(0.3);
+    const last = () => game().events().filter((event) => event.kind === "lightning").at(-1)!.subject;
+    // Sand in the open floor.
+    game().command("/setblock 46 65 -176 sand"); game().advance(0.1);
+    game().command("/strike 46 -176"); game().advance(0.1);
+    const sand = { at: last(), block: game().blockAt(46, 65, -176), renderer: { bolt: game().inspectRenderer().bolt, flash: game().inspectRenderer().flash } };
+    // A post five blocks tall, and a bolt aimed two blocks from it.
+    for (let y = 66; y <= 70; y += 1) game().command(`/setblock 34 ${y} -176 stone`);
+    game().advance(0.1);
+    game().command("/strike 36 -175"); game().advance(0.1);
+    const post = last();
+    // A sporekeg standing on the floor.
+    game().command("/setblock 46 66 -170 sporekeg"); game().advance(0.1);
+    const before = game().events().length;
+    game().command("/strike 47 -169"); game().advance(0.1);
+    const keg = { at: last(), lit: game().events().slice(before).some((event) => event.kind === "keg-lit"), block: game().blockAt(46, 66, -170) };
+    game().advance(3);
+    // The wayfarer, two blocks from a bolt; then under a stone roof with a bolt straight overhead.
+    game().command("/tp 40.5 66 -167.5"); game().advance(0.3);
+    const whole = game().snapshot().player.health;
+    game().command("/strike 42 -167"); game().advance(0.2);
+    const hurt = game().snapshot().player.health;
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) game().command(`/setblock ${40 + dx} 69 ${-168 + dz} stone`);
+    game().advance(1);
+    const roofed = game().snapshot().player.health;
+    game().command("/strike 40 -168"); game().advance(0.2);
+    const under = { at: last(), health: game().snapshot().player.health };
+    // A creature in the open.
+    game().command("/tp 46.5 66 -171.5"); game().advance(0.2); game().setLook(0, 0); game().advance(0.05);
+    const known = game().snapshot().mobs.map((mob) => mob.id);
+    game().command("/spawn snuffler"); game().advance(0.2);
+    const mob = game().snapshot().mobs.find((entry) => !known.includes(entry.id))!;
+    game().command("/strike 46 -176"); game().advance(0.2);
+    const after = game().snapshot().mobs.find((entry) => entry.id === mob.id);
+    return { sand, post, keg, whole, hurt, roofed, under, mob: { before: mob.health, after: after?.health ?? 0, at: [mob.position.x, mob.position.z], bolt: last() } };
+  });
+  expect(struck.sand.at).toBe("46,66,-176");
+  expect(struck.sand.block).toBe("glass");
+  expect(struck.sand.renderer.bolt).toBe(true);
+  expect(struck.sand.renderer.flash).toBeGreaterThan(0.3);
+  expect(struck.post).toBe("34,71,-176");
+  expect(struck.keg.at).toBe("46,67,-170");
+  expect(struck.keg.lit).toBe(true);
+  expect(struck.keg.block).toBe("air");
+  expect(struck.whole).toBe(20);
+  expect(struck.hurt).toBe(12);
+  expect(struck.under.at).toBe("40,70,-168");
+  expect(struck.under.health).toBe(struck.roofed);
+  expect(struck.mob.after, JSON.stringify(struck.mob)).toBeLessThan(struck.mob.before);
+
+  // A wake idol needs no amber when the sky provides; and no bolt falls in the Gloam.
+  const woken = await page.evaluate(() => {
+    game().command("/gamemode creative"); game().advance(0.1);
+    game().command("/setblock 34 66 -164 wake_idol"); game().advance(0.1);
+    const before = game().events().length;
+    game().command("/strike 34 -164"); game().advance(0.2);
+    const roused = game().events().slice(before).some((event) => event.kind === "wake-roused");
+    const stonewake = game().snapshot().mobs.some((mob) => mob.kind === "stonewake");
+    game().loadScenario("gloam"); game().advance(0.3);
+    const count = game().events().filter((event) => event.kind === "lightning").length;
+    game().command("/strike"); game().advance(0.2);
+    return { roused, stonewake, idol: game().blockAt(34, 66, -164), gloam: game().events().filter((event) => event.kind === "lightning").length - count, said: game().snapshot().chatLog.at(-1) };
+  });
+  expect(woken.roused).toBe(true);
+  expect(woken.stonewake).toBe(true);
+  expect(woken.gloam).toBe(0);
+  expect(woken.said).toBe("No bolt falls there");
+  expect(pageErrors).toEqual([]);
+});

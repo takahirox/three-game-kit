@@ -30,6 +30,9 @@ export interface CraftlandsRendererInspection {
   /** Fraction of the rain / snow pool in the air, and how far the sky has greyed over. */
   readonly precipitation: number;
   readonly overcast: number;
+  /** How bright the last bolt still leaves the sky, 0 to 1, and whether the bolt itself is still drawn. */
+  readonly flash: number;
+  readonly bolt: boolean;
   readonly shadows: boolean;
   readonly chunks: number;
   readonly chunkRebuilds: number;
@@ -103,6 +106,10 @@ const GLOAM_DAWN = Object.freeze({
   sun: new THREE.Color(0.98, 0.78, 0.56), ambient: new THREE.Color(0.5, 0.5, 0.56),
 });
 
+/** The sky under a bolt, and how many straight pieces a bolt is made of (its trunk and one fork). */
+const FLASH_SKY = new THREE.Color(0.86, 0.9, 1);
+const BOLT_SEGMENTS = 20;
+
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
@@ -133,6 +140,11 @@ class Renderer implements CraftlandsRenderer {
   private workerMeshes = 0;
   private readonly clouds: THREE.Mesh;
   private readonly precipitation: THREE.Mesh;
+  /** The last bolt of lightning: a jagged ribbon from the cloud to what it struck, drawn for a fifth of a second. */
+  private readonly bolt: THREE.Mesh;
+  private boltUntil = -1;
+  private boltLive = false;
+  private flash = 0;
   /** Slow lights adrift in the Gloam's air. */
   private readonly motes: THREE.Points;
   private readonly moteMaterial: THREE.ShaderMaterial;
@@ -330,6 +342,17 @@ class Renderer implements CraftlandsRenderer {
     this.precipitation.renderOrder = 8;
     this.precipitation.visible = false;
     this.scene.add(this.precipitation);
+
+    const boltGeometry = this.geo(new THREE.BufferGeometry());
+    boltGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(BOLT_SEGMENTS * 8 * 3), 3));
+    const boltIndex = new Uint16Array(BOLT_SEGMENTS * 12);
+    for (let quad = 0; quad < BOLT_SEGMENTS * 2; quad += 1) boltIndex.set([quad * 4, quad * 4 + 1, quad * 4 + 2, quad * 4, quad * 4 + 2, quad * 4 + 3], quad * 6);
+    boltGeometry.setIndex(new THREE.BufferAttribute(boltIndex, 1));
+    this.bolt = new THREE.Mesh(boltGeometry, this.mat(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.9, 0.94, 1), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false })));
+    this.bolt.frustumCulled = false;
+    this.bolt.renderOrder = 9;
+    this.bolt.visible = false;
+    this.scene.add(this.bolt);
 
     const MOTES = 320;
     const moteSeeds = new Float32Array(MOTES * 3);
@@ -725,6 +748,17 @@ class Renderer implements CraftlandsRenderer {
     if (this.crack.visible) { const stage = Math.min(9, Math.floor(progress * 10)); const tile = TILE.crack0 + stage; this.setBoxTiles(this.crackGeometry, [tile, tile, tile, tile, tile, tile]); }
     this.setHand(snapshot.heldItem?.key ?? "");
     for (const event of events) if (event.kind === "block-mined" || event.kind === "block-placed" || event.kind === "attack" || event.kind === "use") this.swing = 1;
+    for (const event of events) if (event.kind === "lightning" && event.subject !== undefined) {
+      const [x, y, z] = event.subject.split(",").map(Number) as [number, number, number];
+      this.drawBolt(x + 0.5, y, z + 0.5, x * 31 + z * 17 + y);
+      this.boltUntil = snapshot.time + 0.2;
+      // A bolt close by whites the whole sky out; one at the edge of hearing only lifts it.
+      this.flash = Math.max(this.flash, 1 - Math.min(0.75, (event.value ?? 0) / 110));
+    }
+    // It flickers while it lasts.
+    this.boltLive = snapshot.time < this.boltUntil && snapshot.time > this.boltUntil - 0.25;
+    this.bolt.visible = this.boltLive && this.frameCount % 3 !== 2;
+    this.flash = this.flash < 0.01 ? 0 : this.flash * 0.86;
     if (snapshot.held.attack && target !== null && playing) this.swing = Math.max(this.swing, 0.4);
     this.syncItems(snapshot);
     this.syncSkiffs(snapshot);
@@ -1159,6 +1193,39 @@ class Renderer implements CraftlandsRenderer {
 
   setShadows(enabled: boolean): void { this.shadowsEnabled = enabled; }
 
+  /** Lays the bolt's ribbon out from what it struck up into the cloud: a wandering trunk, and a fork that gives out half way down. */
+  private drawBolt(x: number, y: number, z: number, seed: number): void {
+    const positions = (this.bolt.geometry.getAttribute("position") as THREE.BufferAttribute);
+    const array = positions.array as Float32Array;
+    let state = (Math.floor(seed) | 0) ^ 0x51ed270b;
+    const random = (): number => { state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x297a2d39) | 0; return ((state ^ (state >>> 14)) >>> 0) / 4294967296; };
+    let cursor = 0;
+    const piece = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, width: number): void => {
+      // Two ribbons at right angles, so the bolt has some width from every side.
+      for (const [wx, wz] of [[width, 0], [0, width]] as const) {
+        array.set([ax - wx, ay, az - wz, ax + wx, ay, az + wz, bx + wx, by, bz + wz, bx - wx, by, bz - wz], cursor);
+        cursor += 12;
+      }
+    };
+    const TRUNK = 14;
+    const rise = Math.max(40, CLOUD_HEIGHT + 6 - y) / TRUNK;
+    let px = x; let py = y; let pz = z;
+    let forkX = x; let forkY = y; let forkZ = z;
+    for (let step = 0; step < TRUNK; step += 1) {
+      const nx = x + (px - x) * 0.7 + (random() - 0.5) * 5; const ny = py + rise; const nz = z + (pz - z) * 0.7 + (random() - 0.5) * 5;
+      piece(px, py, pz, nx, ny, nz, 0.16 + step * 0.012);
+      px = nx; py = ny; pz = nz;
+      if (step === 7) { forkX = px; forkY = py; forkZ = pz; }
+    }
+    const leanX = (random() - 0.5) * 2; const leanZ = (random() - 0.5) * 2;
+    for (let step = 0; step < BOLT_SEGMENTS - TRUNK; step += 1) {
+      const nx = forkX + leanX * 3 + (random() - 0.5) * 3; const ny = forkY - rise * 0.8; const nz = forkZ + leanZ * 3 + (random() - 0.5) * 3;
+      piece(forkX, forkY, forkZ, nx, ny, nz, 0.09);
+      forkX = nx; forkY = ny; forkZ = nz;
+    }
+    positions.needsUpdate = true;
+  }
+
   private readonly shadowCenter = new THREE.Vector3();
   private readonly shadowRight = new THREE.Vector3();
   private readonly shadowUp = new THREE.Vector3();
@@ -1308,6 +1375,18 @@ class Renderer implements CraftlandsRenderer {
         light.sunColor.value.multiplyScalar(1 - 0.85 * overcast);
         light.ambientColor.value.multiplyScalar(1 + 0.3 * overcast);
         this.shadowFade *= 1 - overcast;
+      }
+      if (snapshot.weather.storm && overcast > 0) {
+        // A storm's cloud is a good deal heavier than a shower's.
+        sky.zenithColor.value.multiplyScalar(1 - 0.35 * overcast);
+        sky.horizonColor.value.multiplyScalar(1 - 0.25 * overcast);
+        light.ambientColor.value.multiplyScalar(1 - 0.2 * overcast);
+      }
+      if (this.flash > 0) {
+        sky.zenithColor.value.lerp(FLASH_SKY, this.flash * 0.7);
+        sky.horizonColor.value.lerp(FLASH_SKY, this.flash * 0.6);
+        sky.glowColor.value.lerp(FLASH_SKY, this.flash * 0.6);
+        light.ambientColor.value.addScalar(this.flash * 0.5);
       }
       light.fogNear.value = underwater ? 1 : this.renderDistance * CHUNK * (gloam ? 0.4 : 0.62 - 0.4 * overcast);
       light.fogFar.value = underwater ? 18 : this.renderDistance * CHUNK * (1.0 - 0.2 * overcast);
@@ -1469,6 +1548,8 @@ class Renderer implements CraftlandsRenderer {
       shadowMapSize: SHADOW_SIZE,
       precipitation: this.precipitation.visible ? Number(this.precipitationMaterial.uniforms["amount"]!.value) : 0,
       overcast: this.overcast,
+      flash: this.flash,
+      bolt: this.boltLive,
       shadows: this.shadowsEnabled,
       chunks: this.chunks.size,
       chunkRebuilds: this.chunkRebuilds,

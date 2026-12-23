@@ -25,6 +25,7 @@ import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
+import { GLASS, SAND } from "./shared/blocks.js";
 import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
@@ -224,6 +225,14 @@ const SCENT_REACH = 7;
 const SCENT_DEPTH = 12;
 const SCENT_TICKS = 600;
 /** A driftwing spread in the air: its level speed and sink in blocks a second, and how much of each a full dive adds. */
+/** One shower in three is a storm; while it is at its height a bolt comes down every eight seconds or so, somewhere within earshot. */
+const STORM_SHARE = 0.34;
+const STRIKE_MEAN_TICKS = 480;
+const STRIKE_NEAR = 14;
+const STRIKE_FAR = 72;
+/** What a bolt does to anything within three blocks of where it lands. */
+const STRIKE_REACH = 3;
+const STRIKE_HARM = 8;
 /** A daystar takes forty seconds of the wayfarer's company to kindle, and loses ground as fast as it gained it while they are away. */
 export const KINDLE_TICKS = 2400;
 const KINDLE_REACH = 6;
@@ -457,6 +466,8 @@ class Game implements CraftlandsGame {
   private weatherKind: WeatherKind = "clear";
   private weatherTimer = 0;
   private weatherIndex = 0;
+  /** Set by hand with /weather: this shower is (or is not) a storm whatever its roll says. */
+  private stormForced: boolean | null = null;
   private rain = 0;
   private playTicks = 0;
   private stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} as Record<string, number> };
@@ -636,7 +647,7 @@ class Game implements CraftlandsGame {
       peaceful: this.peaceful,
       daybreak: this.daybreak === null ? null : [this.daybreak.x, this.daybreak.y, this.daybreak.z],
       timeTicks: this.timeTicks,
-      weather: { kind: this.weatherKind, timer: this.weatherTimer, index: this.weatherIndex },
+      weather: { kind: this.weatherKind, timer: this.weatherTimer, index: this.weatherIndex, storm: this.stormForced },
       playTicks: this.playTicks,
       selectedSlot: this.selectedSlot,
       mode: this.mode,
@@ -789,6 +800,7 @@ class Game implements CraftlandsGame {
     this.weatherKind = weather["kind"] === "rain" ? "rain" : "clear";
     this.weatherTimer = typeof weather["timer"] === "number" && Number.isFinite(weather["timer"]) ? Math.max(0, Math.floor(weather["timer"])) : 0;
     this.weatherIndex = typeof weather["index"] === "number" && Number.isFinite(weather["index"]) ? Math.max(0, Math.floor(weather["index"])) : 0;
+    this.stormForced = typeof weather["storm"] === "boolean" ? weather["storm"] : null;
     this.rain = this.weatherKind === "rain" ? 1 : 0;
     this.playTicks = data.playTicks;
     this.selectedSlot = Math.max(0, Math.min(8, Math.floor(data.selectedSlot)));
@@ -856,7 +868,7 @@ class Game implements CraftlandsGame {
     this.waymarkTick = -1;
     this.toast = null;
     this.timeTicks = Math.round(START_TIME * DAY_TICKS);
-    this.weatherKind = "clear"; this.weatherTimer = 0; this.weatherIndex = 0; this.rain = 0;
+    this.weatherKind = "clear"; this.weatherTimer = 0; this.weatherIndex = 0; this.rain = 0; this.stormForced = null;
     this.playTicks = 0;
     this.selectedSlot = 0;
     this.mode = "survival";
@@ -1043,7 +1055,7 @@ class Game implements CraftlandsGame {
     const player = this.player;
     this.playTicks += 1;
     this.timeTicks = (this.timeTicks + 1) % DAY_TICKS;
-    this.stepWeather();
+    this.stepWeather(tick);
     if (this.pressed.has("escape")) {
       if (this.screen !== "none") { this.closeScreen(); }
       else { this.held = NEUTRAL_HELD; this.transition("paused", "menu"); return; }
@@ -2343,20 +2355,60 @@ class Game implements CraftlandsGame {
     return Math.round((kind === "rain" ? 0.18 + roll * 0.3 : (index === 0 ? 1.1 : 0.6) + roll * 1.2) * DAY_TICKS);
   }
 
-  private setWeather(kind: WeatherKind, announce: boolean): void {
+  private setWeather(kind: WeatherKind, announce: boolean, storm: boolean | null = null): void {
     if (kind !== this.weatherKind) { this.weatherKind = kind; this.weatherIndex += 1; this.emit("weather", kind); }
+    this.stormForced = kind === "rain" ? storm : null;
     this.weatherTimer = this.weatherSpell(kind, this.weatherIndex);
     this.dirtySinceSave = true;
-    if (announce) this.chat(kind === "rain" ? "The sky clouds over" : "The sky clears");
+    if (announce) this.chat(kind !== "rain" ? "The sky clears" : this.storming() ? "A storm comes up" : "The sky clouds over");
   }
 
-  private stepWeather(): void {
+  /** Whether the shower now falling is a storm: rolled from the seed for each shower, unless set by hand. */
+  private storming(): boolean {
+    return this.weatherKind === "rain" && (this.stormForced ?? hash3(this.weatherIndex, 23, 0, this.world.seed + 303) < STORM_SHARE);
+  }
+
+  /**
+   * Brings a bolt down on a column, or rather on the tallest thing within two blocks of it. It harms whatever
+   * stands within three blocks, fuses sand to glass, lights a sporekeg and wakes a wake idol without being asked.
+   */
+  private strike(x: number, z: number, tick: number): boolean {
+    if (!this.world.isLoaded(x, z)) return false;
+    const biome = this.world.biomeAt(x, z);
+    if (biome === BIOME.desert || biome === BIOME.snowy || biome === BIOME.gloam) return false;
+    let bx = x; let bz = z; let top = this.world.heightAt(x, z);
+    for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2; dz <= 2; dz += 1) {
+      if (!this.world.isLoaded(x + dx, z + dz)) continue;
+      const height = this.world.heightAt(x + dx, z + dz);
+      if (height > top) { top = height; bx = x + dx; bz = z + dz; }
+    }
+    const at = vec3(bx + 0.5, top + 1, bz + 0.5);
+    const id = this.world.get(bx, top, bz);
+    if (id === SAND) { this.world.set(bx, top, bz, GLASS); this.dirtySinceSave = true; }
+    else if (id === SPOREKEG) this.prime(bx, top, bz, 20);
+    else if (id === WAKE_IDOL) this.rouse(bx, top, bz, tick, false);
+    const player = this.player.position;
+    const gap = Math.hypot(player.x - at.x, player.y - at.y, player.z - at.z);
+    if (this.phase === "playing" && this.mode === "survival" && gap < STRIKE_REACH) this.hurt(STRIKE_HARM, "lightning");
+    for (const mob of this.mobs) if (mob.deadTicks === 0 && Math.hypot(mob.position.x - at.x, mob.position.y - at.y, mob.position.z - at.z) < STRIKE_REACH) damageMob(mob, STRIKE_HARM, at.x, at.z, 0.6);
+    this.renderer?.emitDebris(at, 0xdfe8ff, 30, tick);
+    this.emit("lightning", `${bx},${top + 1},${bz}`, Math.round(gap));
+    return true;
+  }
+
+  private stepWeather(tick: number): void {
     if (this.weatherTimer <= 0) this.weatherTimer = this.weatherSpell(this.weatherKind, this.weatherIndex);
     this.weatherTimer -= 1;
     if (this.weatherTimer <= 0) this.setWeather(this.weatherKind === "rain" ? "clear" : "rain", false);
     // Showers roll in and out over about ten seconds.
     const target = this.weatherKind === "rain" ? 1 : 0;
     this.rain = Math.max(0, Math.min(1, this.rain + Math.sign(target - this.rain) * (1 / 600)));
+    // A storm at its height throws a bolt now and then, somewhere between close and far.
+    if (this.rain > 0.8 && this.phase === "playing" && this.storming() && this.mobRng(tick, 9100) < 1 / STRIKE_MEAN_TICKS) {
+      const angle = this.mobRng(tick, 9101) * Math.PI * 2;
+      const radius = STRIKE_NEAR + this.mobRng(tick, 9102) * (STRIKE_FAR - STRIKE_NEAR);
+      this.strike(Math.floor(this.player.position.x + Math.cos(angle) * radius), Math.floor(this.player.position.z + Math.sin(angle) * radius), tick);
+    }
   }
 
   /** True where falling rain reaches a column's surface: open sky above and not a frozen or arid biome. */
@@ -2389,8 +2441,8 @@ class Game implements CraftlandsGame {
     const x = Math.floor(eye.x); const y = Math.floor(eye.y); const z = Math.floor(eye.z);
     const biome = this.world.biomeAt(x, z);
     // No rain falls in the Gloam.
-    if (biome === BIOME.gloam) return Object.freeze({ kind: "clear" as const, rain: 0, exposed: this.world.skyLight(x, y, z) >= 12, snowing: false, dry: true });
-    return Object.freeze({ kind: this.weatherKind, rain: this.rain, exposed: this.world.skyLight(x, y, z) >= 12, snowing: biome === BIOME.snowy, dry: biome === BIOME.desert });
+    if (biome === BIOME.gloam) return Object.freeze({ kind: "clear" as const, rain: 0, exposed: this.world.skyLight(x, y, z) >= 12, snowing: false, dry: true, storm: false });
+    return Object.freeze({ kind: this.weatherKind, rain: this.rain, exposed: this.world.skyLight(x, y, z) >= 12, snowing: biome === BIOME.snowy, dry: biome === BIOME.desert, storm: this.storming() });
   }
 
   private day(): number { return Math.floor(this.playTicks / DAY_TICKS) + 1; }
@@ -3168,9 +3220,9 @@ class Game implements CraftlandsGame {
   }
 
   /** Feeds amber to a wake idol: the idol cracks apart and a stonewake stands where it was. */
-  private rouse(x: number, y: number, z: number, tick: number): void {
+  private rouse(x: number, y: number, z: number, tick: number, fed = true): void {
     if (this.world.get(x, y, z) !== WAKE_IDOL) return;
-    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    if (fed && this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
     this.world.set(x, y, z, AIR);
     const mob = createMob(this.nextEntityId++, "stonewake", vec3(x + 0.5, y, z + 0.5));
     mob.kept = true;
@@ -4228,11 +4280,20 @@ class Game implements CraftlandsGame {
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
       case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.mounted = null; this.aboard = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
       case "weather": {
-        const kind = args[0] === "rain" ? "rain" : args[0] === "clear" ? "clear" : null;
-        if (kind === null) { this.chat("Usage: /weather <clear|rain>"); break; }
-        this.setWeather(kind, true);
+        const kind = args[0] === "rain" || args[0] === "storm" ? "rain" : args[0] === "clear" ? "clear" : null;
+        if (kind === null) { this.chat("Usage: /weather <clear|rain|storm>"); break; }
+        this.setWeather(kind, true, kind === "rain" ? args[0] === "storm" : null);
         // Typed weather arrives at once, which also keeps tests and screenshots short.
         this.rain = kind === "rain" ? 1 : 0;
+        break;
+      }
+      case "strike": {
+        // A bolt on a named column, or four blocks ahead.
+        const look = this.viewDirection();
+        const x = args[0] === undefined ? Math.floor(this.player.position.x + look.x * 4) : Math.floor(Number(args[0]));
+        const z = args[1] === undefined ? Math.floor(this.player.position.z + look.z * 4) : Math.floor(Number(args[1]));
+        if (!Number.isFinite(x) || !Number.isFinite(z)) { this.chat("Usage: /strike [x z]"); break; }
+        if (!this.strike(x, z, this.tick)) this.chat("No bolt falls there");
         break;
       }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;

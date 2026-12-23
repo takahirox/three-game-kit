@@ -996,6 +996,13 @@ function wireSounds(target: CraftlandsGame): void {
       case "wake-roused": playSound("slam", 0.9, 0.7); playSound("mob.stonewake", 1, 0.8); break;
       case "wake-rears": playSound("mob.stonewake", 0.9, 1.25, mobAt(event.value)); break;
       case "squall-stoops": playSound("mob.squall", 1, 1.2, mobAt(event.value)); break;
+      case "lightning": {
+        // The crack of a near bolt comes with it; the thunder follows at the speed of sound, or a storybook version of it.
+        const far = event.value ?? 40;
+        if (far < 20) playSound("explode", 0.9 - far / 40, 1.7);
+        window.setTimeout(() => playSound("thunder", Math.max(0.15, 1 - far / 95), 0.8 + (far % 7) * 0.04), far * 28);
+        break;
+      }
       case "daystar-kindled": playSound("chime.glass", 0.9, 0.5); playSound("swell", 0.5, 1.4); break;
       case "daystar-swell": playSound("chime.glass", 0.7, 0.5 + (event.value ?? 0) / 100); break;
       case "daystar-cold": playSound("click", 0.4, 0.6); break;

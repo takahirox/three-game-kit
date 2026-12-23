@@ -138,6 +138,11 @@ const CLIPS: readonly ClipSpec[] = [
   tone("mob.pipwing", 0.3, 0.3, (t) => { const local = t % 0.15; return Math.sin(2 * Math.PI * (1500 + local * 3800) * local) * decay(local, 22) * attack(local, 0.004); }),
   tone("mob.peddler", 0.34, 0.3, (t) => { const second = t > 0.16; const local = second ? t - 0.16 : t; return (Math.sin(2 * Math.PI * (second ? 196 : 165) * t) + 0.4 * Math.sin(2 * Math.PI * (second ? 392 : 330) * t)) * attack(local, 0.02) * decay(local, 14) * 0.6; }),
   tone("mob.driftling", 0.7, 0.26, (t) => (Math.sin(2 * Math.PI * (620 + Math.sin(t * 2 * Math.PI * 4) * 40) * t) + 0.3 * Math.sin(2 * Math.PI * 1240 * t)) * attack(t, 0.12) * decay(t, 3.2) * 0.6),
+  // Thunder: a crack that falls away into a long uneven roll.
+  tone("thunder", 3.6, 0.55, (t, n) => {
+    const roll = Math.sin(2 * Math.PI * 41 * t + 3.2 * Math.sin(2 * Math.PI * 2.7 * t)) * 0.5 + Math.sin(2 * Math.PI * 63 * t + 2.1 * Math.sin(2 * Math.PI * 4.3 * t)) * 0.32 + Math.sin(2 * Math.PI * 97 * t + Math.sin(2 * Math.PI * 6.1 * t)) * 0.16;
+    return (roll * (0.55 + 0.45 * Math.sin(2 * Math.PI * 5.3 * t + 1)) * decay(t, 1.05) + n * (0.7 * decay(t, 14) + 0.12 * decay(t, 2.2))) * attack(t, 0.006);
+  }),
   // Daybreak: four glass bells climbing a fifth and an octave, the last left to ring.
   tone("daybreak", 4.6, 0.34, (t) => { let out = 0; const notes = [293.66, 440, 587.33, 880, 1174.66]; for (let index = 0; index < notes.length; index += 1) { const local = t - index * 0.42; if (local < 0) break; out += (Math.sin(2 * Math.PI * notes[index]! * local) + 0.22 * Math.sin(2 * Math.PI * notes[index]! * 3 * local) * decay(local, 5)) * decay(local, index === notes.length - 1 ? 0.9 : 1.6) * attack(local, 0.008) * 0.5; } return out; }),
   tone("mob.squall", 0.55, 0.36, (t, n) => (saw(t * (980 - t * 900)) * 0.45 + Math.sin(2 * Math.PI * (1500 - t * 1500) * t) * 0.35 + n * 0.2) * attack(t, 0.015) * decay(t, 4.5)),
