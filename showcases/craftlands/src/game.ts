@@ -28,9 +28,9 @@ import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./s
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
 import {
   AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, formatClock, xpForLevel,
-  type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot,
+  type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type WeatherKind,
 } from "./shared/state.js";
-import { BIOME_NAMES, CHUNK, HEIGHT, SEA_LEVEL } from "./shared/terrain.js";
+import { BIOME, BIOME_NAMES, CHUNK, HEIGHT, SEA_LEVEL } from "./shared/terrain.js";
 import { World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
 
@@ -187,6 +187,7 @@ type SaveShape = Readonly<{
   readonly unlocked?: SaveValue;
   readonly discovered?: SaveValue;
   readonly timeTicks: number;
+  readonly weather?: SaveValue;
   readonly playTicks: number;
   readonly selectedSlot: number;
   readonly mode: GameMode;
@@ -256,6 +257,11 @@ class Game implements CraftlandsGame {
   private debugOverlay = false;
   private hudHidden = false;
   private timeTicks = Math.round(START_TIME * DAY_TICKS);
+  /** Weather: spells of clear sky and rain whose lengths are rolled from the seed. `rain` eases between them. */
+  private weatherKind: WeatherKind = "clear";
+  private weatherTimer = 0;
+  private weatherIndex = 0;
+  private rain = 0;
   private playTicks = 0;
   private stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} as Record<string, number> };
   private chatLog: string[] = [];
@@ -395,6 +401,7 @@ class Game implements CraftlandsGame {
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
       timeTicks: this.timeTicks,
+      weather: { kind: this.weatherKind, timer: this.weatherTimer, index: this.weatherIndex },
       playTicks: this.playTicks,
       selectedSlot: this.selectedSlot,
       mode: this.mode,
@@ -445,6 +452,11 @@ class Game implements CraftlandsGame {
     this.discovered.clear();
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
     this.timeTicks = data.timeTicks;
+    const weather = (typeof data.weather === "object" && data.weather !== null && !Array.isArray(data.weather) ? data.weather : {}) as Record<string, unknown>;
+    this.weatherKind = weather["kind"] === "rain" ? "rain" : "clear";
+    this.weatherTimer = typeof weather["timer"] === "number" && Number.isFinite(weather["timer"]) ? Math.max(0, Math.floor(weather["timer"])) : 0;
+    this.weatherIndex = typeof weather["index"] === "number" && Number.isFinite(weather["index"]) ? Math.max(0, Math.floor(weather["index"])) : 0;
+    this.rain = this.weatherKind === "rain" ? 1 : 0;
     this.playTicks = data.playTicks;
     this.selectedSlot = Math.max(0, Math.min(8, Math.floor(data.selectedSlot)));
     this.mode = data.mode;
@@ -483,6 +495,7 @@ class Game implements CraftlandsGame {
     this.discovered.clear();
     this.toast = null;
     this.timeTicks = Math.round(START_TIME * DAY_TICKS);
+    this.weatherKind = "clear"; this.weatherTimer = 0; this.weatherIndex = 0; this.rain = 0;
     this.playTicks = 0;
     this.selectedSlot = 0;
     this.mode = "survival";
@@ -623,6 +636,7 @@ class Game implements CraftlandsGame {
     const player = this.player;
     this.playTicks += 1;
     this.timeTicks = (this.timeTicks + 1) % DAY_TICKS;
+    this.stepWeather();
     if (this.pressed.has("escape")) {
       if (this.screen !== "none") { this.closeScreen(); }
       else { this.held = NEUTRAL_HELD; this.transition("paused", "menu"); return; }
@@ -1027,6 +1041,35 @@ class Game implements CraftlandsGame {
     }
   }
 
+  /** Length in ticks of the weather spell with this index: long clear stretches, shorter showers. */
+  private weatherSpell(kind: WeatherKind, index: number): number {
+    const roll = hash3(index, 17, kind === "rain" ? 1 : 0, this.world.seed + 301);
+    return Math.round((kind === "rain" ? 0.18 + roll * 0.3 : (index === 0 ? 1.1 : 0.6) + roll * 1.2) * DAY_TICKS);
+  }
+
+  private setWeather(kind: WeatherKind, announce: boolean): void {
+    if (kind !== this.weatherKind) { this.weatherKind = kind; this.weatherIndex += 1; this.emit("weather", kind); }
+    this.weatherTimer = this.weatherSpell(kind, this.weatherIndex);
+    this.dirtySinceSave = true;
+    if (announce) this.chat(kind === "rain" ? "The sky clouds over" : "The sky clears");
+  }
+
+  private stepWeather(): void {
+    if (this.weatherTimer <= 0) this.weatherTimer = this.weatherSpell(this.weatherKind, this.weatherIndex);
+    this.weatherTimer -= 1;
+    if (this.weatherTimer <= 0) this.setWeather(this.weatherKind === "rain" ? "clear" : "rain", false);
+    // Showers roll in and out over about ten seconds.
+    const target = this.weatherKind === "rain" ? 1 : 0;
+    this.rain = Math.max(0, Math.min(1, this.rain + Math.sign(target - this.rain) * (1 / 600)));
+  }
+
+  /** True where falling rain reaches a column's surface: open sky above and not a frozen or arid biome. */
+  private rainsOn(x: number, y: number, z: number): boolean {
+    if (this.rain < 0.5) return false;
+    const biome = this.world.biomeAt(x, z);
+    return biome !== BIOME.desert && biome !== BIOME.snowy && this.world.skyLight(x, y + 1, z) >= 15;
+  }
+
   private trySleep(target: TargetSnapshot): void {
     const timeOfDay = this.timeTicks / DAY_TICKS;
     const night = timeOfDay > 0.72 || timeOfDay < 0.22;
@@ -1036,9 +1079,17 @@ class Game implements CraftlandsGame {
     const hostileNear = this.mobs.some((mob) => MOB_DEFINITIONS[mob.kind].hostile && mob.deadTicks === 0 && Math.hypot(mob.position.x - this.player.position.x, mob.position.z - this.player.position.z) < 8);
     if (hostileNear) { this.chat("You may not rest now; there are monsters nearby"); this.emit("bed", "monsters"); return; }
     this.timeTicks = Math.round(0.3 * DAY_TICKS);
+    if (this.weatherKind === "rain") { this.setWeather("clear", false); this.rain = 0; }
     this.mobs = this.mobs.filter((mob) => !MOB_DEFINITIONS[mob.kind].hostile);
     this.chat("You slept through the night");
     this.emit("slept", PLAYER_ID, this.day());
+  }
+
+  private weatherSnapshot(): CraftlandsSnapshot["weather"] {
+    const eye = this.eyePosition();
+    const x = Math.floor(eye.x); const y = Math.floor(eye.y); const z = Math.floor(eye.z);
+    const biome = this.world.biomeAt(x, z);
+    return Object.freeze({ kind: this.weatherKind, rain: this.rain, exposed: this.world.skyLight(x, y, z) >= 12, snowing: biome === BIOME.snowy, dry: biome === BIOME.desert });
   }
 
   private day(): number { return Math.floor(this.playTicks / DAY_TICKS) + 1; }
@@ -1417,7 +1468,7 @@ class Game implements CraftlandsGame {
     }
     if (id === DEWBERRY_BUSH) { if (roll < TUNING.bushGrowth) { this.world.set(x, y, z, DEWBERRY_BUSH_RIPE); this.dirtySinceSave = true; } return; }
     if (id === TILLED_SOIL || id === TILLED_SOIL_WET) {
-      let watered = false;
+      let watered = this.rainsOn(x, y, z);
       for (let dx = -4; dx <= 4 && !watered; dx += 1) for (let dz = -4; dz <= 4; dz += 1) if (this.world.get(x + dx, y, z + dz) === WATER) { watered = true; break; }
       const planted = this.world.definition(x, y + 1, z).shape === "crop";
       if (watered !== (id === TILLED_SOIL_WET)) { this.world.set(x, y, z, watered ? TILLED_SOIL_WET : TILLED_SOIL); this.dirtySinceSave = true; }
@@ -1681,10 +1732,18 @@ class Game implements CraftlandsGame {
       case "gamemode": { const mode = args[0] === "creative" || args[0] === "1" || args[0] === "c" ? "creative" : "survival"; this.setMode(mode); this.chat(`Set own game mode to ${mode}`); break; }
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
       case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
+      case "weather": {
+        const kind = args[0] === "rain" ? "rain" : args[0] === "clear" ? "clear" : null;
+        if (kind === null) { this.chat("Usage: /weather <clear|rain>"); break; }
+        this.setWeather(kind, true);
+        // Typed weather arrives at once, which also keeps tests and screenshots short.
+        this.rain = kind === "rain" ? 1 : 0;
+        break;
+      }
       case "seed": this.chat(`Seed: [${this.world.seed}]`); break;
       case "kill": this.hurt(1000, "command", 0); break;
       case "spawn": { const kind = args[0] as MobKind; if (MOB_DEFINITIONS[kind] === undefined) { this.chat("Usage: /spawn <mossback|snuffler|tuftram|pipwing|gloomkin|sporecap|thornback>"); break; } const d = this.viewDirection(); const p = this.player.position; const spot = vec3(Math.floor(p.x + d.x * 4) + 0.5, this.world.topSolid(Math.floor(p.x + d.x * 4), Math.floor(p.z + d.z * 4)) + 1, Math.floor(p.z + d.z * 4) + 0.5); this.mobs.push(createMob(this.nextEntityId++, kind, spot)); this.chat(`Summoned ${MOB_DEFINITIONS[kind].name}`); break; }
-      case "help": this.chat("/time set <day|night>, /gamemode <survival|creative>, /give <item> [n], /tp x y z, /spawn <mob>, /seed, /kill"); break;
+      case "help": this.chat("/time set <day|night>, /weather <clear|rain>, /gamemode <survival|creative>, /give <item> [n], /tp x y z, /spawn <mob>, /seed, /kill"); break;
       default: this.chat(`Unknown command: /${name}`);
     }
     if (this.screen === "chat") this.closeScreen();
@@ -1828,6 +1887,7 @@ class Game implements CraftlandsGame {
       debug: this.debugOverlay,
       hudHidden: this.hudHidden,
       timeOfDay: this.timeTicks / DAY_TICKS,
+      weather: this.weatherSnapshot(),
       daylight: this.daylight(),
       day: Math.floor(this.playTicks / DAY_TICKS) + 1,
       playTimeSeconds: this.playTicks * DT,

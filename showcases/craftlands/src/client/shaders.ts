@@ -236,6 +236,59 @@ void main() {
   gl_FragColor = vec4(color, body * opacity * (1.0 - far));
 }`;
 
+/**
+ * Rain and snow: a fixed pool of streaks whose positions repeat through space, so the shower stays put
+ * in the world while the eye walks through it. A small height map around the eye stops drops at roofs,
+ * crowns and cave ceilings, and says which columns snow or stay dry.
+ */
+export const PRECIPITATION_VERTEX = /* glsl */ `
+attribute vec3 seed;
+attribute vec2 corner;
+uniform vec3 eye;
+uniform float time;
+uniform float amount;
+uniform sampler2D heights;
+uniform vec2 heightOrigin;
+varying float vAlpha;
+varying float vSnow;
+varying vec2 vCorner;
+const vec3 SIZE = vec3(32.0, 24.0, 32.0);
+void main() {
+  vec3 cell = seed * SIZE;
+  vec2 xz = cell.xz + floor((eye.xz - cell.xz) / SIZE.xz + 0.5) * SIZE.xz;
+  vec4 info = texture2D(heights, (floor(xz) - heightOrigin + 0.5) / 64.0);
+  float snow = step(0.5, info.g);
+  float speed = mix(15.0 + seed.y * 6.0, 1.2 + seed.y * 0.9, snow);
+  float y = cell.y - time * speed;
+  y += floor((eye.y - y) / SIZE.y + 0.5) * SIZE.y;
+  vec3 p = vec3(xz.x, y, xz.y);
+  if (snow > 0.5) p.xz += vec2(sin(time * 1.3 + seed.x * 40.0), cos(time * 1.1 + seed.z * 40.0)) * 0.25;
+  vec3 toEye = eye - p;
+  float dist = length(toEye);
+  vec3 right = normalize(vec3(toEye.z, 0.0001, -toEye.x));
+  vec3 up = normalize(cross(toEye, right));
+  vec3 offset = snow > 0.5
+    ? (right * corner.x + up * (corner.y - 0.5)) * 0.085
+    : right * corner.x * 0.04 + vec3(0.07, 1.0, 0.03) * corner.y * (0.8 + seed.y * 0.5);
+  float alive = step(fract(seed.x * 37.0 + seed.z * 91.0), amount) * step(info.r * 255.0 + 1.0, y) * (1.0 - step(0.5, info.b));
+  vAlpha = alive * smoothstep(16.0, 10.0, dist) * smoothstep(0.4, 1.4, dist);
+  vSnow = snow;
+  vCorner = corner;
+  gl_Position = alive < 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(p + offset, 1.0);
+}`;
+
+export const PRECIPITATION_FRAGMENT = /* glsl */ `
+uniform float brightness;
+varying float vAlpha;
+varying float vSnow;
+varying vec2 vCorner;
+void main() {
+  float alpha = vAlpha * mix(0.62 * (1.0 - abs(vCorner.x) * 1.5) * (0.4 + 0.6 * vCorner.y), 0.92, vSnow);
+  if (alpha < 0.01) discard;
+  vec3 color = mix(vec3(0.72, 0.81, 0.95), vec3(0.95, 0.97, 1.0), vSnow) * brightness;
+  gl_FragColor = vec4(color, alpha);
+}`;
+
 /** Atlas-textured material for the held block, dropped items and other small props: tint × brightness, alpha-tested. */
 export const PROP_VERTEX = /* glsl */ `
 attribute vec3 color;

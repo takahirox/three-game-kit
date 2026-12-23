@@ -54,6 +54,13 @@ function tone(id: string, seconds: number, gain: number, sample: Sample): ClipSp
 }
 
 const CLIPS: readonly ClipSpec[] = [
+  // Rain bed: bright hiss over a softer patter, steady enough to loop.
+  ((): ClipSpec => {
+    const hiss = noiseSource(0.55, 9101);
+    const body = noiseSource(0.12, 9102);
+    const seconds = 4;
+    return { id: "ambient.rain", seconds, gain: 0.5, sample: (t, _noise, i) => (hiss(i) * 0.55 + body(i) * 1.6) * (0.82 + 0.18 * Math.sin((t / seconds) * Math.PI * 2 * 3)) };
+  })(),
   ...SOUND_FAMILIES.flatMap((family, index) => digFamily(family, 100 + index * 10)),
   tone("hurt", 0.32, 0.5, (t, n) => (saw(t * (230 - t * 200)) * 0.6 + n * 0.4) * decay(t, 9)),
   tone("death", 0.7, 0.5, (t, n) => (saw(t * (180 - t * 120)) * 0.6 + n * 0.5) * decay(t, 5)),

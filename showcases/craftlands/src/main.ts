@@ -95,7 +95,8 @@ function statusLine(snapshot: CraftlandsSnapshot): string {
   if (snapshot.phase === "title") return "Craftlands · choose New World, then click the world to look around";
   if (snapshot.phase === "dead") return "The wilds claimed you";
   const p = snapshot.player.position;
-  return `${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)} · ${snapshot.target?.blockName ?? "—"} · ${snapshot.biome} · day ${snapshot.day}`;
+  const sky = snapshot.weather.rain < 0.5 || snapshot.weather.dry ? "" : snapshot.weather.snowing ? " · snow" : " · rain";
+  return `${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)} · ${snapshot.target?.blockName ?? "—"} · ${snapshot.biome} · day ${snapshot.day}${sky}`;
 }
 
 // --- HUD adapter ----------------------------------------------------------------------
@@ -549,6 +550,20 @@ function startMusic(): void {
   musicVoice = outcome.ok ? outcome.value : null;
 }
 
+let rainVoice: { stop(): void; setVolume(volume: number): void; readonly stopped: boolean } | null = null;
+let rainLevel = 0;
+
+/** The rain bed follows the shower: full under open sky, muffled under a roof, hushed where it snows, silent in the dunes. */
+function updateRain(snapshot: CraftlandsSnapshot): void {
+  const weather = snapshot.weather;
+  const wanted = snapshot.phase !== "playing" || weather.dry ? 0 : weather.rain * (weather.snowing ? 0.12 : 1) * (weather.exposed ? 1 : 0.3) * (snapshot.player.eyeInWater ? 0.2 : 1);
+  rainLevel += (wanted - rainLevel) * 0.05;
+  if (rainLevel < 0.005) { if (rainVoice !== null) { rainVoice.stop(); rainVoice = null; } return; }
+  if (audio === null || !audioUnlocked || clipCount === 0) return;
+  if (rainVoice === null || rainVoice.stopped) { const outcome = audio.playEffect("ambient.rain", { loop: true, volume: 0 }); rainVoice = outcome.ok ? outcome.value : null; }
+  rainVoice?.setVolume(Math.max(0, Math.min(1, rainLevel * 0.55 * soundVolume)));
+}
+
 function unlockAudio(): void {
   if (audio === null || audioUnlocked) return;
   audioUnlocked = true;
@@ -739,6 +754,7 @@ function boot(): void {
     updateListener(snapshot);
     if (musicVoice !== null && musicVoice.stopped) startMusic();
     musicVoice?.setVolume(0.5 * soundVolume);
+    updateRain(snapshot);
     statusElement.textContent = statusLine(snapshot);
     raf = requestAnimationFrame(frame);
   };

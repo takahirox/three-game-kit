@@ -353,7 +353,7 @@ test("Craftlands homesteads: shaped blocks, doors, ladders and farming", async (
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands landmarks: discovery, caches and the next-goal card", async ({ page }) => {
+test("Craftlands landmarks and weather: discovery, caches, the next-goal card and showers", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -398,6 +398,17 @@ test("Craftlands landmarks: discovery, caches and the next-goal card", async ({ 
   expect(await page.evaluate(() => game().snapshot().screen)).toBe("none");
   const second = await open();
   expect(second.chest).toEqual(first.chest.slice(1));
+
+  // --- Weather: a shower greys the sky and fills the air; clearing empties it again ---
+  await page.evaluate(() => { game().press("inventory"); game().advance(0.1); });
+  expect(await page.evaluate(() => ({ weather: game().snapshot().weather.kind, rain: game().snapshot().weather.rain, drops: game().inspectRenderer()!.precipitation, overcast: game().inspectRenderer()!.overcast }))).toEqual({ weather: "clear", rain: 0, drops: 0, overcast: 0 });
+  const shower = await page.evaluate(() => { game().command("/weather rain"); game().advance(0.2); return { weather: game().snapshot().weather, renderer: game().inspectRenderer()!, events: game().events().map(({ kind, subject }) => `${kind}:${subject ?? ""}`) }; });
+  expect(shower.weather).toMatchObject({ kind: "rain", rain: 1, dry: false });
+  expect(shower.renderer).toMatchObject({ precipitation: 1, overcast: 1 });
+  expect(shower.events).toContain("weather:rain");
+  await expect(page.locator("#status")).toContainText(/rain|snow/);
+  const cleared = await page.evaluate(() => { game().command("/weather clear"); game().advance(0.2); return { rain: game().snapshot().weather.rain, drops: game().inspectRenderer()!.precipitation }; });
+  expect(cleared).toEqual({ rain: 0, drops: 0 });
   expect(pageErrors).toEqual([]);
 });
 

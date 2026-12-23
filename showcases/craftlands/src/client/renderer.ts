@@ -4,7 +4,7 @@ import { createParticleEmitter, type ParticleEmitter } from "@three-game-kit/cli
 import type { RenderingFeatureAdapter } from "@three-game-kit/client/rendering";
 import { AIR, TILE, blockByKey, type BlockDefinition } from "../shared/blocks.js";
 import { itemByKey } from "../shared/items.js";
-import { CHUNK, HEIGHT, chunkKey } from "../shared/terrain.js";
+import { BIOME, CHUNK, HEIGHT, chunkKey } from "../shared/terrain.js";
 import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
 import { TUNING } from "../shared/state.js";
 import type { Vec3, World } from "../shared/world.js";
@@ -12,7 +12,7 @@ import { ATLAS_SIZE, paintAtlas, tileUv } from "./atlas.js";
 import { meshChunk, type ChunkGeometry, hasModel, meshBlockModel } from "./mesher.js";
 import { boundsOf } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
-import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
+import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
 
 export interface CraftlandsRendererInspection {
@@ -26,6 +26,9 @@ export interface CraftlandsRendererInspection {
   readonly textures: number;
   readonly estimatedTextureBytes: number;
   readonly shadowMapSize: number;
+  /** Fraction of the rain / snow pool in the air, and how far the sky has greyed over. */
+  readonly precipitation: number;
+  readonly overcast: number;
   readonly shadows: boolean;
   readonly chunks: number;
   readonly chunkRebuilds: number;
@@ -77,6 +80,7 @@ const PALETTE = Object.freeze({
   sunHigh: new THREE.Color(0.66, 0.6, 0.46), sunLow: new THREE.Color(0.7, 0.42, 0.22), moon: new THREE.Color(0.12, 0.15, 0.25),
   glowDay: new THREE.Color(0.3, 0.28, 0.22), glowDusk: new THREE.Color(1.0, 0.46, 0.16), glowNight: new THREE.Color(0.06, 0.08, 0.14),
   cloudDay: new THREE.Color(0xffffff), cloudDusk: new THREE.Color(0xffc49a), cloudNight: new THREE.Color(0x2a3350),
+  stormDay: new THREE.Color(0xbfc7cf), stormNight: new THREE.Color(0x0c1017), stormCloudDay: new THREE.Color(0xb6bcc4), stormCloudShadeDay: new THREE.Color(0x959ca7), stormCloudNight: new THREE.Color(0x161b26),
   cloudShadeDay: new THREE.Color(0xb9c9e2), cloudShadeDusk: new THREE.Color(0x8a6a8e), cloudShadeNight: new THREE.Color(0x121a30),
   underwater: new THREE.Color(0x0e5a78), torch: new THREE.Color(1.08, 0.82, 0.52),
 });
@@ -105,6 +109,13 @@ class Renderer implements CraftlandsRenderer {
   private readonly skyDome: THREE.Mesh;
   private readonly skyMaterial: THREE.ShaderMaterial;
   private readonly clouds: THREE.Mesh;
+  private readonly precipitation: THREE.Mesh;
+  private readonly precipitationMaterial: THREE.ShaderMaterial;
+  private readonly heightMap: THREE.DataTexture;
+  private heightMapKey = "";
+  private heightMapAge = 0;
+  private overcast = 0;
+  private readonly storm = new THREE.Color();
   private readonly cloudMaterial: THREE.ShaderMaterial;
   private readonly sunPosition = new THREE.Vector3(0, 1, 0);
   private readonly highlight: THREE.LineSegments;
@@ -234,6 +245,43 @@ class Renderer implements CraftlandsRenderer {
     this.clouds.frustumCulled = false;
     this.clouds.renderOrder = 5;
     this.scene.add(this.clouds);
+
+    // Rain and snow: a pool of streaks plus a 64 × 64 height map around the eye that stops them at roofs.
+    const DROPS = 3600;
+    const seeds = new Float32Array(DROPS * 4 * 3);
+    const corners = new Float32Array(DROPS * 4 * 2);
+    const dropIndex = new Uint16Array(DROPS * 6);
+    let dropState = 0x9e3779b9;
+    const dropRandom = (): number => { dropState = (Math.imul(dropState ^ (dropState >>> 15), 0x2c1b3c6d) + 0x297a2d39) >>> 0; return dropState / 4294967296; };
+    for (let drop = 0; drop < DROPS; drop += 1) {
+      const sx = dropRandom(); const sy = dropRandom(); const sz = dropRandom();
+      for (let corner = 0; corner < 4; corner += 1) {
+        seeds.set([sx, sy, sz], (drop * 4 + corner) * 3);
+        corners.set([corner === 0 || corner === 3 ? -0.5 : 0.5, corner < 2 ? 0 : 1], (drop * 4 + corner) * 2);
+      }
+      dropIndex.set([drop * 4, drop * 4 + 1, drop * 4 + 2, drop * 4, drop * 4 + 2, drop * 4 + 3], drop * 6);
+    }
+    const dropGeometry = this.geo(new THREE.BufferGeometry());
+    dropGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(DROPS * 4 * 3), 3));
+    dropGeometry.setAttribute("seed", new THREE.BufferAttribute(seeds, 3));
+    dropGeometry.setAttribute("corner", new THREE.BufferAttribute(corners, 2));
+    dropGeometry.setIndex(new THREE.BufferAttribute(dropIndex, 1));
+    this.heightMap = new THREE.DataTexture(new Uint8Array(64 * 64 * 4), 64, 64, THREE.RGBAFormat, THREE.UnsignedByteType);
+    this.heightMap.magFilter = THREE.NearestFilter;
+    this.heightMap.minFilter = THREE.NearestFilter;
+    this.precipitationMaterial = this.mat(new THREE.ShaderMaterial({
+      vertexShader: PRECIPITATION_VERTEX,
+      fragmentShader: PRECIPITATION_FRAGMENT,
+      uniforms: { time: this.lightUniforms.time, eye: { value: new THREE.Vector3() }, amount: { value: 0 }, brightness: { value: 1 }, heights: { value: this.heightMap }, heightOrigin: { value: new THREE.Vector2() } },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }));
+    this.precipitation = new THREE.Mesh(dropGeometry, this.precipitationMaterial);
+    this.precipitation.frustumCulled = false;
+    this.precipitation.renderOrder = 8;
+    this.precipitation.visible = false;
+    this.scene.add(this.precipitation);
 
     this.highlight = new THREE.LineSegments(this.geo(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004))), this.mat(new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4 })));
     this.highlight.visible = false;
@@ -611,6 +659,36 @@ class Renderer implements CraftlandsRenderer {
    * Draws terrain and creatures into the sun's (or moon's) depth map from an orthographic camera that follows
    * the eye. The camera moves in whole shadow texels so edges do not crawl as the player walks.
    */
+  /** Keeps the shower centred on the eye and its height map current. */
+  private updatePrecipitation(rain: number, underwater: boolean): void {
+    const visible = rain > 0.01 && !underwater && this.world !== null;
+    this.precipitation.visible = visible;
+    if (!visible || this.world === null) return;
+    const eye = this.eye;
+    const uniforms = this.precipitationMaterial.uniforms;
+    (uniforms["eye"]!.value as THREE.Vector3).set(eye.x, eye.y, eye.z);
+    uniforms["amount"]!.value = rain;
+    uniforms["brightness"]!.value = 0.4 + 0.6 * this.daylight;
+    const x0 = Math.floor(eye.x) - 32;
+    const z0 = Math.floor(eye.z) - 32;
+    const key = `${x0},${z0}`;
+    this.heightMapAge += 1;
+    if (key === this.heightMapKey && this.heightMapAge < 30) return;
+    this.heightMapKey = key;
+    this.heightMapAge = 0;
+    const data = this.heightMap.image.data as Uint8Array;
+    for (let z = 0; z < 64; z += 1) for (let x = 0; x < 64; x += 1) {
+      const biome = this.world.biomeAt(x0 + x, z0 + z);
+      const offset = (z * 64 + x) * 4;
+      data[offset] = Math.max(0, Math.min(255, this.world.heightAt(x0 + x, z0 + z)));
+      data[offset + 1] = biome === BIOME.snowy ? 255 : 0;
+      data[offset + 2] = biome === BIOME.desert ? 255 : 0;
+      data[offset + 3] = 255;
+    }
+    this.heightMap.needsUpdate = true;
+    (uniforms["heightOrigin"]!.value as THREE.Vector2).set(x0, z0);
+  }
+
   private renderShadows(): void {
     const uniforms = this.shadowUniforms;
     const direction = this.skyUniforms.sunDir.value;
@@ -692,8 +770,21 @@ class Renderer implements CraftlandsRenderer {
       this.shadowFade = smoothstep(0.04, 0.2, Math.abs(sunHeight)) * (sunHeight >= 0 ? 1 : 0.6);
       light.ambientColor.value.copy(PALETTE.ambientNight).lerp(PALETTE.ambientDay, day);
       light.ambientColor.value.r += dusk * day * 0.06;
-      light.fogNear.value = underwater ? 1 : this.renderDistance * CHUNK * 0.62;
-      light.fogFar.value = underwater ? 18 : this.renderDistance * CHUNK * 1.0;
+      // A shower greys the sky, hides the sun and pulls the fog in; over the dunes it only clouds over.
+      const overcast = snapshot.weather.rain * (snapshot.weather.dry ? 0.4 : 1);
+      this.overcast = overcast;
+      if (overcast > 0) {
+        const storm = this.storm.copy(PALETTE.stormNight).lerp(PALETTE.stormDay, day);
+        sky.zenithColor.value.lerp(storm, overcast * 0.9);
+        sky.horizonColor.value.lerp(storm, overcast * 0.8);
+        sky.glowColor.value.lerp(storm, overcast * 0.9);
+        // Overcast light is flat: hardly any sun, a little more sky.
+        light.sunColor.value.multiplyScalar(1 - 0.85 * overcast);
+        light.ambientColor.value.multiplyScalar(1 + 0.3 * overcast);
+        this.shadowFade *= 1 - overcast;
+      }
+      light.fogNear.value = underwater ? 1 : this.renderDistance * CHUNK * (0.62 - 0.4 * overcast);
+      light.fogFar.value = underwater ? 18 : this.renderDistance * CHUNK * (1.0 - 0.2 * overcast);
       light.fogDarken.value = caveDark;
       light.time.value = snapshot.time % 1000;
       // Scalar daylight for props and creatures: the luminance a sky-lit upward face receives.
@@ -701,7 +792,8 @@ class Renderer implements CraftlandsRenderer {
 
       (this.skyMaterial.uniforms["moonDir"]!.value as THREE.Vector3).copy(this.sunPosition).negate();
       (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).setRGB(1, 0.72 + 0.25 * smoothstep(0, 0.4, sunHeight), 0.42 + 0.43 * smoothstep(0, 0.4, sunHeight));
-      this.starOpacity = (1 - day) * 0.95;
+      (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).lerp(sky.zenithColor.value, overcast);
+      this.starOpacity = (1 - day) * 0.95 * (1 - overcast);
       this.skyMaterial.uniforms["starOpacity"]!.value = underwater ? 0 : this.starOpacity;
       this.skyMaterial.uniforms["skyDarken"]!.value = caveDark;
       (this.scene.background as THREE.Color).copy(sky.horizonColor.value).multiplyScalar(caveDark);
@@ -711,6 +803,12 @@ class Renderer implements CraftlandsRenderer {
       this.clouds.position.set(eye.x, CLOUD_HEIGHT, eye.z);
       (this.cloudMaterial.uniforms["cloudLight"]!.value as THREE.Color).copy(PALETTE.cloudNight).lerp(PALETTE.cloudDay, day).lerp(PALETTE.cloudDusk, dusk * day * 0.8);
       (this.cloudMaterial.uniforms["cloudShade"]!.value as THREE.Color).copy(PALETTE.cloudShadeNight).lerp(PALETTE.cloudShadeDay, day).lerp(PALETTE.cloudShadeDusk, dusk * day * 0.7);
+      if (overcast > 0) {
+        (this.cloudMaterial.uniforms["cloudLight"]!.value as THREE.Color).lerp(this.storm.copy(PALETTE.stormCloudNight).lerp(PALETTE.stormCloudDay, day), overcast);
+        (this.cloudMaterial.uniforms["cloudShade"]!.value as THREE.Color).lerp(this.storm.copy(PALETTE.stormCloudNight).lerp(PALETTE.stormCloudShadeDay, day), overcast);
+      }
+      this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast;
+      this.updatePrecipitation(snapshot.weather.rain, underwater);
       const speed = Math.hypot(snapshot.player.velocity.x, snapshot.player.velocity.z);
       const targetFov = this.baseFov + (snapshot.player.sprinting ? this.baseFov * 0.14 : 0) + (snapshot.player.flying ? 6 : 0) + (underwater ? -6 : 0);
       this.fov = this.testMode ? targetFov : this.fov + (targetFov - this.fov) * 0.15;
@@ -819,6 +917,8 @@ class Renderer implements CraftlandsRenderer {
       textures: this.renderer.info.memory.textures,
       estimatedTextureBytes: ATLAS_SIZE * ATLAS_SIZE * 4,
       shadowMapSize: SHADOW_SIZE,
+      precipitation: this.precipitation.visible ? Number(this.precipitationMaterial.uniforms["amount"]!.value) : 0,
+      overcast: this.overcast,
       shadows: this.shadowsEnabled,
       chunks: this.chunks.size,
       chunkRebuilds: this.chunkRebuilds,
@@ -854,6 +954,7 @@ class Renderer implements CraftlandsRenderer {
     this.mobs.dispose();
     this.shadowTarget.depthTexture?.dispose();
     this.shadowTarget.dispose();
+    this.heightMap.dispose();
     for (const geometry of new Set(this.geometries)) geometry.dispose();
     for (const material of new Set(this.materials)) material.dispose();
     this.atlas.dispose();
