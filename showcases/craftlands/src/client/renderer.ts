@@ -2,8 +2,9 @@
 import * as THREE from "three";
 import { createParticleEmitter, type ParticleEmitter } from "@three-game-kit/client/particles";
 import { createSkeins, type Skeins } from "./skeins.js";
+import { createHummers, type Hummers, type SkepHome } from "./hummers.js";
 import type { RenderingFeatureAdapter } from "@three-game-kit/client/rendering";
-import { AIR, GRASS, SNOW_LAYER, TILE, blockById, blockByKey, type BlockDefinition } from "../shared/blocks.js";
+import { SKEP, SKEP_FULL, AIR, GRASS, SNOW_LAYER, TILE, blockById, blockByKey, type BlockDefinition } from "../shared/blocks.js";
 import { armorOf, itemByKey } from "../shared/items.js";
 import { BIOME, CHUNK, HEIGHT, chunkKey } from "../shared/terrain.js";
 import type { CraftlandsEvent, CraftlandsSnapshot } from "../shared/state.js";
@@ -71,6 +72,8 @@ export interface CraftlandsRendererInspection {
   readonly smoking: number;
   /** Glowing sparks let go since the renderer was made (skyflare trails and bursts). */
   readonly sparks: number;
+  /** The hummers about the skeps near the eye: skeps in the drawn set, hummers round them, how plainly they show (0 when indoors), and the nearest skep. */
+  readonly hummers: Readonly<{ readonly skeps: number; readonly count: number; readonly strength: number; readonly nearest: Vec3 | null }>;
   /** Breaths the wayfarer has let go under water since the renderer was made (each a few bubbles, outside test mode). */
   readonly breaths: number;
   /** How strongly the last skyflare burst still lights the land, 1 as it opens to 0. */
@@ -204,6 +207,8 @@ const SMOKE_EVERY = 0.16;
 const SHED_EVERY = 0.3;
 const SHED_TRIES = 3;
 const SHED_REACH = 14;
+/** How far off (in x or z) a skep's hummers are still drawn. */
+const HUMMER_REACH = 40;
 /** How often a wayfarer under water lets a breath go (seconds), and how fast a bubble rises once it is up to speed (blocks a second). */
 const BREATH_EVERY = 1.6;
 const BUBBLE_RISE = 1.2;
@@ -234,7 +239,7 @@ function puffTexture(): THREE.DataTexture {
   texture.needsUpdate = true;
   return texture;
 }
-interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly fires: readonly Fire[]; readonly wet: number; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
+interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly fires: readonly Fire[]; readonly skeps: readonly SkepHome[]; readonly wet: number; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
 
 /** A small light's glow: how high in its cell it sits, how wide the glow reaches (blocks), its colour, how strong, and how much it wavers. */
 interface HaloSpec { readonly lift: number; readonly reach: number; readonly tint: readonly [number, number, number]; readonly power: number; readonly flicker: number; }
@@ -306,6 +311,10 @@ class Renderer implements CraftlandsRenderer {
   private carriedLight = 0;
   private cloudShadows = false;
   private skeins: Skeins | null = null;
+  private hummers: Hummers | null = null;
+  private hummersDirty = true;
+  private hummersAt = { x: Number.NaN, z: Number.NaN };
+  private nearestSkep: Vec3 | null = null;
   private smoking = 0;
   private guard = 0;
   private readonly guardPose = new THREE.Vector3(0.16, -0.5, -0.95);
@@ -872,6 +881,9 @@ class Renderer implements CraftlandsRenderer {
     this.farStale.clear();
     this.skeins?.dispose();
     this.skeins = createSkeins(this.scene, this.lightUniforms.time, world.seed);
+    this.hummers?.dispose();
+    this.hummers = createHummers(this.scene, this.lightUniforms.time);
+    this.hummersDirty = true;
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
       // A changed chunk going out of reach leaves its skyline to the long view.
@@ -995,6 +1007,7 @@ class Renderer implements CraftlandsRenderer {
 
   private dropChunk(entry: ChunkEntry): void {
     this.coverDirty = true;
+    if (entry.skeps.length > 0) this.hummersDirty = true;
     this.scene.remove(entry.opaque, entry.cutout, entry.water);
     if (entry.halos !== null) { this.scene.remove(entry.halos); entry.halos.geometry.dispose(); }
     entry.opaque.geometry.dispose();
@@ -1035,6 +1048,7 @@ class Renderer implements CraftlandsRenderer {
     this.scene.add(opaque, cutout, water);
     const torches: Vec3[] = [];
     const fires: Fire[] = [];
+    const skeps: SkepHome[] = [];
     const torchId = blockByKey("torch")!.id;
     const cookfireId = blockByKey("cookfire")!.id;
     const furnaceId = blockByKey("furnace_lit")!.id;
@@ -1044,6 +1058,7 @@ class Renderer implements CraftlandsRenderer {
     for (let index = 0; index < blocks.length; index += 1) {
       const id = blocks[index]!;
       const spec = HALO_BY_ID[id];
+      if (id === SKEP || id === SKEP_FULL) skeps.push({ x: cx * CHUNK + index % CHUNK + 0.5, y: Math.floor(index / (CHUNK * CHUNK)) + 0.8, z: cz * CHUNK + Math.floor(index / CHUNK) % CHUNK + 0.5, full: id === SKEP_FULL });
       if (spec === undefined && id !== furnaceId) continue;
       const lx = index % CHUNK; const lz = Math.floor(index / CHUNK) % CHUNK; const y = Math.floor(index / (CHUNK * CHUNK));
       // A furnace at work smokes from its top, if nothing is set on it.
@@ -1087,7 +1102,8 @@ class Renderer implements CraftlandsRenderer {
       halos.renderOrder = 11;
       this.scene.add(halos);
     }
-    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, fires, halos, haloCount, wet });
+    if (skeps.length > 0) this.hummersDirty = true;
+    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, fires, skeps, halos, haloCount, wet });
     this.coverDirty = true;
     this.chunkRebuilds += 1;
   }
@@ -1924,6 +1940,18 @@ class Renderer implements CraftlandsRenderer {
       this.haloMaterial.uniforms["strength"]!.value = underwater ? 0.6 : 1;
       // Birds wheel overhead by day while the weather holds; they are down before dark and stay down in the rain.
       this.skeins?.update(eye.x, eye.z, gloam || underwater ? 0 : smoothstep(0.35, 0.8, day) * (1 - smoothstep(0.1, 0.5, snapshot.weather.rain)), this.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360)), 0.5 + 0.5 * day);
+      // Hummers keep to their skeps: the nearest few are drawn, out by day in the dry and indoors otherwise.
+      if (this.hummers !== null) {
+        if (this.hummersDirty || Math.abs(eye.x - this.hummersAt.x) > 6 || Math.abs(eye.z - this.hummersAt.z) > 6) {
+          this.hummersDirty = false; this.hummersAt = { x: eye.x, z: eye.z };
+          const homes: SkepHome[] = [];
+          for (const entry of this.chunks.values()) for (const skep of entry.skeps) if (Math.abs(skep.x - eye.x) < HUMMER_REACH && Math.abs(skep.z - eye.z) < HUMMER_REACH) homes.push(skep);
+          homes.sort((a, b) => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z));
+          this.hummers.set(homes);
+          this.nearestSkep = homes.length > 0 ? { x: homes[0]!.x, y: homes[0]!.y, z: homes[0]!.z } : null;
+        }
+        this.hummers.update(snapshot.hummersOut && !underwater ? 1 : 0, this.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360)), Math.min(1, 0.35 + 0.75 * day));
+      }
       this.motes.visible = (gloam || this.fireflies > 0.02) && !underwater;
       if (this.motes.visible) {
         this.moteMaterial.uniforms["rise"]!.value = gloam ? 1 : 0.12;
@@ -2136,6 +2164,7 @@ class Renderer implements CraftlandsRenderer {
       smoking: this.smoking,
       sparks: this.sparksEmitted,
       breaths: this.breaths,
+      hummers: Object.freeze({ skeps: this.hummers?.skeps ?? 0, count: this.hummers?.count ?? 0, strength: this.hummers?.strength ?? 0, nearest: this.nearestSkep }),
       burstGlow: this.burstGlow,
       skeins: Object.freeze({ flocks: this.skeins?.flocks ?? 0, birds: this.skeins?.birds ?? 0, strength: this.skeins?.strength ?? 0 }),
       wetFaces: [...this.chunks.values()].reduce((sum, entry) => sum + entry.wet, 0),
@@ -2176,6 +2205,8 @@ class Renderer implements CraftlandsRenderer {
     this.far = null;
     this.skeins?.dispose();
     this.skeins = null;
+    this.hummers?.dispose();
+    this.hummers = null;
     this.coverTexture.dispose();
     this.puff.dispose();
     this.speck.dispose();

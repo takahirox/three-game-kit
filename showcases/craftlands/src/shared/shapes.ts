@@ -129,6 +129,8 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
     case "hatch": return freeze([definition.open ? edgePanel(definition.facing, 3 * P) : definition.upper ? [0, 13 * P, 0, 1, 1, 1] : [0, 0, 0, 1, 3 * P, 1]]);
     case "pane": return freeze(paneBoxes(mask));
     case "bush": return freeze([[2 * P, 0, 2 * P, 14 * P, 12 * P, 14 * P]]);
+    // A skep: three courses of coiled straw, each narrower than the one under it.
+    case "skep": return purpose === "render" ? freeze([[2 * P, 0, 2 * P, 14 * P, 6 * P, 14 * P], [3 * P, 6 * P, 3 * P, 13 * P, 10 * P, 13 * P], [5 * P, 10 * P, 5 * P, 11 * P, 13 * P, 11 * P]]) : freeze([[2 * P, 0, 2 * P, 14 * P, 13 * P, 14 * P]]);
     case "lantern": return purpose === "render" ? freeze([[5 * P, 0, 5 * P, 11 * P, 8 * P, 11 * P], [7 * P, 8 * P, 7 * P, 9 * P, 10 * P, 9 * P]]) : freeze([[5 * P, 0, 5 * P, 11 * P, 10 * P, 11 * P]]);
     case "crop": return freeze([[0, 0, 0, 1, (4 + definition.stage * 3) * P, 1]]);
     case "cross": return freeze([[0.15, 0, 0.15, 0.85, 0.85, 0.85]]);

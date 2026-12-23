@@ -10,7 +10,7 @@ export const ITEM_TILE = Object.freeze({
   glowpear: 314, driftSilk: 318, driftwing: 319, ribbonCrisp: 326, jar: 334,
   hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268, trundle: 297,
   /** Skyflares: eight tiles from here, in the order of `DYES`. */
-  skyflare: 340, buckler: 348,
+  skyflare: 340, buckler: 348, comb: 352, sweetloaf: 353,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -180,6 +180,8 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   food("ribbon_crisp", "Ribbon Crisp", ITEM_TILE.ribbonCrisp, 0x4f8a5a, 2, 2.4),
   food("ember_stew", "Ember Stew", ITEM_TILE.emberStew, 0xd9822e, 7, 8.4),
   food("berry_tart", "Berry Tart", ITEM_TILE.berryTart, 0xb85a8a, 8, 9.6),
+  food("comb", "Comb", ITEM_TILE.comb, 0xe8a92c, 3, 3.6),
+  food("sweetloaf", "Sweetloaf", ITEM_TILE.sweetloaf, 0xd9973a, 9, 12),
   food("apple", "Apple", ITEM_TILE.apple, 0xe23b2f, 4, 2.4),
   food("bread", "Bread", ITEM_TILE.bread, 0xc48d3f, 5, 6),
   food("raw_shank", "Raw Shank", ITEM_TILE.rawShank, 0xf0a0a0, 3, 1.8),

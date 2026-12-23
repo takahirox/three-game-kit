@@ -141,6 +141,9 @@ export const RIBBONWEED = 246;
 export const PEAT = 247;
 export const FLOATLEAF = 248;
 export const GLOWJAR = 249;
+/** A skep: a straw hive. Empty of comb, and brimming with it. */
+export const SKEP = 250;
+export const SKEP_FULL = 251;
 /** Chutes: five ids — one that empties straight down, then one for each side it can empty out of. */
 export const CHUTE = 229;
 /** Which way a chute empties, as a step to the next cell; null for anything else. */
@@ -184,7 +187,7 @@ export const TILE = Object.freeze({
   relay: 277, contrary: 285,
   // Track is drawn running north and south, and its bend joining north to east; the mesher turns them to suit.
   trackStraight: 293, trackBend: 294, driveTrack: 295, driveTrackLit: 296, shelfIcon: 298, chuteTop: 299, chuteSide: 300,
-  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324, ribbonweed: 325, peat: 330, floatleaf: 331, glowjarSide: 332, glowjarTop: 333, ribbonweedTip: 339,
+  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324, ribbonweed: 325, peat: 330, floatleaf: 331, glowjarSide: 332, glowjarTop: 333, ribbonweedTip: 339, skepSide: 349, skepTop: 350, skepFullSide: 351,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -192,7 +195,7 @@ export const TILE = Object.freeze({
 });
 
 export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe" | "bow" | "rod" | "shears" | "armor" | "buckler" | "none";
-export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "sign" | "gate" | "hatch" | "pane" | "fire" | "arm" | "track" | "shelf" | "chute";
+export type BlockShape = "cube" | "cross" | "torch" | "liquid" | "slab" | "stairs" | "door" | "fence" | "ladder" | "crop" | "bush" | "lantern" | "skep" | "sign" | "gate" | "hatch" | "pane" | "fire" | "arm" | "track" | "shelf" | "chute";
 /** 0 north (−z), 1 east (+x), 2 south (+z), 3 west (−x). */
 export type Facing = 0 | 1 | 2 | 3;
 export const FACING_OFFSET: readonly (readonly [number, number])[] = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
@@ -483,6 +486,9 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   ...[1, 2, 3].map((level) => block(LAVA_FLOW + level - 1, `lava_flow_${level}`, "Lava", { solid: false, opaque: false, liquid: true, shape: "liquid", hardness: Infinity, drop: null, light: 15, lightFilter: 0, top: TILE.lava, color: 0xd96a1c, replaceable: true, sound: "none", item: "lava", fluid: "lava", level })),
   // A glowjar: fireflies of the Reedmire kept under a lid. It asks for no fuel and gives a steady, gentler light than a lantern.
   block(GLOWJAR, "glowjar", "Glowjar", { opaque: false, shape: "lantern", lightFilter: 0, light: 13, hardness: 0.2, top: TILE.glowjarTop, side: TILE.glowjarSide, color: 0xe9e27a, sound: "glass" }),
+  // A skep: coiled straw that hummers move into where flowers are near, and fill with comb.
+  block(SKEP, "skep", "Skep", { opaque: false, shape: "skep", lightFilter: 0, hardness: 0.4, top: TILE.skepTop, side: TILE.skepSide, color: 0xd9b25a, sound: "grass" }),
+  block(SKEP_FULL, "skep_full", "Skep", { opaque: false, shape: "skep", lightFilter: 0, hardness: 0.4, top: TILE.skepTop, side: TILE.skepFullSide, color: 0xd9b25a, sound: "grass", item: "skep" }),
   block(LANTERN, "lantern", "Lantern", { opaque: false, shape: "lantern", lightFilter: 0, light: 15, hardness: 0.5, top: TILE.lanternTop, side: TILE.lanternSide, color: 0xf2b84a, sound: "glass" }),
   block(CHEST, "chest", "Chest", { opaque: false, hardness: 2.5, tool: "axe", top: TILE.chestTop, side: TILE.chestSide, bottom: TILE.chestTop, front: TILE.chestFront, color: 0x9a6e34, sound: "wood" }),
 ];

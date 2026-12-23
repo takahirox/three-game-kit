@@ -5975,3 +5975,104 @@ test("Craftlands buckler: boards round an iron boss; held up it slows its holder
   expect(met.down).toBe(false);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands skeps: straw hives fill with comb where flowers are in reach; shears cut it; hummers sting unless smoke or nightfall has quieted them", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  const made = await page.evaluate(async () => {
+    const { RECIPES } = await import("/showcases/craftlands/src/shared/recipes.ts");
+    const { itemByKey } = await import("/showcases/craftlands/src/shared/items.ts");
+    const { blockByKey } = await import("/showcases/craftlands/src/shared/blocks.ts");
+    const count = (key: string): number => RECIPES.filter((entry: { result: { key: string } }) => entry.result.key === key).length;
+    return { skep: count("skep"), sweetloaf: count("sweetloaf"), comb: itemByKey("comb")?.food?.hunger, loaf: itemByKey("sweetloaf")?.food?.hunger, shape: blockByKey("skep")?.shape, fullGives: blockByKey("skep_full")?.item };
+  });
+  expect(made).toEqual({ skep: 1, sweetloaf: 1, comb: 3, loaf: 9, shape: "skep", fullGives: "skep" });
+
+  // A yard of skeps on the basin floor: one row with flowers round it, one row far from any.
+  await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/peace on"); game().command("/weather clear"); game().command("/time set noon"); game().advance(0.3);
+    for (let x = 34; x <= 46; x += 2) { game().command(`/setblock ${x} 66 -174 skep`); game().command(`/setblock ${x} 66 -173 poppy`); game().command(`/setblock ${x} 66 -175 dandelion`); game().command(`/setblock ${x + 1} 66 -174 poppy`); }
+    for (let x = 34; x <= 46; x += 2) game().command(`/setblock ${x} 66 -160 skep`);
+    game().advance(0.2);
+  });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  await page.evaluate(() => { game().advance(0.1); });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  const yard = await page.evaluate(() => ({ hummers: game().inspectRenderer()!.hummers, out: game().snapshot().hummersOut }));
+  expect(yard.out).toBe(true);
+  expect(yard.hummers.skeps).toBe(14);
+  // Five to a skep, eight to one that has already filled.
+  expect(yard.hummers.count).toBeGreaterThanOrEqual(70);
+  expect((yard.hummers.count - 70) % 3).toBe(0);
+  expect(yard.hummers.strength).toBe(1);
+
+  // Looked at, a skep with no flowers says why it stands empty; one among flowers says nothing.
+  const prompts = await page.evaluate(() => {
+    const look = (x: number, z: number): string | null => { game().command(`/tp ${x + 0.5} 66 ${z + 1.6}`); game().setLook(0, -0.6); game().advance(0.2); return game().snapshot().prompt?.text ?? null; };
+    return { barren: look(40, -160), flowered: look(40, -174) };
+  });
+  expect(prompts).toEqual({ barren: "No flowers near enough for hummers", flowered: null });
+
+  // By night nothing fills; by day the flowered row does and the barren row never does.
+  const count = (key: string, z: number) => page.evaluate(([key, z]) => { let n = 0; for (let x = 34; x <= 46; x += 2) if (game().blockAt(x, 66, z as number) === key) n += 1; return n; }, [key, z] as const);
+  await page.evaluate(() => { game().command("/tp 40.5 66 -167.5"); game().command("/time set midnight"); game().advance(0.2); });
+  const atDusk = await count("skep_full", -174);
+  await page.evaluate(() => { for (let i = 0; i < 6; i += 1) { game().command("/time set midnight"); game().advance(10); } });
+  expect(await page.evaluate(() => game().snapshot().hummersOut)).toBe(false);
+  expect(await count("skep_full", -174)).toBe(atDusk);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  expect(await page.evaluate(() => game().inspectRenderer()!.hummers.strength)).toBe(0);
+  await page.evaluate(() => { game().command("/time set noon"); });
+  let filled = 0;
+  for (let round = 0; round < 30 && filled < atDusk + 2; round += 1) { await page.evaluate(() => { game().command("/time set noon"); for (let i = 0; i < 2; i += 1) game().advance(10); }); filled = await count("skep_full", -174); }
+  expect(filled).toBeGreaterThanOrEqual(atDusk + 2);
+  expect(await count("skep_full", -160)).toBe(0);
+  expect(await page.evaluate(() => game().events().filter((event) => event.kind === "skep-filled").length)).toBe(filled);
+
+  // Shears are what cut comb. With the hummers awake it costs a stinging; the skep is left to fill again.
+  const cut = (x: number, withShears: boolean) => page.evaluate(([x, withShears]) => {
+    const key = withShears ? "shears" : "bread";
+    game().press(`select-${game().snapshot().hotbar.findIndex((entry) => entry?.key === key) + 1}` as never);
+    game().command(`/tp ${(x as number) + 0.5} 66 -172.4`); game().setLook(0, -0.6); game().advance(0.2);
+    const prompt = game().snapshot().prompt?.text ?? null;
+    const before = { health: game().snapshot().player.health, events: game().events().length };
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.3);
+    const events = game().events().slice(before.events);
+    return { prompt, block: game().blockAt(x as number, 66, -174), lost: before.health - game().snapshot().player.health, harvested: events.filter((event) => event.kind === "harvested").map((event) => event.value), stung: events.filter((event) => event.kind === "stung").length };
+  }, [x, withShears] as const);
+  await page.evaluate(() => { game().command("/gamemode survival"); game().command("/time set noon"); for (let x = 34; x <= 46; x += 2) game().command(`/setblock ${x} 66 -174 ${x === 36 || x === 40 || x === 44 ? "skep_full" : "air"}`); game().command("/setblock 36 66 -173 air"); game().command("/setblock 40 66 -173 air"); game().command("/setblock 44 66 -173 air"); game().give("shears", 1); game().give("bread", 1); game().advance(0.2); });
+  const bare = await cut(36, false);
+  expect(bare.prompt).toBe("Shears will cut the comb");
+  expect(bare.block).toBe("skep_full");
+  const awake = await cut(36, true);
+  expect(awake.prompt).toBe("Cut the comb (its hummers are awake: smoke or nightfall quiets them)");
+  expect(awake).toMatchObject({ block: "skep", lost: 3, harvested: [0], stung: 1 });
+
+  // A cookfire's smoke under them, or nightfall, and they let the comb go without a murmur.
+  await page.evaluate(() => { game().command("/setblock 41 66 -175 cookfire"); for (let i = 0; i < 3; i += 1) game().advance(1); });
+  const smoked = await cut(40, true);
+  expect(smoked.prompt).toBe("Cut the comb");
+  expect(smoked).toMatchObject({ block: "skep", lost: 0, harvested: [1], stung: 0 });
+  await page.evaluate(() => { game().command("/time set midnight"); game().advance(0.5); });
+  const night = await cut(44, true);
+  expect(night.prompt).toBe("Cut the comb");
+  expect(night).toMatchObject({ block: "skep", lost: 0, harvested: [1], stung: 0 });
+
+  // The comb lies where it fell: two or three from each cutting; and the milestone is told.
+  const after = await page.evaluate(() => {
+    for (const x of [36.5, 40.5, 44.5]) { game().command(`/tp ${x} 66 -172.6`); game().advance(0.6); game().command(`/tp ${x} 66 -173.4`); game().advance(0.6); }
+    const inventory = game().snapshot().inventory;
+    return { comb: inventory.filter((entry) => entry?.key === "comb").reduce((sum, entry) => sum + (entry?.count ?? 0), 0), wear: inventory.find((entry) => entry?.key === "shears")?.damage, milestone: game().snapshot().milestones.includes("comb") };
+  });
+  expect(after.comb).toBeGreaterThanOrEqual(6);
+  expect(after.comb).toBeLessThanOrEqual(9);
+  expect(after.wear).toBe(3);
+  expect(after.milestone).toBe(true);
+  expect(pageErrors).toEqual([]);
+});

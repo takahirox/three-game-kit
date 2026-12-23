@@ -26,7 +26,7 @@ import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } 
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { DYES, GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
-import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
+import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, SKEP, SKEP_FULL, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
 import { MOB_DEFINITIONS, SQUALL_PASSES, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
@@ -111,6 +111,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
   { id: "skyflare", title: "Colour Overhead", description: "Send a skyflare up", item: "*skyflare", icon: "red_skyflare" },
+  { id: "comb", title: "Smoke and Shears", description: "Cut comb from a skep", item: "*comb", icon: "comb" },
   { id: "buckler", title: "Turned Aside", description: "Meet a blow with a raised buckler", item: "*turned", icon: "buckler" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
@@ -260,6 +261,13 @@ const GLOAM_DAYLIGHT = 0.5;
 const LEAF_REACH = 5;
 /** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
 const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "dead_bush"].map((key) => blockByKey(key)?.id ?? -1).filter((id) => id >= 0)]);
+/** The flowers hummers work. */
+const FLOWERS: ReadonlySet<number> = new Set([blockByKey("dandelion")!.id, blockByKey("poppy")!.id, blockByKey("starbloom")!.id]);
+/** The chance a sampled skep fills, for each flower in reach up to the most that count; how light it must be for hummers to fly; what a sting costs. */
+const SKEP_FILL = 0.02;
+const SKEP_MOST_FLOWERS = 6;
+const HUMMER_DAYLIGHT = 0.3;
+const STING_HURT = 3;
 /** How fast a wayfarer walks behind a raised buckler (blocks a second), and how far round to either side it covers (the cosine of 75 degrees). */
 const GUARD_PACE = 2.2;
 const GUARD_ARC = 0.26;
@@ -1023,6 +1031,44 @@ class Game implements CraftlandsGame {
     // Stoneskin turns part of any harm the body can brace against; it is no help against hunger, drowning or the void.
     if (this.effects.has("stoneskin") && source !== "starvation" && source !== "drowning" && source !== "void" && source !== "command" && source !== "restore") amount = Math.max(1, Math.round(amount * STONESKIN_SHARE));
     this.health.requestDamage(PLAYER_ID, amount, { sourceId: source, invulnerabilityTicks });
+  }
+
+  /** Whether hummers are abroad: by day and in the dry. By night and in rain they keep indoors. */
+  private hummersOut(): boolean {
+    return this.daylight() >= HUMMER_DAYLIGHT && this.rain < 0.2;
+  }
+
+  /** Flowers a skep's hummers can reach: within four blocks to any side and two up or down. */
+  private flowersBy(x: number, y: number, z: number): number {
+    let flowers = 0;
+    for (let dy = -2; dy <= 2; dy += 1) for (let dz = -4; dz <= 4; dz += 1) for (let dx = -4; dx <= 4; dx += 1) if (FLOWERS.has(this.world.get(x + dx, y + dy, z + dz))) flowers += 1;
+    return flowers;
+  }
+
+  /** Whether a skep's hummers will let it be handled: they are indoors, or there is a cookfire's smoke coming up under them. */
+  private hummersLulled(x: number, y: number, z: number): boolean {
+    if (!this.hummersOut()) return true;
+    for (let dy = -4; dy <= 0; dy += 1) for (let dz = -2; dz <= 2; dz += 1) for (let dx = -2; dx <= 2; dx += 1) if (this.world.get(x + dx, y + dy, z + dz) === COOKFIRE) return true;
+    return false;
+  }
+
+  /** Roused hummers go for whoever is at their skep. */
+  private sting(x: number, y: number, z: number): void {
+    this.renderer?.emitDebris(vec3(x + 0.5, y + 0.8, z + 0.5), 0xf2b93a, 10, this.tick);
+    this.emit("stung", `${x},${y},${z}`, this.mode === "creative" ? 0 : STING_HURT);
+    if (this.mode !== "creative") this.hurt(STING_HURT, "sting", 20);
+  }
+
+  /** Cuts the comb out of a full skep with shears and leaves the skep to fill again. */
+  private cutComb(x: number, y: number, z: number, tick: number): void {
+    const lulled = this.hummersLulled(x, y, z);
+    this.world.set(x, y, z, SKEP);
+    this.spawnItem("comb", 2 + Math.floor(hash3(x, y, z, tick) * 2), 0, vec3(x + 0.5, y + 0.6, z + 0.5), this.player.yaw + Math.PI, 0.5);
+    if (this.mode === "survival") this.inventory.set(this.selectedSlot, wearTool(this.heldStack()));
+    this.swing = 1; this.dirtySinceSave = true;
+    this.pendingObtained.add("*comb");
+    this.emit("harvested", "comb", lulled ? 1 : 0);
+    if (!lulled) this.sting(x, y, z);
   }
 
   /** Whether a buckler is up: in hand, with use held down, and nothing else open. */
@@ -2355,6 +2401,8 @@ class Game implements CraftlandsGame {
       if (definition.bonus !== null && hash3(x, y, z, 13) < definition.bonus.chance) this.spawnItem(definition.bonus.key, 1, 0, vec3(x + 0.5, y + 0.3, z + 0.5), 0, 0.5);
       if (definition.shape === "crop" && definition.stage === 3) this.reap(x, y, z);
       if (definition.id === DEWBERRY_BUSH_RIPE) this.spawnItem("dewberries", 1 + Math.floor(hash3(x, y, z, this.tick + 5) * 3), 0, vec3(x + 0.5, y + 0.5, z + 0.5), hash3(x, y, z, 9) * Math.PI * 2, 0.6);
+      // Breaking a full skep open saves one comb of it, and its keepers take that badly unless they are lulled.
+      if (definition.id === SKEP_FULL) { this.spawnItem("comb", 1, 0, vec3(x + 0.5, y + 0.4, z + 0.5), hash3(x, y, z, 9) * Math.PI * 2, 0.6); if (!this.hummersLulled(x, y, z)) this.sting(x, y, z); }
       if (tool.type !== "none" && (definition.tool === tool.type || definition.hardness > 0)) this.inventory.set(this.selectedSlot, wearTool(this.heldStack()));
     }
     // Torches and plants above lose their support.
@@ -2463,6 +2511,7 @@ class Game implements CraftlandsGame {
         if (targeted !== undefined && swings(targeted)) { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
         if (targeted?.amber === "lever") { this.throwLever(target.x, target.y, target.z, targeted); return; }
         if (targeted?.shape === "sign") { this.openSign(target.x, target.y, target.z); return; }
+        if (blockId === SKEP_FULL && item?.tool?.type === "shears") { this.cutComb(target.x, target.y, target.z, tick); return; }
         if (blockId === DEWBERRY_BUSH_RIPE) {
           this.world.set(target.x, target.y, target.z, DEWBERRY_BUSH);
           this.spawnItem("dewberries", 1 + Math.floor(hash3(target.x, target.y, target.z, tick) * 3), 0, vec3(target.x + 0.5, target.y + 0.6, target.z + 0.5), this.player.yaw + Math.PI, 0.5);
@@ -2923,7 +2972,7 @@ class Game implements CraftlandsGame {
       }
       case "crop": if (below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET) { blocked(); return; } break;
       case "cross": case "bush": if (!isFullCube(below) && below.id !== TILLED_SOIL && below.id !== TILLED_SOIL_WET && !(definition.id === RUSHES && (below.id === RUSHES || below.id === RUSH_STALK)) && !(definition.id === RIBBONWEED && below.id === RIBBONWEED)) { blocked(); return; } break;
-      case "lantern": if (!below.solid) { blocked(); return; } break;
+      case "lantern": case "skep": if (!below.solid) { blocked(); return; } break;
       case "track": if (!isFullCube(below)) { blocked(); return; } break;
       case "chute": {
         // Set against the side of something, a chute empties into it; set down on or under something, it empties straight down.
@@ -3235,6 +3284,8 @@ class Game implements CraftlandsGame {
         if (item !== undefined && fireCooks(item.key) !== null) return say(laid >= COOKFIRE_SLOTS ? "The fire is full" : `Lay the ${item.name} on the fire`);
         if (slot === null && laid > 0) return say("Take it off the fire");
       }
+      if (block.id === SKEP_FULL) return say(item?.tool?.type !== "shears" ? "Shears will cut the comb" : this.hummersLulled(target!.x, target!.y, target!.z) ? "Cut the comb" : "Cut the comb (its hummers are awake: smoke or nightfall quiets them)");
+      if (block.id === SKEP && this.flowersBy(target!.x, target!.y, target!.z) === 0) return say("No flowers near enough for hummers");
       if (item?.key === "mulch" && (block.shape === "crop" && block.stage < 3 || block.id === DEWBERRY_BUSH || block.key === "sapling" || block.id === GRASS && this.world.get(target!.x, target!.y + 1, target!.z) === AIR)) return say("Spread mulch");
       if (block.id === WAKE_IDOL) return say(item?.key === "amber_shard" ? "Feed it amber" : "It hungers for amber");
       if (block.id === DAYSTAR) return say(this.kindling !== null && this.kindling.x === target!.x && this.kindling.y === target!.y && this.kindling.z === target!.z ? "Stay by it" : item?.key === "amber_shard" ? "Kindle the daystar" : "It wants a touch of amber");
@@ -3979,6 +4030,8 @@ class Game implements CraftlandsGame {
       return;
     }
     if (id === DEWBERRY_BUSH) { if (roll < TUNING.bushGrowth) { this.world.set(x, y, z, DEWBERRY_BUSH_RIPE); this.dirtySinceSave = true; } return; }
+    // A skep fills while its hummers are out — by day, in the dry — and the faster the more flowers they can reach.
+    if (id === SKEP) { if (this.hummersOut() && roll < SKEP_FILL * Math.min(SKEP_MOST_FLOWERS, this.flowersBy(x, y, z))) { this.world.set(x, y, z, SKEP_FULL); this.dirtySinceSave = true; this.emit("skep-filled", `${x},${y},${z}`); } return; }
     if (id === TILLED_SOIL || id === TILLED_SOIL_WET) {
       let watered = this.rainsOn(x, y, z);
       for (let dx = -4; dx <= 4 && !watered; dx += 1) for (let dz = -4; dz <= 4; dz += 1) if (this.world.definition(x + dx, y, z + dz).fluid === "water") { watered = true; break; }
@@ -4021,7 +4074,7 @@ class Game implements CraftlandsGame {
       }
       case "shelf": { const [dx, dz] = FACING_OFFSET[definition.facing]!; if (!isFullCube(this.world.definition(x + dx, y, z + dz))) this.pop(x, y, z, definition); return; }
       case "ladder": { const [dx, dz] = FACING_OFFSET[definition.facing]!; if (!isFullCube(this.world.definition(x + dx, y, z + dz))) this.pop(x, y, z, definition); return; }
-      case "bush": case "lantern": if (!this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition); return;
+      case "bush": case "lantern": case "skep": if (!this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition); return;
       case "sign": if (!isFullCube(this.world.definition(x, y - 1, z))) this.pop(x, y, z, definition); return;
       default: break;
     }
@@ -4849,6 +4902,7 @@ class Game implements CraftlandsGame {
       timeOfDay: this.timeTicks / DAY_TICKS,
       bowDraw: Math.min(1, this.drawTicks / TUNING.bowDrawTicks),
       guarding: this.guarding,
+      hummersOut: this.hummersOut(),
       weather: this.weatherSnapshot(),
       daylight: this.daylight(),
       day: Math.floor(this.playTicks / DAY_TICKS) + 1,

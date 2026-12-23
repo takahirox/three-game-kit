@@ -107,6 +107,8 @@ const CLIPS: readonly ClipSpec[] = [
   })(),
   // Birds: three short calls for daylight over green country.
   // Frogs of the Reedmire: a rasping croak, a pair of rising peeps, and a deep single knock.
+  // Hummers at a skep: a thin, wavering drone.
+  tone("hum", 0.9, 0.16, (t) => (saw(t * 212) * 0.5 + saw(t * 219) * 0.4 + Math.sin(2 * Math.PI * 430 * t) * 0.2) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 23 * t)) * attack(t, 0.15) * Math.min(1, (0.9 - t) / 0.25)),
   tone("frog.a", 0.34, 0.3, (t) => (saw(t * (150 - t * 60)) * 0.6 + Math.sin(2 * Math.PI * 300 * t) * 0.3) * (0.5 + 0.5 * Math.sin(2 * Math.PI * 38 * t)) * attack(t, 0.02) * decay(t, 7)),
   tone("frog.b", 0.4, 0.22, (t) => chirp(t, 1500, 2100, 0.11) + chirp(t - 0.17, 1600, 2250, 0.13)),
   tone("frog.c", 0.22, 0.32, (t) => Math.sin(2 * Math.PI * (120 - t * 160) * t) * attack(t, 0.008) * decay(t, 16)),

@@ -155,6 +155,8 @@ export interface CraftlandsSnapshot {
   readonly hudHidden: boolean;
   /** How far the thornbow is drawn, 0 (slack) to 1 (full). */
   readonly bowDraw: number;
+  /** Whether hummers are abroad from their skeps: by day, in the dry. */
+  readonly hummersOut: boolean;
   /** Whether a buckler is held up. */
   readonly guarding: boolean;
   readonly timeOfDay: number;

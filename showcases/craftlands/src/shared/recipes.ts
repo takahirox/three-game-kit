@@ -153,6 +153,8 @@ export const RECIPES: readonly Recipe[] = Object.freeze([
   shaped({ key: "sporekeg", count: 1 }, ["PSP", "SSS", "PSP"], { P, S: ["spore_powder"] }),
   shaped({ key: "whetstone", count: 1 }, ["AA", "BB"], { A: ["amber_shard"], B: ["basalt"] }),
   shapeless({ key: "berry_tart", count: 1 }, [["sungrain"], ["egg"], ["dewberries"], ["dewberries"]]),
+  shapeless({ key: "sweetloaf", count: 1 }, [["bread"], ["comb"], ["comb"]]),
+  shaped({ key: "skep", count: 1 }, [" T ", "TTT", "T T"], { T: ["thatch"] }),
   shapeless({ key: "dirt", count: 4 }, [["gravel"], ["sand"], ["clay_ball"], ["clay_ball"]]),
   ...toolSet(P, "wooden"),
   ...toolSet(C, "stone"),

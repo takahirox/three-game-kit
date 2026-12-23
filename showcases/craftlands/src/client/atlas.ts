@@ -468,6 +468,17 @@ function overlay(base: Painter, top: Painter): Painter {
   };
 }
 
+function skepSide(full: boolean): Painter {
+  return (px, py, noise) => {
+    // The door: two pixels wide at the foot of the lowest course.
+    if (py >= 13 && px >= 7 && px <= 8) return solid(0x2a1c0c, 1);
+    // Comb that has run out round the door and down the coils.
+    if (full && (py === 12 && px >= 6 && px <= 9 || py >= 12 && (px === 6 || px === 9) || (px * 7 + py * 3) % 17 === 0 && py > 3)) return solid(0xf2b93a, 1.05 + noise * 0.1);
+    const coil = py % 3;
+    return speckle(coil === 2 ? 0x8f6f2c : (px + Math.floor(py / 3) * 2) % 5 === 0 ? 0xb8923f : coil === 0 ? 0xe8c876 : 0xd9b25a, noise, 0.1);
+  };
+}
+
 function item(rows: readonly string[], palette: Palette): Painter {
   return sprite(rows, palette, { outline: true });
 }
@@ -1947,6 +1958,46 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.sungrain0]: sungrain(0), [TILE.sungrain1]: sungrain(1), [TILE.sungrain2]: sungrain(2), [TILE.sungrain3]: sungrain(3),
   [TILE.dewberryBush]: dewberryBush(false),
   [TILE.dewberryBushRipe]: dewberryBush(true),
+  // Skep: coils of straw bound round and round, a dark door low in the front; a full one runs with comb.
+  [TILE.skepSide]: skepSide(false),
+  [TILE.skepFullSide]: skepSide(true),
+  [TILE.skepTop]: (px, py, noise) => { const ring = Math.floor(Math.max(Math.abs(px - 7.5), Math.abs(py - 7.5))); return speckle(ring % 3 === 2 ? 0x8f6f2c : ring % 3 === 0 ? 0xe8c876 : 0xd9b25a, noise, 0.1); },
+  [ITEM_TILE.comb]: item([
+    "................",
+    "................",
+    "....DDDDDDDD....",
+    "...DGLGDGLGDD...",
+    "..DGLLGDGLLGDD..",
+    "..DGGGDDDGGGDD..",
+    "..DDDGLGDDDGLD..",
+    "..DDGLLGDDGLLD..",
+    "..DDGGGDDDGGGD..",
+    "..DGLGDDGLGDDD..",
+    "..DGLLGDGLLGDD..",
+    "..DGGGDDDGGGD...",
+    "...DDDDDDDDDH...",
+    "..........HH....",
+    "...........H....",
+    "................",
+  ], { D: 0xc9811c, G: 0xe8a92c, L: 0xffd76a, H: 0xf2b93a }),
+  [ITEM_TILE.sweetloaf]: item([
+    "................",
+    "................",
+    "................",
+    "....HHHHHHHH....",
+    "...HGGHGGHGGH...",
+    "..HGGHGGHGGHGH..",
+    "..BHHBBHHBBHHB..",
+    "..BBBBBBBBBBBB..",
+    "..BCBBBBCBBBBB..",
+    "..BBBBBBBBBCBB..",
+    "..DBBBBBBBBBBD..",
+    "...DDDDDDDDDD...",
+    "................",
+    "................",
+    "................",
+    "................",
+  ], { H: 0xf2c04a, G: 0xffe08a, B: 0xc48d3f, C: 0xe0b060, D: 0x8f6229 }),
   // Glowjar: pale glass with a wooden lid, and the lights of what is kept in it.
   [TILE.glowjarSide]: (px, py, noise) => {
     if (py <= 8) return solid(py === 8 ? 0x6b4a2a : 0x8b6a3e, 0.92 + noise * 0.12);

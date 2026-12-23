@@ -927,6 +927,7 @@ let nearWater = 0;
 let nearWaterTick = -1;
 let birdBucket = -1;
 let lastFrogBucket = -1;
+let lastHumBucket = -1;
 
 /** How much open water lies within six blocks at about foot level, sampled a few times a second. */
 function senseWater(snapshot: CraftlandsSnapshot): number {
@@ -976,6 +977,17 @@ function updateAmbience(snapshot: CraftlandsSnapshot): void {
       const angle = pitch(frogBucket * 4.3, Math.PI) * 2; const reach = 5 + Math.abs(pitch(frogBucket * 6.7, 14) - 1);
       const p = snapshot.player.position;
       playSound(["frog.a", "frog.b", "frog.a", "frog.c"][frogBucket % 4]!, 0.5, pitch(frogBucket, 0.22), { x: p.x + Math.cos(angle) * reach, y: p.y, z: p.z + Math.sin(angle) * reach });
+    }
+  }
+  // A skep within a few blocks is heard: its hummers drone while they are out.
+  const humBucket = Math.floor(snapshot.tick / 50);
+  if (humBucket !== lastHumBucket) {
+    lastHumBucket = humBucket;
+    const hummers = renderer?.inspect().hummers;
+    if (ready && hummers !== undefined && hummers.nearest !== null && hummers.strength > 0.5) {
+      const p = snapshot.player.position; const home = hummers.nearest;
+      const gap = Math.hypot(home.x - p.x, home.y - p.y - 1.5, home.z - p.z);
+      if (gap < 9) playSound("hum", 0.55 * (1 - gap / 9), pitch(humBucket, 0.08), home);
     }
   }
   // A bird calls from somewhere off in the trees every so often, never twice from the same place.
@@ -1068,6 +1080,7 @@ function wireSounds(target: CraftlandsGame): void {
       case "door": case "gate": case "hatch": playSound("dig.wood", 0.7, event.subject === "opened" ? 1.25 : 0.8); break;
       case "tilled": playSound("dig.gravel", 0.8, 0.8); break;
       case "harvested": playSound("dig.grass", 0.8, 1.2); break;
+      case "stung": playSound("hum", 0.9, 1.5); break;
       case "snuffle": playSound("mob.snuffler", 0.7, pitch(tick, 0.15) * 1.25, mobAt(event.value)); break;
       case "snuffler-scent": playSound("mob.snuffler", 0.9, 1.5, mobAt(event.value)); break;
       case "mob-befriended": playSound("mob.snuffler", 0.9, 1.6, mobAt(event.value)); playSound("pop", 0.5, 1.2); break;
