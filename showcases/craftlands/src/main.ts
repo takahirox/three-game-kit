@@ -270,6 +270,23 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const goalIcon = requireElement<HTMLElement>("#goal i");
   const recipePanel = requireElement<HTMLElement>("#panel-recipes");
   const recipeGrid = requireElement<HTMLElement>("#recipe-grid");
+  /** A filter box over a grid of slots: typing hides every slot whose item name does not contain the words typed. */
+  const filterSlots = (grid: HTMLElement, query: string): void => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter((word) => word !== "");
+    for (const slot of grid.children) {
+      const name = (itemByKey((slot as HTMLElement).dataset["key"] ?? "")?.name ?? "").toLowerCase();
+      (slot as HTMLElement).hidden = !words.every((word) => name.includes(word));
+    }
+  };
+  const searchBox = (id: string, placeholder: string, grid: HTMLElement): HTMLInputElement => {
+    const input = document.createElement("input");
+    input.type = "search"; input.id = id; input.className = "search"; input.placeholder = placeholder; input.autocomplete = "off"; input.spellcheck = false;
+    input.setAttribute("aria-label", placeholder);
+    input.addEventListener("input", () => filterSlots(grid, input.value));
+    return input;
+  };
+  const recipeSearch = searchBox("recipe-search", "Search recipes", recipeGrid);
+  recipeGrid.before(recipeSearch);
   let recipeSlots: { element: HTMLElement; layout: readonly RecipeCell[] }[] = [];
   const seedLabel = requireElement<HTMLElement>("#seed-label");
   const hotbarSlots: HTMLElement[] = [];
@@ -300,7 +317,9 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       panelTitle.textContent = "Creative Stores";
       const palette = document.createElement("div"); palette.className = "grid nine palette";
       CREATIVE_ITEMS.forEach((key, index) => { const slot = slotElement("creative", index); paintSlot(slot, { key, count: 1, damage: 0 }); palette.append(slot); });
-      panelTop.append(palette);
+      const stores = document.createElement("div"); stores.className = "stores";
+      stores.append(searchBox("store-search", "Search the stores", palette), palette);
+      panelTop.append(stores);
     } else if (snapshot.screen === "inventory") {
       panelTitle.textContent = "Pack";
       const card = document.createElement("div"); card.className = "pack-card"; card.append(document.createElement("i"), document.createTextNode("Wayfarer"));
@@ -340,6 +359,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     const crafting = snapshot.mode !== "creative" && (snapshot.screen === "inventory" || snapshot.screen === "crafting");
     recipePanel.hidden = !crafting;
     recipeGrid.replaceChildren();
+    recipeSearch.value = "";
     recipeSlots = [];
     if (crafting) RECIPES.forEach((recipe, index) => {
       const layout = recipeLayout(recipe, snapshot.screen === "crafting" ? 3 : 2);
@@ -522,6 +542,8 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
     if (event.code === "Escape") { event.preventDefault(); game?.press("escape"); stepTestFrame(); if (mode === "normal") lockPointer(); }
     return;
   }
+  // Typing in a search box is typing, not playing; Escape still closes the panel.
+  if (event.target instanceof HTMLInputElement && event.target.type === "search" && event.code !== "Escape") return;
   if (!GAME_KEYS.has(event.code)) return;
   event.preventDefault();
   if (event.repeat) return;

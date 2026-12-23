@@ -190,7 +190,13 @@ body.is-pad .lock-hint { display: none; }
 .slot.armor[data-key]:not([data-key=""])::before { display: none; }
 .grid.three { grid-template-columns: repeat(3, 40px); }
 .grid.nine { grid-template-columns: repeat(9, 40px); }
-.grid.palette { max-height: 190px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.stores { display: flex; flex-direction: column; gap: 8px; }
+.search { width: 100%; box-sizing: border-box; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); background: #0c1b1f; color: var(--cream); font: inherit; font-size: 13px; outline: none; }
+.search::placeholder { color: #8fa9a6; }
+.search:focus { border-color: var(--amber); }
+.panel-recipes .search { margin-bottom: 8px; }
+.panel .slot[hidden] { display: none; }
+.grid.palette { height: 190px; align-content: start; max-height: 190px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 /* Progress chevron between ingredients and result. */
 .arrow { position: relative; width: 40px; height: 10px; border-radius: 5px; background: var(--ink-soft); overflow: hidden; }
 .arrow i { position: absolute; left: 0; top: 0; height: 100%; width: 0; background: var(--amber); }

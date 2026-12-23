@@ -1391,6 +1391,20 @@ test("Craftlands honing: a whetstone trades levels and amber for a finer edge", 
   expect(await page.evaluate(() => game().inspectInventory()["red_dye"])).toBe(2);
   await page.locator('.slot.recipe.ready[data-key="red_wool"]').click();
   expect(await page.evaluate(() => game().snapshot().craftResult)).toMatchObject({ key: "red_wool", count: 1 });
+
+  // --- Search: typing narrows the recipe guide and the creative stores without the keys reaching the game ---
+  await page.locator("#recipe-search").click();
+  await page.keyboard.type("red e");
+  const narrowed = await page.evaluate(() => ({ shown: [...document.querySelectorAll<HTMLElement>("#recipe-grid .slot:not([hidden])")].map((slot) => slot.dataset["key"]), screen: game().snapshot().screen }));
+  expect(narrowed.screen).toBe("inventory");
+  expect(narrowed.shown.sort()).toEqual(["red_dye", "red_wool"]);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { game().advance(0.1); game().command("/gamemode creative"); game().advance(0.1); game().press("inventory"); game().advance(0.2); });
+  await page.locator("#store-search").click();
+  await page.keyboard.type("wool");
+  expect(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".palette .slot:not([hidden])")].map((slot) => slot.dataset["key"]))).toEqual(["white_wool", "red_wool", "orange_wool", "yellow_wool", "green_wool", "teal_wool", "blue_wool", "purple_wool", "black_wool"]);
+  await page.locator('.palette .slot[data-key="teal_wool"]').click();
+  expect(await page.evaluate(() => { game().advance(0.1); return game().snapshot().cursor?.key; })).toBe("teal_wool");
   expect(pageErrors).toEqual([]);
 });
 
