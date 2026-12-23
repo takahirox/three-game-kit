@@ -95,6 +95,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "shunt", title: "Heave-Ho", description: "Shove a block with a shunt", item: "*shunted", icon: "shunt" },
   { id: "chime", title: "First Notes", description: "Set a chime ringing", item: "*chime", icon: "chime" },
   { id: "glowjar", title: "Borrowed Light", description: "Carry a jar into the Reedmire after dark and sweep it through the fireflies", item: "glowjar", icon: "glowjar" },
+  { id: "aurora", title: "Lights Over the Frost", description: "Stand out in the Frostfield on a clear night and look up", item: "*aurora", icon: "snowball" },
   { id: "towed", title: "Shell and Wake", description: "Hold ribbonweed out to a paddleback in deep water, and let it tow you", item: "*towed", icon: "ribbonweed" },
   { id: "rode", title: "In the Saddle", description: "Win a loper with an apple, saddle it with a riding pad and ride", item: "*rode", icon: "riding_pad" },
   { id: "mended", title: "Make Do and Mend", description: "Lay two worn tools of a kind on the grid to make one good one", item: "*mended", icon: "iron_pickaxe" },
@@ -1106,6 +1107,7 @@ class Game implements CraftlandsGame {
     this.stepItems(tick);
     this.stepMobs(tick);
     if (tick % 20 === 0) this.noteCreatures();
+    if (tick % 40 === 0 && this.auroraOut()) this.pendingObtained.add("*aurora");
     this.stepQuills(tick);
     this.stepBobber(tick);
     this.stepKegs(tick);
@@ -2892,6 +2894,14 @@ class Game implements CraftlandsGame {
   }
 
   // --- Mobs -----------------------------------------------------------------------------
+
+  /** Whether the aurora stands over the wayfarer: in the Frostfield, under the open sky, on a clear night. */
+  private auroraOut(): boolean {
+    const at = this.player.position;
+    if (realmAt(at.z) === "gloam" || this.rain > 0.1 || this.daylight() > 0.12) return false;
+    const x = Math.floor(at.x); const z = Math.floor(at.z);
+    return this.world.biomeAt(x, z) === BIOME.snowy && this.world.skyLight(x, Math.floor(at.y + 1.6), z) >= 12;
+  }
 
   /** A creature within a dozen blocks, alive, is one the wayfarer has met: the journal takes a note of its kind. */
   private noteCreatures(): void {

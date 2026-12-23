@@ -5339,3 +5339,52 @@ test("Craftlands squint: holding C narrows the view to look far off, and the tes
   expect(floor.rim).toBe(100);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands night sky: the aurora stands over the Frostfield on a clear night, and nowhere else", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const sky = () => page.evaluate(() => { game().advance(0.7); return new Promise<{ aurora: number; biome: string; earned: boolean }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ aurora: game().inspectRenderer()?.aurora ?? -1, biome: game().snapshot().biome, earned: game().snapshot().milestones.includes("aurora") })))); });
+
+  // At spawn, in the plains, a clear midnight has stars and no aurora.
+  await page.evaluate(() => { game().command("/peace on"); game().command("/weather clear"); game().command("/time set midnight"); });
+  const home = await sky();
+  expect(home.biome).not.toBe("Frostfield");
+  expect(home.aurora).toBe(0);
+  expect(home.earned).toBe(false);
+
+  // Out in the Frostfield, by day, nothing; the same ground at midnight has the aurora at full, and the milestone with it.
+  const site = await page.evaluate(async () => {
+    const { TerrainGenerator, BIOME } = await import("/showcases/craftlands/src/shared/terrain.ts" as string);
+    const generator = new TerrainGenerator(game().snapshot().seed);
+    const from = game().snapshot().player.position;
+    for (let radius = 1; radius < 60; radius += 1) for (let dz = -radius; dz <= radius; dz += 1) for (let dx = -radius; dx <= radius; dx += 1) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+      const x = Math.floor(from.x) + dx * 8; const z = Math.floor(from.z) + dz * 8;
+      if ([[0, 0], [20, 0], [-20, 0], [0, 20], [0, -20]].every(([ox, oz]) => (generator.survey(x + ox!, z + oz!) & 15) === BIOME.snowy)) return { x, y: (generator.survey(x, z) >> 4) + 1, z };
+    }
+    return null;
+  });
+  expect(site).not.toBeNull();
+  await page.evaluate((at) => { game().command("/gamemode creative"); game().advance(0.1); game().press("fly-toggle"); game().command(`/tp ${at!.x + 0.5} ${at!.y + 14} ${at!.z + 0.5}`); game().command("/time set noon"); game().advance(1); }, site);
+  const noon = await sky();
+  expect(noon.biome).toBe("Frostfield");
+  expect(noon.aurora).toBe(0);
+  expect(noon.earned).toBe(false);
+  await page.evaluate(() => { game().command("/time set midnight"); });
+  const night = await sky();
+  expect(night.aurora).toBeCloseTo(1, 5);
+  expect(night.earned).toBe(true);
+
+  // Weather puts it out; clearing brings it back.
+  await page.evaluate(() => { game().command("/weather rain"); for (let i = 0; i < 30; i += 1) game().advance(1); });
+  const wet = await sky();
+  expect(wet.aurora).toBeLessThan(0.35);
+  await page.evaluate(() => { game().command("/weather clear"); for (let i = 0; i < 30; i += 1) game().advance(1); });
+  expect((await sky()).aurora).toBeGreaterThan(0.9);
+  expect(pageErrors).toEqual([]);
+});

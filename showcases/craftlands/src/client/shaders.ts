@@ -172,6 +172,7 @@ uniform float starOpacity;
 uniform float skyDarken;
 uniform float time;
 uniform float rainbow;
+uniform float aurora;
 ${SKY_COMMON}
 varying vec3 vDir;
 
@@ -200,6 +201,42 @@ void main() {
       float hue = (1.0 - band) * 0.76;
       vec3 spectrum = clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
       color += spectrum * sin(band * 3.14159) * rainbow * 0.4 * smoothstep(0.0, 0.14, dir.y);
+    }
+  }
+
+  // The aurora: two folded curtains over the Frostfield's night, each sharp along its foot and fading upward, rayed and slowly swaying.
+  if (aurora > 0.01 && dir.y > 0.02) {
+    vec2 p = dir.xz / (dir.y + 0.3);
+    float sway = sin(p.x * 0.8 + time * 0.05) * 0.7 + sin(p.x * 2.1 - time * 0.08 + 1.7) * 0.3;
+    // Signed height above each curtain's foot, measured toward the zenith.
+    float s1 = (p.y + 1.45 + sway * 0.5);
+    float s2 = (p.y + 0.35 - sway * 0.4 + sin(p.x * 0.5 + 2.0) * 0.45);
+    float c1 = s1 > 0.0 ? exp(-s1 * 1.7) : exp(s1 * 10.0);
+    float c2 = s2 > 0.0 ? exp(-s2 * 2.3) : exp(s2 * 10.0);
+    float rays = 0.5 + 0.5 * sin(p.x * 9.0 + sin(p.x * 2.3 + time * 0.2) * 2.5 + time * 0.35);
+    rays *= rays;
+    float glow = (c1 + c2 * 0.7) * (0.3 + 0.7 * rays);
+    // Green at the foot, turning violet as it climbs.
+    vec3 hue = mix(vec3(0.22, 1.0, 0.52), vec3(0.6, 0.34, 1.0), clamp(max(s1, s2 * 0.8) * 0.75, 0.0, 1.0));
+    color += hue * glow * aurora * 0.6 * smoothstep(0.02, 0.2, dir.y);
+  }
+
+  // A shooting star, now and then: a short bright stroke that is gone within a second.
+  if (starOpacity > 0.3) {
+    float span = 11.0;
+    float slot = floor(time / span);
+    float pick = hash(vec3(slot, 3.0, 7.0));
+    float age = (time - slot * span) / 0.9;
+    if (pick < 0.45 && age < 1.0) {
+      vec3 from = normalize(vec3(hash(vec3(slot, 1.0, 2.0)) - 0.5, 0.35 + hash(vec3(slot, 5.0, 1.0)) * 0.5, hash(vec3(slot, 2.0, 9.0)) - 0.5));
+      vec3 along = normalize(cross(from, vec3(hash(vec3(slot, 8.0, 3.0)) - 0.5, -1.0, hash(vec3(slot, 4.0, 6.0)) - 0.5)));
+      float streak = 0.0;
+      for (int k = 0; k < 6; k += 1) {
+        float back = float(k) * 0.012;
+        vec3 at = normalize(from + along * (age * 0.28 - back));
+        streak += smoothstep(0.0045, 0.0008, length(dir - at)) * (1.0 - float(k) / 6.0);
+      }
+      color += vec3(1.0, 0.96, 0.85) * streak * starOpacity * sin(age * 3.14159) * smoothstep(0.0, 0.15, dir.y);
     }
   }
 

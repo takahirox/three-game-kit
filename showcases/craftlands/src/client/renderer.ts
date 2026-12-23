@@ -48,6 +48,8 @@ export interface CraftlandsRendererInspection {
   readonly viewBob: boolean;
   readonly cameraY: number;
   readonly motes: boolean;
+  /** How strongly the aurora stands in the sky, 0 to 1. */
+  readonly aurora: number;
   /** The long view: whether it is being drawn, how many far tiles stand, how many are still to build, and their triangles. */
   readonly longView: boolean;
   readonly farTiles: number;
@@ -306,6 +308,7 @@ class Renderer implements CraftlandsRenderer {
   private baseFov = BASE_FOV;
   private daylight = 1;
   private starOpacity = 0;
+  private aurora = 0;
   private frameCount = 0;
   private drawCalls = 0;
   private chunkRebuilds = 0;
@@ -364,7 +367,7 @@ class Renderer implements CraftlandsRenderer {
     this.skyMaterial = this.mat(new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX,
       fragmentShader: SKY_FRAGMENT,
-      uniforms: { moonDir: { value: new THREE.Vector3(0, -1, 0) }, sunPos: { value: this.sunPosition }, sunDisc: { value: new THREE.Color(1, 0.97, 0.85) }, starOpacity: { value: 0 }, skyDarken: { value: 1 }, rainbow: { value: 0 }, time: this.lightUniforms.time, ...this.skyUniforms },
+      uniforms: { moonDir: { value: new THREE.Vector3(0, -1, 0) }, sunPos: { value: this.sunPosition }, sunDisc: { value: new THREE.Color(1, 0.97, 0.85) }, starOpacity: { value: 0 }, skyDarken: { value: 1 }, rainbow: { value: 0 }, aurora: { value: 0 }, time: this.lightUniforms.time, ...this.skyUniforms },
       side: THREE.BackSide,
       depthWrite: false,
       depthTest: false,
@@ -1621,6 +1624,10 @@ class Renderer implements CraftlandsRenderer {
       if (gloam) (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).multiplyScalar(smoothstep(0.02, 0.12, sunHeight));
       this.starOpacity = gloam ? 0.95 - 0.83 * dawn : (1 - day) * 0.95 * (1 - overcast);
       this.skyMaterial.uniforms["starOpacity"]!.value = underwater ? 0 : this.starOpacity;
+      // Over the Frostfield, on a clear night, the aurora comes up.
+      const frost = gloam || this.world === null ? 0 : FEN_SAMPLES.reduce((sum, [dx, dz]) => sum + (this.world!.biomeAt(Math.floor(eye.x) + dx * 2, Math.floor(eye.z) + dz * 2) === BIOME.snowy ? 1 : 0), 0) / FEN_SAMPLES.length;
+      this.aurora += (frost * Math.max(0, 1 - day * 4) * (1 - overcast) - this.aurora) * (this.testMode ? 1 : 0.01);
+      this.skyMaterial.uniforms["aurora"]!.value = underwater ? 0 : this.aurora;
       this.skyMaterial.uniforms["skyDarken"]!.value = caveDark;
       (this.scene.background as THREE.Color).copy(sky.horizonColor.value).multiplyScalar(caveDark);
       this.skyDome.position.set(eye.x, eye.y, eye.z);
@@ -1633,7 +1640,8 @@ class Renderer implements CraftlandsRenderer {
         (this.cloudMaterial.uniforms["cloudLight"]!.value as THREE.Color).lerp(this.storm.copy(PALETTE.stormCloudNight).lerp(PALETTE.stormCloudDay, day), overcast);
         (this.cloudMaterial.uniforms["cloudShade"]!.value as THREE.Color).lerp(this.storm.copy(PALETTE.stormCloudNight).lerp(PALETTE.stormCloudShadeDay, day), overcast);
       }
-      this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast;
+      // A night the aurora is out on is a clear one: the cloud thins to let it be seen.
+      this.cloudMaterial.uniforms["coverage"]!.value = 0.5 + 0.34 * overcast - 0.3 * this.aurora;
       this.updatePrecipitation(snapshot.weather.rain, underwater);
       // Rain leaves the air wet for a minute and a half; a sun low enough behind the wayfarer throws a bow on it as the cloud thins.
       if (snapshot.weather.rain > 0.3 && !snapshot.weather.snowing && !snapshot.weather.dry) this.wetAirAt = snapshot.time;
@@ -1795,6 +1803,7 @@ class Renderer implements CraftlandsRenderer {
       viewBob: this.viewBob,
       cameraY: this.camera.position.y,
       motes: this.motes.visible,
+      aurora: this.aurora,
       longView: this.longViewLive,
       farTiles: this.far?.tiles ?? 0,
       farPending: this.far?.pending ?? 0,
