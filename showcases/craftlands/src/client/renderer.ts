@@ -144,6 +144,7 @@ class Renderer implements CraftlandsRenderer {
   private shadowFade = 0;
   private readonly handItem: THREE.Mesh;
   private readonly handItemGeometry: THREE.PlaneGeometry;
+  private atlasPixels: Uint8ClampedArray | null = null;
   private readonly handArm: THREE.Mesh;
   private readonly handMaterial: THREE.ShaderMaterial;
   private readonly handItemMaterial: THREE.ShaderMaterial;
@@ -391,6 +392,51 @@ class Renderer implements CraftlandsRenderer {
     attribute.needsUpdate = true;
   }
 
+  /**
+   * An item tile cut out of the atlas and given one texel of thickness: front and back carry the tile,
+   * and every edge between a painted texel and an empty one gets a rim in that texel's colour.
+   */
+  private spriteGeometry(tile: number, size: number, tint: readonly [number, number, number] = [1, 1, 1]): THREE.BufferGeometry {
+    if (this.atlasPixels === null) this.atlasPixels = this.atlasCanvas.getContext("2d")!.getImageData(0, 0, ATLAS_SIZE, ATLAS_SIZE).data;
+    const pixels = this.atlasPixels;
+    const originX = (tile % 16) * 16;
+    const originY = Math.floor(tile / 16) * 16;
+    const solid = (px: number, py: number): boolean => px >= 0 && py >= 0 && px < 16 && py < 16 && pixels[((originY + py) * ATLAS_SIZE + originX + px) * 4 + 3]! >= 128;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const half = size / 32;
+    const quad = (corners: readonly (readonly [number, number, number])[], uv: readonly (readonly [number, number])[], shade: number): void => {
+      const base = positions.length / 3;
+      for (let index = 0; index < 4; index += 1) { positions.push(...corners[index]!); uvs.push(...uv[index]!); colors.push(tint[0] * shade, tint[1] * shade, tint[2] * shade); }
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    const [u0, v0, u1, v1] = tileUv(tile);
+    const edge = size / 2;
+    quad([[-edge, -edge, half], [edge, -edge, half], [edge, edge, half], [-edge, edge, half]], [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], 1);
+    quad([[edge, -edge, -half], [-edge, -edge, -half], [-edge, edge, -half], [edge, edge, -half]], [[u1, v0], [u0, v0], [u0, v1], [u1, v1]], 0.82);
+    const step = size / 16;
+    for (let py = 0; py < 16; py += 1) for (let px = 0; px < 16; px += 1) {
+      if (!solid(px, py)) continue;
+      const x0 = -edge + px * step; const x1 = x0 + step;
+      const y1 = edge - py * step; const y0 = y1 - step;
+      const u = (originX + px + 0.5) / ATLAS_SIZE;
+      const v = 1 - (originY + py + 0.5) / ATLAS_SIZE;
+      const at: readonly (readonly [number, number])[] = [[u, v], [u, v], [u, v], [u, v]];
+      if (!solid(px, py - 1)) quad([[x0, y1, half], [x1, y1, half], [x1, y1, -half], [x0, y1, -half]], at, 0.95);
+      if (!solid(px, py + 1)) quad([[x0, y0, -half], [x1, y0, -half], [x1, y0, half], [x0, y0, half]], at, 0.6);
+      if (!solid(px - 1, py)) quad([[x0, y0, -half], [x0, y0, half], [x0, y1, half], [x0, y1, -half]], at, 0.74);
+      if (!solid(px + 1, py)) quad([[x1, y0, half], [x1, y0, -half], [x1, y1, -half], [x1, y1, half]], at, 0.74);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
+    geometry.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(uvs), 2));
+    geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(colors), 3));
+    geometry.setIndex(indices);
+    return geometry;
+  }
+
   /** A block's own shape (slab, stairs, fence, lantern …) as a small prop mesh, `size` blocks across. */
   private modelGeometry(block: BlockDefinition, size: number): THREE.BufferGeometry {
     const tint: readonly [number, number, number] = block.tint === "grass" ? [0.61, 0.82, 0.35] : block.tint === "foliage" ? [0.44, 0.75, 0.29] : block.tint === "amber" ? [0.93, 0.6, 0.22] : [1, 1, 1];
@@ -568,14 +614,13 @@ class Renderer implements CraftlandsRenderer {
       this.handBlock.geometry = this.handModel;
       this.handBlock.visible = true;
     } else if (block !== undefined && block.id !== AIR && item?.block === block) {
-      // Plants, torches, doors and ladders are held as flat sprites of their own tile.
-      this.setPlaneTile(this.handItemGeometry, block.shape === "door" ? block.icon : block.tiles.top);
-      const tint = block.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1];
-      this.paintGeometry(this.handItemGeometry, tint[0]!, tint[1]!, tint[2]!);
+      // Plants, torches, doors and ladders are held as cut-outs of their own tile.
+      this.handModel = this.spriteGeometry(block.shape === "door" ? block.icon : block.tiles.top, 0.55, block.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
+      this.handItem.geometry = this.handModel;
       this.handItem.visible = true;
     } else if (item !== undefined) {
-      this.setPlaneTile(this.handItemGeometry, item.tile);
-      this.paintGeometry(this.handItemGeometry, 1, 1, 1);
+      this.handModel = this.spriteGeometry(item.tile, 0.55);
+      this.handItem.geometry = this.handModel;
       this.handItem.visible = true;
     } else {
       this.handArm.visible = true;
@@ -671,11 +716,7 @@ class Renderer implements CraftlandsRenderer {
         } else if (block !== undefined && hasModel(block) && definition?.block === block) {
           geometry = this.modelGeometry(block, 0.25);
         } else {
-          const plane = new THREE.PlaneGeometry(0.3, 0.3);
-          this.setPlaneTile(plane, block !== undefined && block.shape !== "door" && definition?.block === block ? block.tiles.top : definition?.tile ?? 0);
-          const tint = block?.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1];
-          this.paintGeometry(plane, tint[0]!, tint[1]!, tint[2]!);
-          geometry = plane;
+          geometry = this.spriteGeometry(block !== undefined && block.shape !== "door" && definition?.block === block ? block.tiles.top : definition?.tile ?? 0, 0.3, block?.tint === "grass" ? [0.61, 0.82, 0.35] : [1, 1, 1]);
         }
         const material = new THREE.ShaderMaterial({ vertexShader: PROP_VERTEX, fragmentShader: PROP_FRAGMENT, uniforms: { atlas: { value: this.atlas }, brightness: { value: new THREE.Color(1, 1, 1) } }, side: THREE.DoubleSide });
         group.add(new THREE.Mesh(geometry, material));
