@@ -1238,7 +1238,7 @@ test("Craftlands tonics: draughts from a bowl quicken, harden, mend and let the 
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands signposts: a planted board asks for its words, shows them, keeps them through a save and loses them with the post", async ({ page }) => {
+test("Craftlands signposts: a planted board asks for its words, shows them, keeps them through a save and loses them with the post; one ticked to be marked is a waymark", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -1262,7 +1262,8 @@ test("Craftlands signposts: a planted board asks for its words, shows them, keep
     use();
     return { block: game().blockAt(40, 66, -170), screen: game().snapshot().screen, writing: game().snapshot().writing };
   });
-  expect(planted).toEqual({ block: "signpost", screen: "sign", writing: { x: 40, y: 66, z: -170, lines: [] } });
+  expect(planted).toEqual({ block: "signpost", screen: "sign", writing: { x: 40, y: 66, z: -170, lines: [], mark: false } });
+  await expect(page.locator("#sign-mark")).not.toBeChecked();
   await expect(page.locator("#sign-form")).toBeVisible();
   await expect(page.locator("#sign-input")).toBeFocused();
 
@@ -1279,6 +1280,8 @@ test("Craftlands signposts: a planted board asks for its words, shows them, keep
   expect(written.position).toEqual(stood);
   expect(written.milestone).toBe(true);
   await expect(page.locator("#sign-form")).toBeHidden();
+  // An ordinary board is no waymark.
+  expect(await page.evaluate(() => game().snapshot().waymarks.filter((mark) => mark.kind === "sign"))).toEqual([]);
 
   // Used again, the page comes back with its words; Escape leaves them be, and Enter on the fourth line sets down new ones.
   const reopened = await page.evaluate(() => { game().press("select-9" as never); game().advance(0.05); const prompt = game().snapshot().prompt?.text; use(); return { prompt, screen: game().snapshot().screen }; });
@@ -1288,11 +1291,23 @@ test("Craftlands signposts: a planted board asks for its words, shows them, keep
   await page.keyboard.press("Escape");
   expect(await page.evaluate(() => { game().advance(0.1); return { screen: game().snapshot().screen, lines: game().snapshot().signs[0]?.lines }; })).toEqual({ screen: "none", lines: ["Camp Ember", "east 200 paces,"] });
   await page.evaluate(() => { use(); });
+  // Ticked to be marked, the board goes on the ribbon and the chart under what it says, and into the journal's Places.
+  await page.locator("#sign-mark").check();
   await page.locator("#sign-input").fill("Mind");
   await page.locator("#sign-input").press("End");
   for (const line of ["the", "stonewake", "!"]) { await page.keyboard.press("Enter"); await page.keyboard.type(line); }
   await page.keyboard.press("Enter");
   expect(await page.evaluate(() => { game().advance(0.1); return { screen: game().snapshot().screen, lines: game().snapshot().signs[0]?.lines }; })).toEqual({ screen: "none", lines: ["Mind", "the", "stonewake", "!"] });
+  const marked = await page.evaluate(() => { game().advance(0.5); return { marks: game().snapshot().waymarks.filter((mark) => mark.kind === "sign"), places: game().inspectPlaces().filter((place) => place.kind === "sign").map((place) => [place.id, place.name]), said: game().events().filter((event) => event.kind === "sign-marked").map((event) => event.subject), ribbon: [...document.querySelectorAll<HTMLElement>("#compass-ribbon i")].filter((mark) => mark.style.backgroundImage !== "").length }; });
+  expect(marked.marks).toEqual([{ id: "sign:40,66,-170", kind: "sign", name: "Mind the stonewake !", icon: "signpost", x: 40.5, z: -169.5 }]);
+  expect(marked.places).toEqual([["sign:40,66,-170", "Mind the stonewake !"]]);
+  expect(marked.said).toEqual(["40,66,-170"]);
+  expect(marked.ribbon).toBeGreaterThanOrEqual(2);
+  // Opened again its tick is remembered.
+  await page.evaluate(() => { use(); });
+  await expect(page.locator("#sign-mark")).toBeChecked();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => game().advance(0.1));
 
   // A turned board reads from east and west; a signpost with no floor under it falls, and its words go with it.
   const turned = await page.evaluate(() => {
@@ -1317,6 +1332,12 @@ test("Craftlands signposts: a planted board asks for its words, shows them, keep
   await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
   await page.click('.title [data-hud-action="continue"]');
   expect(await page.evaluate(() => { game().advance(0.2); return game().snapshot().signs.map((sign) => sign.lines); })).toEqual([["Mind", "the", "stonewake", "!"]]);
+  // So is the mark; the journal counts it, and it goes when the post does.
+  expect(await page.evaluate(() => { game().advance(0.5); return game().snapshot().waymarks.filter((mark) => mark.kind === "sign").map((mark) => mark.name); })).toEqual(["Mind the stonewake !"]);
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal-place-count")).toContainText("1 marked");
+  await page.keyboard.press("Escape");
+  expect(await page.evaluate(() => { game().press("continue"); game().advance(0.05); game().command("/setblock 40 66 -170 air"); game().advance(1.5); return { marks: game().snapshot().waymarks.filter((mark) => mark.kind === "sign").length, places: game().inspectPlaces().filter((place) => place.kind === "sign").length }; })).toEqual({ marks: 0, places: 0 });
   expect(pageErrors).toEqual([]);
 });
 

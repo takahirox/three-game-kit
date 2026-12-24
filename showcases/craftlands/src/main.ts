@@ -44,7 +44,7 @@ export interface CraftlandsHandle {
   fillRecipe(index: number, all?: boolean): boolean;
   beltSwap(container: SlotContainer, index: number, belt: number): boolean;
   gatherStack(index: number): boolean;
-  writeSign(text: string): boolean;
+  writeSign(text: string, mark?: boolean): boolean;
   /** Sets down a picture (256 hex digits, row by row) on the hanging the easel has open; false if it is refused. */
   paintHanging(cells: string): boolean;
   trade(index: number, all?: boolean): boolean;
@@ -433,7 +433,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     for (const mark of snapshot.waymarks) {
       const i = Math.floor(mark.x) - ox; const j = Math.floor(mark.z) - oz;
       if (i < 1 || j < 1 || i >= CHART_SIZE - 1 || j >= CHART_SIZE - 1) continue;
-      const tone = mark.kind === "camp" ? [0xf6, 0xbd, 0x55] : mark.kind === "fall" ? [0xd9, 0x48, 0x3b] : mark.kind === "rumour" ? [0xcf, 0xe6, 0xda] : [0x1a, 0x14, 0x08];
+      const tone = mark.kind === "camp" ? [0xf6, 0xbd, 0x55] : mark.kind === "fall" ? [0xd9, 0x48, 0x3b] : mark.kind === "rumour" ? [0xcf, 0xe6, 0xda] : mark.kind === "sign" ? [0x8f, 0xd0, 0xf0] : [0x1a, 0x14, 0x08];
       for (let dj = -1; dj <= 1; dj += 1) for (let di = -1; di <= 1; di += 1) { const at = ((j + dj) * CHART_SIZE + i + di) * 4; data[at] = tone[0]!; data[at + 1] = tone[1]!; data[at + 2] = tone[2]!; }
     }
     chartContext.putImageData(chartImage, 0, 0);
@@ -710,7 +710,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const easelOpen = snapshot.phase === "playing" && snapshot.screen === "easel";
       if (easelForm.hidden === easelOpen) { easelForm.hidden = !easelOpen; if (easelOpen) openEasel(snapshot.painting?.cells ?? BLANK_HANGING, snapshot.painting?.paints ?? []); }
       const signOpen = snapshot.phase === "playing" && snapshot.screen === "sign";
-      if (signForm.hidden === signOpen) { signForm.hidden = !signOpen; if (signOpen) { signInput.value = (snapshot.writing?.lines ?? []).join("\n"); signInput.focus(); signInput.setSelectionRange(signInput.value.length, signInput.value.length); } }
+      if (signForm.hidden === signOpen) { signForm.hidden = !signOpen; if (signOpen) { signInput.value = (snapshot.writing?.lines ?? []).join("\n"); requireElement<HTMLInputElement>("#sign-mark").checked = snapshot.writing?.mark === true; signInput.focus(); signInput.setSelectionRange(signInput.value.length, signInput.value.length); } }
       // A panel opened from the world (a workbench, a chest, a signpost) needs the pointer back.
       // Only as the panel opens: a key that closes one locks the pointer a beat before the game reports the panel gone.
       if (mode === "normal" && snapshot.phase === "playing" && snapshot.screen !== "none" && screenSeen === "none" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); }
@@ -864,7 +864,7 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
     // Escape leaves the board as it was; Enter starts a new line until the fourth, then sets the writing down.
     const page = document.querySelector<HTMLTextAreaElement>("#sign-input");
     if (event.code === "Escape") { event.preventDefault(); game?.press("escape"); stepTestFrame(); if (mode === "normal") lockPointer(); }
-    else if (event.key === "Enter" && !event.isComposing && page !== null && (event.ctrlKey || event.metaKey || page.value.split("\n").length >= SIGN_LINES)) { event.preventDefault(); game?.writeSign(page.value); stepTestFrame(); if (mode === "normal") lockPointer(); }
+    else if (event.key === "Enter" && !event.isComposing && page !== null && (event.ctrlKey || event.metaKey || page.value.split("\n").length >= SIGN_LINES)) { event.preventDefault(); game?.writeSign(page.value, document.querySelector<HTMLInputElement>("#sign-mark")?.checked === true); stepTestFrame(); if (mode === "normal") lockPointer(); }
     return;
   }
   // Typing in a search box is typing, not playing; Escape still closes the panel.
@@ -1539,9 +1539,10 @@ function openJournal(): void {
     entry(places, icons?.icon(place.icon) ?? "", place.name, place.asksMet === 0 ? way : `${way} · ${place.asksMet === 1 ? "a good turn done" : `${place.asksMet} good turns done`}`, place.rumour ? "rumour" : "");
   }
   if (listed.length === 0) entry(places, "", "Nowhere yet", "Landmarks you come upon, or read of in a bottled note, are written here", "nowhere");
-  const foundCount = listed.filter((place) => !place.rumour).length;
-  const toldCount = listed.length - foundCount;
-  requireElement<HTMLElement>("#journal-place-count").textContent = toldCount === 0 ? `${foundCount} found` : `${foundCount} found · ${toldCount} told of`;
+  const foundCount = listed.filter((place) => !place.rumour && place.kind !== "sign").length;
+  const toldCount = listed.filter((place) => place.rumour).length;
+  const markedCount = listed.filter((place) => place.kind === "sign").length;
+  requireElement<HTMLElement>("#journal-place-count").textContent = [`${foundCount} found`, ...(toldCount === 0 ? [] : [`${toldCount} told of`]), ...(markedCount === 0 ? [] : [`${markedCount} marked`])].join(" · ");
   const stats = requireElement<HTMLElement>("#journal-stats");
   stats.replaceChildren();
   const figures: readonly (readonly [string, number | string])[] = [
@@ -1727,7 +1728,7 @@ function boot(): void {
   listen(requireElement<HTMLButtonElement>("#easel-wash"), "click", (() => { easelCells = [...BLANK_HANGING]; drawEasel(); }) as EventListener);
   listen(requireElement<HTMLFormElement>("#easel-form"), "submit", ((event: Event) => { event.preventDefault(); game?.paintHanging(easelCells.join("")); stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);
   const signBox = requireElement<HTMLTextAreaElement>("#sign-input");
-  listen(requireElement<HTMLFormElement>("#sign-form"), "submit", ((event: Event) => { event.preventDefault(); game?.writeSign(signBox.value); stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);
+  listen(requireElement<HTMLFormElement>("#sign-form"), "submit", ((event: Event) => { event.preventDefault(); game?.writeSign(signBox.value, requireElement<HTMLInputElement>("#sign-mark").checked); stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);
   // The page holds what the board holds: four lines of sixteen letters.
   listen(signBox, "input", (() => { const held = signBox.value.split("\n").slice(0, SIGN_LINES).map((line) => [...line].slice(0, SIGN_LINE_LENGTH).join("")).join("\n"); if (held !== signBox.value) signBox.value = held; }) as EventListener);
   listen(chatForm, "submit", ((event: Event) => { event.preventDefault(); game?.command(chatInput.value); chatInput.value = ""; stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);
@@ -1860,7 +1861,7 @@ const handle: CraftlandsHandle = Object.freeze({
   fillRecipe(index: number, all = false) { return game?.fillRecipe(index, all) ?? false; },
   beltSwap(container: SlotContainer, index: number, belt: number) { return game?.beltSwap(container, index, belt) ?? false; },
   gatherStack(index: number) { return game?.gatherStack(index) ?? false; },
-  writeSign(text: string) { const done = game?.writeSign(text) ?? false; stepTestFrame(); return done; },
+  writeSign(text: string, mark = false) { const done = game?.writeSign(text, mark) ?? false; stepTestFrame(); return done; },
   paintHanging(cells: string) { const done = game?.paintHanging(cells) ?? false; stepTestFrame(); return done; },
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   tidy(container: "inventory" | "chest" = "inventory") { return game?.tidy(container) ?? false; },
