@@ -4,6 +4,8 @@
 export const CHART_REACH = 3;
 /** The most chunks a chart remembers; past that it takes no more in. */
 export const CHARTED_MOST = 60_000;
+/** Chunks walked that earn the milestone Far Afield. */
+export const CHARTED_AFIELD = 400;
 /** Blocks to a pixel of the sheet at each fold: near, middle and far. */
 export const CHART_SCALES = Object.freeze([2, 4, 8] as const);
 

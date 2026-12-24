@@ -7119,6 +7119,14 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
     return { first, second, third, still: game().inspectChart().walked, open: game().inspectChart().open };
   });
   expect(walk).toEqual({ first: 49, second: 98, third: 105, still: 105, open: false });
+  // Four hundred chunks of it earn Far Afield.
+  const afield = await page.evaluate(() => {
+    const at = game().snapshot().player.position; const had = game().snapshot().milestones.includes("afield");
+    for (let hop = 1; hop <= 45; hop += 1) { game().command(`/tp ${at.x + hop * 16} 110 ${at.z}`); game().advance(0.4); }
+    game().advance(0.5);
+    return { had, walked: game().inspectChart().walked, has: game().snapshot().milestones.includes("afield") };
+  });
+  expect(afield).toEqual({ had: false, walked: 420, has: true });
 
   // Without a chart the sheet is bare and says how one is made.
   await page.keyboard.press("KeyM");
@@ -7191,6 +7199,11 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
   await page.click('[data-atlas="open"]');
   await expect(page.locator("#atlas")).toBeVisible();
   await page.click('[data-atlas="close"]');
+  // The journal counts the country walked among the journey's figures.
+  const walkedNow = await page.evaluate(() => game().inspectChart().walked);
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal-stats")).toContainText(`Country walked${walkedNow} chunks`);
+  await page.keyboard.press("Escape");
 
   // What has been walked is kept with the world.
   const before = await page.evaluate(() => { game().press("continue"); game().advance(0.05); game().press("save"); game().advance(0.1); return game().inspectChart().walked; });

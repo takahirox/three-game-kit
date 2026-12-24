@@ -1551,7 +1551,7 @@ function openJournal(): void {
   const stats = requireElement<HTMLElement>("#journal-stats");
   stats.replaceChildren();
   const figures: readonly (readonly [string, number | string])[] = [
-    ["Day", snapshot.day], ["Landmarks found", snapshot.discovered], ["Blocks broken", snapshot.stats.mined], ["Blocks set", snapshot.stats.placed],
+    ["Day", snapshot.day], ["Landmarks found", snapshot.discovered], ["Country walked", `${game?.charted().size ?? 0} chunks`], ["Blocks broken", snapshot.stats.mined], ["Blocks set", snapshot.stats.placed],
     ["Things made", snapshot.stats.crafted], ["Meals eaten", snapshot.stats.eaten], ["Creatures felled", snapshot.stats.kills], ["Times fallen", snapshot.stats.deaths],
   ];
   for (const [label, value] of figures) { const term = document.createElement("dt"); term.textContent = label; const figure = document.createElement("dd"); figure.textContent = String(value); stats.append(term, figure); }

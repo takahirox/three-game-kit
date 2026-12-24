@@ -34,7 +34,7 @@ import { MOB_DEFINITIONS, SQUALL_PASSES, createMob, createMobRng, damageMob, des
 import { hash3 } from "./shared/noise.js";
 import { peddlerName, peddlerOffers } from "./shared/barter.js";
 import { askDaysLeft, askPeriod, hamletAsk } from "./shared/asks.js";
-import { CHART_REACH, CHARTED_MOST, packCharted, unpackCharted } from "./shared/charting.js";
+import { CHART_REACH, CHARTED_AFIELD, CHARTED_MOST, packCharted, unpackCharted } from "./shared/charting.js";
 import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
 import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./shared/recipes.js";
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
@@ -125,6 +125,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "note", title: "Word from the Water", description: "Read a note the water gave up", item: "*note", icon: "bottled_note" },
   { id: "told", title: "As the Note Said", description: "Find a place a note told of", item: "*told", icon: "chart" },
   { id: "ask", title: "A Good Turn", description: "Bring a hamlet what it asks for", item: "*ask", icon: "bread" },
+  { id: "afield", title: "Far Afield", description: "Walk four hundred chunks of country", item: "*afield", icon: "chart" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 /** The order a tidied pack is laid out in: the order of the creative stores. */
@@ -4141,6 +4142,7 @@ class Game implements CraftlandsGame {
       this.walked.add(key);
       this.dirtySinceSave = true;
     }
+    if (this.walked.size >= CHARTED_AFIELD && !this.unlocked.has("afield")) this.pendingObtained.add("*afield");
   }
 
   charted(): ReadonlySet<string> { return this.walked; }
