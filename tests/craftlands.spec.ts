@@ -749,7 +749,7 @@ test("Craftlands fuses and stores: a lit keg outlasts a save, and a chest in the
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands ambience: the mix follows daylight, height, depth and water", async ({ page }) => {
+test("Craftlands ambience: the mix follows daylight, height, depth and water, and the music the hour, the depth and the realm", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -760,10 +760,23 @@ test("Craftlands ambience: the mix follows daylight, height, depth and water", a
   const mixes = await page.evaluate(() => {
     const mix = () => ({ ...game().inspectAmbience()! });
     const home = game().snapshot().player.position;
+    const title = game().inspectMusic();
     game().command("/time set noon"); game().advance(0.4);
     const noon = mix();
+    const music: Record<string, string | null> = { title, noon: game().inspectMusic() };
     game().command("/time set midnight"); game().advance(0.4);
     const midnight = mix();
+    music["midnight"] = game().inspectMusic();
+    // The piece holds through the half-light: sunrise does not change it, the morning does, and sunset leaves the day's playing.
+    game().command("/time set 6000"); game().advance(0.4);
+    music["sunrise"] = game().inspectMusic();
+    game().command("/time set 8000"); game().advance(0.4);
+    music["morning"] = game().inspectMusic();
+    game().command("/time set 18000"); game().advance(0.4);
+    music["sunset"] = game().inspectMusic();
+    game().command("/time set 21000"); game().advance(0.4);
+    music["evening"] = game().inspectMusic();
+    game().command("/time set midnight"); game().advance(0.4);
     game().command("/gamemode creative"); game().press("fly-toggle"); game().advance(0.1);
     game().command(`/tp ${home.x} 140 ${home.z}`); game().advance(0.4);
     const aloft = mix();
@@ -771,12 +784,61 @@ test("Craftlands ambience: the mix follows daylight, height, depth and water", a
     const under = mix();
     game().command("/tp 72 64.5 -121"); game().command("/time set noon"); game().advance(0.5);
     const afloat = mix();
+    music["afloat"] = game().inspectMusic();
     game().command(`/tp ${home.x} 30 ${home.z}`); game().advance(0.4);
     const deep = mix();
+    music["deep"] = game().inspectMusic();
     game().loadScenario("gloam"); game().advance(0.4);
     const gloam = mix();
-    return { noon, midnight, aloft, under, afloat, deep, gloam };
+    music["gloam"] = game().inspectMusic();
+    return { noon, midnight, aloft, under, afloat, deep, gloam, music };
   });
+  expect(mixes.music).toEqual({ title: "music.calm", noon: "music.calm", midnight: "music.night", sunrise: "music.night", morning: "music.calm", sunset: "music.calm", evening: "music.night", afloat: "music.calm", deep: "music.deep", gloam: "music.gloam" });
+  // The chooser on its own: slack at every threshold, and the title screen keeps the day's piece.
+  const chosen = await page.evaluate(async () => {
+    const { musicFor, MUSIC_PIECES } = await import("/showcases/craftlands/src/client/ambience.ts" as string) as { musicFor: (context: { title: boolean; realm: string; daylight: number; depth: number }, last: string) => string; MUSIC_PIECES: readonly string[] };
+    const at = (daylight: number, depth: number, last: string, realm = "overworld", title = false) => musicFor({ title, realm, daylight, depth }, last);
+    return {
+      pieces: [...MUSIC_PIECES],
+      dusk: [at(0.3, 0, "music.calm"), at(0.3, 0, "music.night"), at(0.2, 0, "music.calm"), at(0.45, 0, "music.night")],
+      cave: [at(1, 0.6, "music.calm"), at(1, 0.95, "music.calm"), at(1, 0.6, "music.deep"), at(1, 0.3, "music.deep"), at(0, 0.3, "music.deep")],
+      fromGloam: [at(0.3, 0, "music.gloam"), at(0.35, 0, "music.gloam"), at(0, 1, "music.calm", "gloam")],
+      title: at(0, 1, "music.night", "overworld", true),
+    };
+  });
+  expect(chosen).toEqual({
+    pieces: ["music.calm", "music.night", "music.deep", "music.gloam"],
+    dusk: ["music.calm", "music.night", "music.night", "music.calm"],
+    cave: ["music.calm", "music.deep", "music.deep", "music.calm", "music.night"],
+    fromGloam: ["music.night", "music.calm", "music.gloam"],
+    title: "music.calm",
+  });
+  // The two new pieces themselves: sound from end to end, well inside full scale, and silent at both ends so the loop does not click.
+  const pieces = await page.evaluate(async () => {
+    const sounds = await import("/showcases/craftlands/src/client/sounds.ts" as string) as Record<string, (context: BaseAudioContext) => AudioBuffer>;
+    const context = new OfflineAudioContext(2, 1, 22050);
+    const measure = (buffer: AudioBuffer) => {
+      const left = buffer.getChannelData(0); const right = buffer.getChannelData(1);
+      let peak = 0; let finite = true; const tenths = new Array<number>(10).fill(0);
+      for (let i = 0; i < left.length; i += 1) {
+        const l = left[i]!; const r = right[i]!;
+        if (!Number.isFinite(l) || !Number.isFinite(r)) finite = false;
+        peak = Math.max(peak, Math.abs(l), Math.abs(r));
+        tenths[Math.min(9, Math.floor(i * 10 / left.length))]! += l * l + r * r;
+      }
+      return { seconds: buffer.duration, finite, peak, quietest: Math.sqrt(Math.min(...tenths) / (left.length / 10) / 2), ends: Math.max(Math.abs(left[0]!), Math.abs(right[0]!), Math.abs(left[left.length - 1]!), Math.abs(right[right.length - 1]!)) };
+    };
+    return { night: measure(sounds["synthesiseNightMusic"]!(context)), deep: measure(sounds["synthesiseDeepMusic"]!(context)) };
+  });
+  for (const piece of [pieces.night, pieces.deep]) {
+    expect(piece.finite).toBe(true);
+    expect(piece.peak).toBeGreaterThan(0.08);
+    expect(piece.peak).toBeLessThan(0.6);
+    expect(piece.quietest).toBeGreaterThan(0.002);
+    expect(piece.ends).toBeLessThan(0.001);
+  }
+  expect(pieces.night.seconds).toBe(56);
+  expect(pieces.deep.seconds).toBe(60);
   // Day over the meadow: a light wind and birds; night brings the insects out and sends the birds to roost.
   expect(mixes.noon).toMatchObject({ night: 0, deep: 0, under: 0, shore: 0, birds: 1 });
   expect(mixes.noon.wind).toBeCloseTo(0.35, 5);

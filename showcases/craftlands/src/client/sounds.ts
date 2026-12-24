@@ -243,6 +243,98 @@ export function synthesiseGloamMusic(context: AudioContext, seed = 23): AudioBuf
 }
 
 /** Renders every clip into an AudioBuffer of the given context. */
+/**
+ * The night's music: a slow nocturne in a low minor pentatonic. Soft felt-hammered notes, some answered a third
+ * or so up a moment later, over a pad that leans from one open fifth to another and back.
+ */
+export function synthesiseNightMusic(context: AudioContext, seed = 61): AudioBuffer {
+  const sampleRate = context.sampleRate;
+  const seconds = 56;
+  const buffer = context.createBuffer(2, seconds * sampleRate, sampleRate);
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  const random = mulberry(seed);
+  // A, C, D, E, G over two octaves, from the A two below middle C.
+  const scale = [110.0, 130.81, 146.83, 164.81, 196.0, 220.0, 261.63, 293.66, 329.63];
+  for (let i = 0; i < buffer.length; i += 1) {
+    const t = i / sampleRate;
+    const edge = Math.min(1, t / 5, (seconds - t) / 5);
+    // The pad leans from A and E to F and C and back, twice in the piece.
+    const lean = 0.5 - 0.5 * Math.cos(2 * Math.PI * t / 28);
+    const home = Math.sin(2 * Math.PI * 110.0 * t) + 0.7 * Math.sin(2 * Math.PI * 164.81 * t);
+    const away = Math.sin(2 * Math.PI * 87.31 * t) + 0.7 * Math.sin(2 * Math.PI * 130.81 * t);
+    const pad = (home * (1 - lean) + away * lean) * 0.022 * edge * (0.8 + 0.2 * Math.sin(2 * Math.PI * t / 7));
+    left[i] = pad;
+    right[i] = pad;
+  }
+  let t = 3;
+  while (t < seconds - 9) {
+    const index = Math.floor(random() * scale.length);
+    const answered = random() < 0.45;
+    const wait = 0.9 + random() * 0.4;
+    const pan = random() * 0.8 - 0.4;
+    const notes = answered ? [scale[index]!, scale[Math.min(scale.length - 1, index + 2)]!] : [scale[index]!];
+    notes.forEach((frequency, voice) => {
+      const start = Math.floor((t + voice * wait) * sampleRate);
+      const end = Math.min(buffer.length, start + Math.floor(7 * sampleRate));
+      const side = voice === 0 ? pan : -pan;
+      for (let i = start; i < end; i += 1) {
+        const local = (i - start) / sampleRate;
+        // Felt on the hammer: the note comes up over a twentieth of a second rather than at once, and its overtones go first.
+        const envelope = Math.min(1, local / 0.05) * Math.exp(-local * 0.7) * Math.min(1, (end - i) / (0.05 * sampleRate));
+        const sample = (Math.sin(2 * Math.PI * frequency * local) + 0.22 * Math.sin(4 * Math.PI * frequency * local) * Math.exp(-local * 2) + 0.06 * Math.sin(6 * Math.PI * frequency * local) * Math.exp(-local * 4)) * envelope * (voice === 0 ? 0.1 : 0.07);
+        left[i] = (left[i] ?? 0) + sample * (1 - side);
+        right[i] = (right[i] ?? 0) + sample * (1 + side);
+      }
+    });
+    t += 2.8 + random() * 3.6;
+  }
+  return buffer;
+}
+
+/**
+ * The music of deep stone: two low bowed tones a fifth apart, each beating slowly against a neighbour, and now
+ * and then a high note struck somewhere far off and thrown back twice by the rock.
+ */
+export function synthesiseDeepMusic(context: AudioContext, seed = 97): AudioBuffer {
+  const sampleRate = context.sampleRate;
+  const seconds = 60;
+  const buffer = context.createBuffer(2, seconds * sampleRate, sampleRate);
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  const random = mulberry(seed);
+  for (let i = 0; i < buffer.length; i += 1) {
+    const t = i / sampleRate;
+    const edge = Math.min(1, t / 6, (seconds - t) / 6);
+    const low = Math.sin(2 * Math.PI * 82.41 * t) + Math.sin(2 * Math.PI * 82.83 * t);
+    const fifth = Math.sin(2 * Math.PI * 123.47 * t) + Math.sin(2 * Math.PI * 124.02 * t);
+    const bowed = (low + 0.6 * fifth) * 0.023 * edge * (0.65 + 0.35 * Math.sin(2 * Math.PI * t / 20));
+    left[i] = bowed;
+    right[i] = bowed;
+  }
+  // E, G, A, B, D, E: the notes over the drone that do not quarrel with it.
+  const scale = [329.63, 392.0, 440.0, 493.88, 587.33, 659.25];
+  let t = 5;
+  while (t < seconds - 13) {
+    const frequency = scale[Math.floor(random() * scale.length)]!;
+    const pan = random() < 0.5 ? -0.5 : 0.5;
+    // The note, then the rock's two answers: later, fainter, duller, and from the other side.
+    [[0, 1, pan], [0.42, 0.42, -pan], [0.84, 0.18, pan * 0.4]].forEach(([delay, gain, side], echo) => {
+      const start = Math.floor((t + delay!) * sampleRate);
+      const end = Math.min(buffer.length, start + Math.floor(9 * sampleRate));
+      for (let i = start; i < end; i += 1) {
+        const local = (i - start) / sampleRate;
+        const envelope = Math.min(1, local / 0.006) * Math.exp(-local * 0.5) * Math.min(1, (end - i) / (0.05 * sampleRate));
+        const sample = (Math.sin(2 * Math.PI * frequency * local) + (echo === 0 ? 0.3 : 0.1) * Math.sin(2 * Math.PI * frequency * 3.01 * local) * Math.exp(-local * 2.4)) * envelope * 0.066 * gain!;
+        left[i] = (left[i] ?? 0) + sample * (1 - side!);
+        right[i] = (right[i] ?? 0) + sample * (1 + side!);
+      }
+    });
+    t += 6 + random() * 7;
+  }
+  return buffer;
+}
+
 export function synthesiseSoundBank(context: AudioContext): SoundBank {
   const sampleRate = context.sampleRate;
   const buffers = new Map<string, AudioBuffer>();

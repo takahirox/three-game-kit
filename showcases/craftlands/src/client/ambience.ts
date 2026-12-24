@@ -67,3 +67,30 @@ export function ambienceMix(context: AmbienceContext): AmbienceMix {
   const frogs = context.biome === "Reedmire" && context.exposed ? clamp(Math.max(1 - context.daylight * 1.8, context.rain * 0.7) * (1 - aloft)) : 0;
   return Object.freeze({ wind, night, deep: depth, under: 0, shore: clamp(context.nearWater * open), birds, frogs });
 }
+
+export const MUSIC_PIECES = Object.freeze(["music.calm", "music.night", "music.deep", "music.gloam"] as const);
+export type MusicPiece = (typeof MUSIC_PIECES)[number];
+
+export interface MusicContext {
+  /** The title screen keeps the day's piece whatever the hour behind it. */
+  readonly title: boolean;
+  readonly realm: string;
+  /** 0 at night to 1 in full day. */
+  readonly daylight: number;
+  /** 0 at the surface or under a roof near it, to 1 well under the ground. */
+  readonly depth: number;
+}
+
+/**
+ * Which piece the moment calls for. The Gloam has its own; deep stone has its own; the open world has one for the
+ * day and one for the night. Each change has slack in it — the piece now playing holds on through the dusk, the
+ * dawn and the mouth of a cave — so standing on a threshold does not flick the music back and forth.
+ */
+export function musicFor(context: MusicContext, last: MusicPiece): MusicPiece {
+  if (context.title) return "music.calm";
+  if (context.realm === "gloam") return "music.gloam";
+  if (context.depth >= 0.9 || (last === "music.deep" && context.depth > 0.4)) return "music.deep";
+  if (context.daylight < 0.22) return "music.night";
+  if (context.daylight > 0.4) return "music.calm";
+  return last === "music.night" || last === "music.calm" ? last : context.daylight < 0.31 ? "music.night" : "music.calm";
+}
