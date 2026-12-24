@@ -1,8 +1,9 @@
 /// <reference lib="dom" />
 /**
- * Touch controls in the spirit of Minecraft's pocket edition: a floating joystick on the left half
+ * Touch controls for phones and tablets: a floating joystick on the left half
  * (push to the rim to sprint), drag on the right half to look, tap to place / use, long-press to
- * mine / attack (or eat when holding food), plus jump, sneak, inventory and pause buttons.
+ * mine / attack (or eat when holding food, draw a thornbow, raise a buckler), plus jump, sneak, squint,
+ * inventory and pause buttons.
  * The host stays framework-neutral: this module only calls the game handle's public input methods.
  */
 import type { Action, CraftlandsSnapshot, HeldInput } from "../shared/state.js";
@@ -16,9 +17,11 @@ export interface TouchTarget {
   look(deltaYaw: number, deltaPitch: number): void;
   sensitivity(): number;
   onGesture(): void;
+  /** Narrows or widens the view (the squint button), where the host offers it. */
+  squint?(on: boolean): void;
 }
 
-export interface TouchControls { readonly active: boolean; dispose(): void; inspect(): Readonly<{ moveTouch: boolean; lookTouch: boolean; holding: string | null; sneaking: boolean }>; }
+export interface TouchControls { readonly active: boolean; dispose(): void; inspect(): Readonly<{ moveTouch: boolean; lookTouch: boolean; holding: string | null; sneaking: boolean; squinting: boolean }>; }
 
 const JOYSTICK_RADIUS = 56;
 const HOLD_MS = 280;
@@ -51,6 +54,7 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
   let holdTimer: ReturnType<typeof setTimeout> | null = null;
   let holding: "attack" | "use" | null = null;
   let sneaking = false;
+  let squinting = false;
 
   const playing = (): boolean => { const s = target.snapshot(); return s !== null && s.phase === "playing" && s.screen === "none"; };
 
@@ -73,9 +77,11 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
     holdTimer = null;
     if (lookId === null || !playing()) return;
     const held = target.snapshot()?.heldItem ?? null;
-    const food = held !== null && itemByKey(held.key)?.food !== null && itemByKey(held.key) !== undefined;
-    holding = food ? "use" : "attack";
-    target.setHeld(food ? { use: true } : { attack: true });
+    // Things that are used by holding — food eaten, a thornbow drawn, a buckler raised — take the long press as use.
+    const item = held === null ? undefined : itemByKey(held.key);
+    const kept = item !== undefined && (item.food !== null || item.tool?.type === "bow" || item.tool?.type === "buckler");
+    holding = kept ? "use" : "attack";
+    target.setHeld(kept ? { use: true } : { attack: true });
   };
 
   const tap = (): void => {
@@ -165,6 +171,7 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
         case "pause": target.press("escape"); break;
         case "drop": target.press("drop"); break;
         case "perspective": target.press("toggle-perspective"); break;
+        case "squint": squinting = !squinting; target.squint?.(squinting); button.classList.toggle("active", squinting); break;
         default: break;
       }
     }) as EventListener, { passive: false });
@@ -180,8 +187,9 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
 
   return Object.freeze({
     get active(): boolean { return true; },
-    inspect() { return Object.freeze({ moveTouch: moveId !== null, lookTouch: lookId !== null, holding, sneaking }); },
+    inspect() { return Object.freeze({ moveTouch: moveId !== null, lookTouch: lookId !== null, holding, sneaking, squinting }); },
     dispose(): void {
+      if (squinting) { squinting = false; target.squint?.(false); }
       stopMove();
       stopLook();
       for (const remove of removers.splice(0)) remove();
