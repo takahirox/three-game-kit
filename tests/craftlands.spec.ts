@@ -2306,9 +2306,27 @@ test.describe("touch", () => {
     await page.tap('[data-atlas="close"]');
     await expect(page.locator("#atlas")).toBeHidden();
     expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+    // A milestone is announced under the ribbon, clear of the buttons too.
+    const toast = await page.evaluate(() => {
+      game().give("oak_log", 1); game().advance(1.2);
+      const note = document.querySelector<HTMLElement>("#toast")!; const box = note.getBoundingClientRect();
+      const under = [...document.querySelectorAll<HTMLElement>(".touch-button")].filter((button) => { const b = button.getBoundingClientRect(); return b.width > 0 && b.left < box.right && box.left < b.right && b.top < box.bottom && box.top < b.bottom; }).map((button) => button.dataset["touch"] ?? "");
+      return { shown: !note.hidden && box.width > 0, middle: Math.abs((box.left + box.right) / 2 - innerWidth / 2), under };
+    });
+    expect(toast.shown).toBe(true);
+    expect(toast.middle).toBeLessThan(4);
+    expect(toast.under).toEqual([]);
     await page.tap('[data-touch="pause"]');
     await page.evaluate(() => game().advance(0.1));
     expect((await page.evaluate(() => game().snapshot())).phase).toBe("paused");
+    // On a short screen the options scroll and Done stays in sight beneath them.
+    await page.locator('.screen:not([hidden]) [data-options="open"]').tap();
+    const done = await page.evaluate(() => { const box = document.querySelector<HTMLElement>('#options > [data-options="close"]')!.getBoundingClientRect(); const menu = document.querySelector<HTMLElement>("#options .options-menu")!; return { bottom: box.bottom, top: box.top, height: innerHeight, scrolls: menu.scrollHeight > menu.clientHeight, menuBottom: menu.getBoundingClientRect().bottom }; });
+    expect(done.bottom).toBeLessThanOrEqual(done.height);
+    expect(done.top).toBeGreaterThanOrEqual(done.menuBottom);
+    expect(done.scrolls).toBe(true);
+    await page.tap('#options > [data-options="close"]');
+    await expect(page.locator("#options")).toBeHidden();
     expect(pageErrors).toEqual([]);
     expect(await page.evaluate(() => game().errors())).toEqual([]);
     await page.evaluate(() => game().dispose());
