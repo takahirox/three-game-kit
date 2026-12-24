@@ -22,7 +22,7 @@ import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { ARMOR_SLOT_NAMES, CREATIVE_ITEMS, armorOf, itemByKey } from "./shared/items.js";
 import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
-import { DAY_TICKS, SAVE_SLOT, TUNING, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
+import { DAY_TICKS, SAVE_SLOT, SAVE_VERSION, TUNING, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
 
 type HostMode = "normal" | "test";
 interface HostError { readonly source: string; readonly message: string; }
@@ -73,6 +73,10 @@ export interface CraftlandsHandle {
   inspectAmbience(): AmbienceMix | null;
   /** The piece of music the moment calls for. */
   inspectMusic(): MusicPiece | null;
+  /** The open world's save as the text of the file "Keep a Copy" writes; null where nothing is saved. */
+  exportWorld(): string | null;
+  /** Puts such a text in the open world's place (the page must be loaded again to open it); says why not when it cannot. */
+  importWorld(text: string, replace?: boolean): Readonly<{ ok: boolean; message: string }>;
   inspectGamepad(): ReturnType<GamepadControls["inspect"]> | null;
   inspectInventory(): Readonly<Record<string, number>> | null;
   inspectLeaks(): Readonly<{ hostListeners: number; rafActive: boolean; pointerLocked: boolean; hostDisposed: boolean; game: CraftlandsLeakInspection | null }>;
@@ -125,6 +129,55 @@ function peekWorld(index: number): Readonly<{ day: number; seed: number }> | nul
     return Object.freeze({ day: Math.floor((typeof data.playTicks === "number" ? data.playTicks : 0) / DAY_TICKS) + 1, seed: data.seed });
   } catch { return null; }
 }
+
+// --- Kept copies: a world leaves the browser as a file, and comes back from one ---
+
+const COPY_MARK = "craftlands";
+/** Browser storage holds about five million characters to an origin: nothing longer than this can be a world. */
+const COPY_LIMIT = 6_000_000;
+type CopyReading = Readonly<{ ok: true; raw: string; day: number; seed: number }> | Readonly<{ ok: false; message: string }>;
+
+/** The open world's save as the text of a file to keep; null where nothing is saved or nothing is stored. */
+function worldCopy(): string | null {
+  if (!storedSaves) return null;
+  try {
+    const raw = localStorage.getItem(`${worldPrefix(currentWorld)}${SAVE_SLOT}`);
+    if (raw === null) return null;
+    const kept = JSON.parse(raw) as { schemaVersion?: unknown; data?: unknown };
+    return JSON.stringify({ game: COPY_MARK, schemaVersion: kept.schemaVersion, data: kept.data });
+  } catch { return null; }
+}
+
+/** Reads a kept copy: what it would put in storage and what it says of itself, or why it cannot be a world. */
+function readCopy(text: string): CopyReading {
+  const not = (message: string): CopyReading => Object.freeze({ ok: false, message });
+  if (text.length > COPY_LIMIT) return not("That file is too large to be a world");
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return not("That file is not a Craftlands world"); }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return not("That file is not a Craftlands world");
+  const copy = parsed as { game?: unknown; schemaVersion?: unknown; data?: unknown };
+  if (copy.game !== COPY_MARK || typeof copy.schemaVersion !== "number" || !Number.isSafeInteger(copy.schemaVersion) || copy.schemaVersion < 1) return not("That file is not a Craftlands world");
+  if (copy.schemaVersion > SAVE_VERSION) return not("That world was kept by a newer Craftlands than this one");
+  if (typeof copy.data !== "object" || copy.data === null || Array.isArray(copy.data)) return not("That file is not a Craftlands world");
+  const data = copy.data as { seed?: unknown; playTicks?: unknown };
+  if (typeof data.seed !== "number" || !Number.isSafeInteger(data.seed) || data.seed <= 0) return not("That file is not a Craftlands world");
+  const ticks = typeof data.playTicks === "number" && Number.isFinite(data.playTicks) && data.playTicks > 0 ? data.playTicks : 0;
+  return Object.freeze({ ok: true, raw: JSON.stringify({ schemaVersion: copy.schemaVersion, data: copy.data }), day: Math.floor(ticks / DAY_TICKS) + 1, seed: data.seed });
+}
+
+/** Puts a kept copy in the open world's place; one already there is only written over when that is asked for. */
+function bringIn(text: string, replace: boolean): Readonly<{ ok: boolean; message: string }> {
+  if (!storedSaves) return Object.freeze({ ok: false, message: "This page keeps nothing between visits" });
+  const reading = readCopy(text);
+  if (!reading.ok) return reading;
+  try {
+    const key = `${worldPrefix(currentWorld)}${SAVE_SLOT}`;
+    if (!replace && localStorage.getItem(key) !== null) return Object.freeze({ ok: false, message: `World ${currentWorld} already holds a world` });
+    localStorage.setItem(key, reading.raw);
+  } catch { return Object.freeze({ ok: false, message: "The browser would not store it" }); }
+  return Object.freeze({ ok: true, message: `day ${reading.day}, seed ${reading.seed}` });
+}
+
 const distanceParam = Number(params.get("distance"));
 const hostErrors: HostError[] = [];
 const held = new Set<string>();
@@ -620,12 +673,24 @@ function drawWorlds(snapshot: CraftlandsSnapshot): void {
   }
   for (let index = 1; index <= WORLD_COUNT; index += 1) {
     const button = row.children[index - 1] as HTMLButtonElement;
-    const kept = index === currentWorld ? (snapshot.hasSave ? { day: snapshot.day, seed: snapshot.seed } : null) : peekWorld(index);
+    // The open world speaks for itself; when its place holds a save it could not open (one from another seed), that is still shown.
+    const kept = index === currentWorld && snapshot.hasSave ? { day: snapshot.day, seed: snapshot.seed } : peekWorld(index);
     const note = kept === null ? "empty" : `day ${kept.day}`;
     const small = button.querySelector("small")!;
     if (small.textContent !== note) small.textContent = note;
     button.title = kept === null ? "Nothing saved here yet" : `Seed ${kept.seed}`;
   }
+}
+
+/**
+ * The seed the open world is raised from: the one asked for in the address, else the one its save was made with
+ * (a save only opens over its own seed, so a world begun from a chosen seed is found again without it), else its place's own.
+ */
+function worldSeed(): { seed?: number } {
+  if (Number.isSafeInteger(seedParam) && seedParam > 0) return { seed: seedParam };
+  const kept = peekWorld(currentWorld);
+  if (kept !== null && Number.isSafeInteger(kept.seed) && kept.seed > 0) return { seed: kept.seed };
+  return currentWorld > 1 ? { seed: 8675309 + (currentWorld - 1) * 104729 } : {};
 }
 
 function createSaveAdapter(): SaveAdapter {
@@ -1401,6 +1466,52 @@ function boot(): void {
   const help = requireElement<HTMLElement>("#help");
   listen(requireElement<HTMLButtonElement>("#btn-help"), "click", (() => { help.hidden = !help.hidden; }) as EventListener);
   listen(requireElement<HTMLButtonElement>("#btn-seed"), "click", (() => { const next = prompt("World seed (number)", String(game?.snapshot().seed ?? "")); if (next !== null && Number.isSafeInteger(Number(next)) && Number(next) > 0) { const url = new URL(location.href); url.searchParams.set("seed", next); location.href = url.toString(); } }) as EventListener);
+  // Kept copies: the open world goes out as a file, and a file comes in to take its place (asked twice if one is there).
+  const copyNote = requireElement<HTMLElement>("#worlds-note");
+  const bringButton = requireElement<HTMLButtonElement>("#btn-import");
+  let offered: string | null = null;
+  let offerTimer = 0;
+  const withdraw = (): void => { offered = null; clearTimeout(offerTimer); bringButton.textContent = "Bring One In"; };
+  const brought = (outcome: Readonly<{ ok: boolean; message: string }>): void => {
+    withdraw();
+    copyNote.textContent = outcome.ok ? `Brought in: ${outcome.message}` : outcome.message;
+    if (outcome.ok && mode === "normal") location.reload();
+  };
+  const offer = (text: string): void => {
+    const reading = readCopy(text);
+    if (!reading.ok) { withdraw(); copyNote.textContent = reading.message; return; }
+    if (worldCopy() === null) { brought(bringIn(text, false)); return; }
+    offered = text;
+    bringButton.textContent = `Replace World ${currentWorld}`;
+    copyNote.textContent = `That is day ${reading.day} of seed ${reading.seed}. Press again to put it in place of World ${currentWorld}.`;
+    clearTimeout(offerTimer);
+    offerTimer = window.setTimeout(() => { if (offered !== null) { withdraw(); copyNote.textContent = ""; } }, 12_000);
+  };
+  listen(requireElement<HTMLButtonElement>("#btn-export"), "click", (() => {
+    withdraw();
+    const text = worldCopy();
+    if (text === null) { copyNote.textContent = storedSaves ? `World ${currentWorld} has nothing saved to keep a copy of` : "This page keeps nothing between visits"; return; }
+    const reading = readCopy(text);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    link.download = `craftlands-world-${currentWorld}-day-${reading.ok ? reading.day : 1}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    copyNote.textContent = `A copy of World ${currentWorld} is in your downloads`;
+  }) as EventListener);
+  listen(bringButton, "click", (() => {
+    if (offered !== null) { brought(bringIn(offered, true)); return; }
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json,application/json";
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (file === undefined) return;
+      if (file.size > COPY_LIMIT) { copyNote.textContent = "That file is too large to be a world"; return; }
+      void file.text().then(offer, () => { copyNote.textContent = "That file could not be read"; });
+    });
+    input.click();
+  }) as EventListener);
   const chatForm = requireElement<HTMLFormElement>("#chat-form");
   const chatInput = requireElement<HTMLInputElement>("#chat-input");
   // The easel: press or drag on the cloth to lay the chosen paint; the paints under it are those whose dye is in the pack.
@@ -1447,7 +1558,7 @@ function boot(): void {
     playSound("click", 0.6, 1);
     const fromTitle = game?.snapshot().phase === "title";
     // A new world takes the place of the one saved here, so the button asks once before it does.
-    if (fromTitle && action === "start" && game?.snapshot().hasSave === true && !replaceArmed) { armReplace(); return; }
+    if (fromTitle && action === "start" && (game?.snapshot().hasSave === true || peekWorld(currentWorld) !== null) && !replaceArmed) { armReplace(); return; }
     if (replaceArmed) disarmReplace();
     if (fromTitle && (action === "start" || action === "continue") && mode === "normal") {
       // Paint the loading screen before the synchronous terrain build freezes the main thread for a moment.
@@ -1467,7 +1578,7 @@ function boot(): void {
     stepTestFrame();
     if (mode === "normal" && (action === "start" || action === "continue" || action === "respawn")) lockPointer();
   });
-  game = createCraftlandsGame({ renderer, hudAdapter: adapter, saveAdapter: createSaveAdapter(), testMode: mode === "test", audio, ...(Number.isSafeInteger(seedParam) && seedParam > 0 ? { seed: seedParam } : currentWorld > 1 ? { seed: 8675309 + (currentWorld - 1) * 104729 } : {}), ...(Number.isSafeInteger(distanceParam) && distanceParam > 0 ? { simulationDistance: distanceParam } : {}) });
+  game = createCraftlandsGame({ renderer, hudAdapter: adapter, saveAdapter: createSaveAdapter(), testMode: mode === "test", audio, ...worldSeed(), ...(Number.isSafeInteger(distanceParam) && distanceParam > 0 ? { simulationDistance: distanceParam } : {}) });
   wireSounds(game);
   {
     const bound = game;
@@ -1594,6 +1705,8 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectSave() { return game?.inspectSave() ?? null; },
   inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
   inspectMusic() { return game === null ? null : chooseMusic(game.snapshot()); },
+  exportWorld() { return worldCopy(); },
+  importWorld(text: string, replace = false) { return bringIn(String(text), replace === true); },
   inspectGamepad() { return padControls?.inspect() ?? null; },
   inspectInventory() { return game?.inspectInventory() ?? null; },
   inspectTouch() { return touchControls === null ? Object.freeze({ enabled: touchMode, moveTouch: false, lookTouch: false, holding: null, sneaking: false, squinting: false }) : Object.freeze({ enabled: true, ...touchControls.inspect() }); },
