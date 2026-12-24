@@ -34,6 +34,7 @@
         <div id="veil" class="veil" aria-hidden="true" hidden></div>
         <div id="squint" class="squint" aria-hidden="true" hidden></div>
         <div id="saved" class="saved" hidden>World saved</div>
+        <div id="shutter" class="shutter" aria-hidden="true" hidden></div>
         <div id="effects" class="effects" aria-live="polite" hidden></div>
         <div id="boss" class="boss" hidden><b></b><span><i></i></span></div>
         <div id="chart" class="chart" aria-hidden="true" hidden><canvas width="96" height="96"></canvas><i></i></div>
@@ -62,19 +63,21 @@
             <div class="menu-row"><button type="button" class="btn small" id="btn-seed">Seed <span id="seed-label">0</span></button><button type="button" class="btn small" id="btn-help">Controls</button></div>
             <button type="button" class="btn" data-options="open">Options</button>
             <div class="worlds" id="worlds" role="group" aria-label="Worlds"></div>
+            <div class="menu-row copies"><button type="button" class="btn small" id="btn-export">Keep a Copy</button><button type="button" class="btn small" id="btn-import">Bring One In</button></div>
+            <small id="worlds-note" class="worlds-note" role="status"></small>
           </div>
           <div class="corner left">Craftlands 0.2 · three-game-kit</div>
           <div class="corner right">An original showcase. Every texture and sound is generated at runtime.</div>
           <div id="help" class="help" hidden>
             <b>Controls</b>
             W A S D move · Mouse look · Space jump · Shift sneak · Ctrl / double-tap W sprint<br />
-            Left click dig / strike · Right click place / use / eat · Q drop · E pack · 1–9 / wheel belt<br />
-            Esc menu · T chat &amp; /commands · J journal · C squint · F3 readout · F5 camera · F1 hide HUD · F save<br />
+            Left click dig / strike · Right click place / use / eat · Middle click reach for that block · Q drop · E pack · 1–9 / wheel belt<br />
+            Esc menu · T chat &amp; /commands · J journal · C squint · F3 readout · F5 camera · F1 hide HUD · F2 postcard · F save<br />
             Hold right click to draw a thornbow or raise a buckler.<br />
             Creative: double-tap Space to fly, Space up / Shift down.<br />
             <b>Gamepad</b>
             Left stick move (click to sprint) · Right stick look · A jump · B sneak · X drop · Y pack<br />
-            Left trigger place / use · Right trigger dig / strike · Bumpers belt · Start menu · Back camera<br />
+            Left trigger place / use · Right trigger dig / strike · Bumpers belt · D-pad down reach · Start menu · Back camera<br />
             In menus: stick moves the cursor, d-pad hops between slots · A take · X split · Y quick-move · B close.
           </div>
         </section>
@@ -84,7 +87,7 @@
           <div class="menu">
             <button type="button" class="btn primary" data-hud-action="continue">Back to the World</button>
             <div class="menu-row"><button type="button" class="btn small" data-hud-action="mode">Toggle Creative</button><button type="button" class="btn small" data-hud-action="save">Save World</button></div>
-            <div class="menu-row"><button type="button" class="btn" data-journal="open">Journal</button><button type="button" class="btn" data-options="open">Options</button></div>
+            <div class="menu-row"><button type="button" class="btn" data-journal="open">Journal</button><button type="button" class="btn" data-options="open">Options</button><button type="button" class="btn" id="btn-postcard" title="Keep the view as a picture (F2)">Postcard</button></div>
             <button type="button" class="btn" data-hud-action="quit">Save and Leave</button>
           </div>
         </section>

@@ -9,7 +9,7 @@ export type GameMode = "survival" | "creative";
 export type Action =
   | "jump" | "jump-end" | "attack-start" | "attack-end" | "use-start" | "use-end" | "sprint-start" | "sprint-end" | "sneak-start" | "sneak-end"
   | "select-1" | "select-2" | "select-3" | "select-4" | "select-5" | "select-6" | "select-7" | "select-8" | "select-9"
-  | "next-slot" | "previous-slot" | "drop" | "inventory" | "escape" | "start" | "continue" | "respawn" | "save" | "quit" | "toggle-perspective" | "toggle-debug" | "toggle-hud" | "chat" | "fly-toggle";
+  | "next-slot" | "previous-slot" | "drop" | "inventory" | "escape" | "start" | "continue" | "respawn" | "save" | "quit" | "toggle-perspective" | "toggle-debug" | "toggle-hud" | "chat" | "fly-toggle" | "pick";
 export type WeatherKind = "clear" | "rain";
 export type Scenario = "spawn" | "tree" | "stone" | "iron" | "diamond" | "cliff" | "water" | "cave" | "night" | "crafting" | "furnace" | "chest" | "mobs" | "homestead" | "basin" | "landmark" | "tower" | "camp" | "shrine" | "hut" | "hamlet" | "delving" | "gloam" | "stones" | "plot";
 

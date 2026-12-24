@@ -29,7 +29,7 @@ import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TI
 import { DYES, GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
 import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, SKEP, SKEP_FULL, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
 import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
-import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey } from "./shared/items.js";
+import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey, itemForBlock } from "./shared/items.js";
 import { MOB_DEFINITIONS, SQUALL_PASSES, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
 import { peddlerName, peddlerOffers } from "./shared/barter.js";
@@ -49,7 +49,7 @@ const MAX_STEPS = 1_200;
 const ACTIONS: readonly Action[] = Object.freeze([
   "jump", "jump-end", "attack-start", "attack-end", "use-start", "use-end", "sprint-start", "sprint-end", "sneak-start", "sneak-end",
   "select-1", "select-2", "select-3", "select-4", "select-5", "select-6", "select-7", "select-8", "select-9",
-  "next-slot", "previous-slot", "drop", "inventory", "escape", "start", "continue", "respawn", "save", "quit", "toggle-perspective", "toggle-debug", "toggle-hud", "chat", "fly-toggle",
+  "next-slot", "previous-slot", "drop", "inventory", "escape", "start", "continue", "respawn", "save", "quit", "toggle-perspective", "toggle-debug", "toggle-hud", "chat", "fly-toggle", "pick",
 ]);
 const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
   defaultValue: () => Object.freeze({}),
@@ -1344,6 +1344,50 @@ class Game implements CraftlandsGame {
     for (let slot = 1; slot <= 9; slot += 1) if (this.pressed.has(`select-${slot}` as Action)) { this.selectedSlot = slot - 1; this.emit("slot-selected", this.inventory.get(slot - 1)?.key ?? "", slot - 1); }
     if (this.pressed.has("next-slot")) { this.selectedSlot = (this.selectedSlot + 1) % 9; this.emit("slot-selected", this.inventory.get(this.selectedSlot)?.key ?? "", this.selectedSlot); }
     if (this.pressed.has("previous-slot")) { this.selectedSlot = (this.selectedSlot + 8) % 9; this.emit("slot-selected", this.inventory.get(this.selectedSlot)?.key ?? "", this.selectedSlot); }
+    if (this.pressed.has("pick")) this.pickBlock();
+  }
+
+  /**
+   * Reaches for the block looked at. If the belt holds it, that slot is taken in hand; if only the pack does, it
+   * changes places with a belt slot (the one in hand if that is empty, else the first empty one, else the one in
+   * hand); in creative, with none anywhere, a full stack of it is made there. Nothing is ever lost to it.
+   */
+  private pickBlock(): void {
+    if (this.target === null || this.screen !== "none") return;
+    const item = itemForBlock(blockById(this.world.get(this.target.x, this.target.y, this.target.z)));
+    if (item === undefined || item.key === "air") return;
+    let slot = -1;
+    let from = -1;
+    for (let index = 0; index < this.inventory.size; index += 1) {
+      if (this.inventory.get(index)?.key !== item.key) continue;
+      if (index < 9) { slot = index; break; }
+      if (from < 0) from = index;
+    }
+    if (slot < 0) {
+      if (from < 0 && this.mode !== "creative") { this.emit("block-picked", item.key, -1); return; }
+      let to = this.selectedSlot;
+      if (this.inventory.get(to) !== null) for (let index = 0; index < 9; index += 1) if (this.inventory.get(index) === null) { to = index; break; }
+      if (from < 0) {
+        // Creative makes one. What was in the way is put by in the pack, or stays in hand if the pack is full and another belt slot must do.
+        const displaced = this.inventory.get(to);
+        if (displaced !== null) {
+          let room = -1;
+          for (let index = 9; index < this.inventory.size; index += 1) if (this.inventory.get(index) === null) { room = index; break; }
+          if (room < 0) { this.emit("block-picked", item.key, -1); return; }
+          this.inventory.set(room, displaced);
+        }
+        this.inventory.set(to, stack(item.key, item.maxStack));
+      } else {
+        const moved = this.inventory.get(from);
+        this.inventory.set(from, this.inventory.get(to));
+        this.inventory.set(to, moved);
+      }
+      this.dirtySinceSave = true;
+      slot = to;
+    }
+    this.selectedSlot = slot;
+    this.emit("slot-selected", item.key, slot);
+    this.emit("block-picked", item.key, slot);
   }
 
   private heldStack(): SlotValue { return this.inventory.get(this.selectedSlot); }

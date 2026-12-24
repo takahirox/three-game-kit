@@ -156,6 +156,9 @@ body.is-pad .lock-hint { display: none; }
 .slot[data-grade="2"]::after { box-shadow: 6px 0 0 #f6bd55, 0 0 4px #f6bd55aa; }
 .slot[data-grade="3"]::after { box-shadow: 6px 0 0 #f6bd55, 12px 0 0 #f6bd55, 0 0 4px #f6bd55aa; }
 #tooltip small.edge { color: #f6bd55; }
+.shutter { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.shutter.blink { animation: shutter-blink .32s ease-out; }
+@keyframes shutter-blink { from { opacity: .7; } to { opacity: 0; } }
 .saved { position: absolute; right: 14px; bottom: 14px; padding: 4px 10px; border-radius: 10px; background: #12252ab8; font-size: 12px; color: var(--muted); }
 .toast { position: absolute; right: 14px; top: 14px; display: flex; align-items: center; gap: 10px; width: 300px; padding: 10px 14px; border-radius: 14px; background: #12252aee; border-left: 5px solid var(--amber); box-shadow: 0 6px 20px #0006; animation: toast-in .45s cubic-bezier(.2, .9, .3, 1.2); }
 .toast[hidden] { display: none; }
@@ -177,6 +180,8 @@ body.is-pad .lock-hint { display: none; }
 .worlds { display: flex; gap: 8px; margin-top: 4px; }
 .worlds .btn { flex: 1; padding: 7px 4px 6px; font-size: 13px; line-height: 1.25; opacity: 0.78; }
 .worlds .btn small { display: block; font-size: 11px; font-weight: 500; opacity: 0.75; }
+.copies .btn { height: 32px; font-size: 12px; opacity: 0.78; }
+.worlds-note { min-height: 2.6em; font-size: 12px; line-height: 1.3; text-align: center; color: var(--cream); opacity: 0.85; text-shadow: 0 1px 2px #000a; }
 .worlds .btn[aria-pressed="true"] { opacity: 1; border-color: #f2b23e; box-shadow: inset 0 0 0 1px #f2b23e; }
 .btn { height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: #12252ad9; color: var(--cream); font: inherit; font-size: 16px; cursor: pointer; width: 100%; transition: background .12s ease, transform .08s ease, border-color .12s ease; }
 .btn.small { font-size: 14px; }
@@ -225,6 +230,18 @@ body.is-pad .lock-hint { display: none; }
 .wordmark { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; margin-bottom: 34px; text-align: center; }
 .wordmark h1 { margin: 0; font-size: clamp(52px, 8vw, 96px); font-weight: 800; letter-spacing: .06em; line-height: 1; color: var(--cream); text-shadow: 0 3px 0 #b8701e, 0 8px 24px #0008; }
 .wordmark p { margin: 12px 0 0; font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: #f6efe0cc; }
+/* A phone on its side: the wordmark gives way so the whole menu stays on the screen. */
+@media (max-height: 520px) {
+  .title .sunmark, .title .wordmark p { display: none; }
+  .title .wordmark { margin-bottom: 10px; }
+  .title .wordmark h1 { font-size: 40px; }
+  .title .menu { gap: 6px; }
+  .title .menu .btn { height: 34px; font-size: 14px; }
+  .title .worlds { margin-top: 0; }
+  .title .worlds .btn { height: auto; padding: 4px 4px 3px; font-size: 12px; }
+  .title .copies .btn { height: 28px; font-size: 12px; }
+  .title .worlds-note { min-height: 1.3em; }
+}
 /* A rising half sun above the wordmark. */
 .sunmark { width: 86px; height: 43px; margin-bottom: 10px; border-radius: 86px 86px 0 0; background: radial-gradient(circle at 50% 100%, #fff3c4 0 30%, var(--amber) 31% 55%, #e8a33a55 56% 75%, #e8a33a22 76% 100%); border-bottom: 3px solid var(--cream); }
 .corner { position: absolute; bottom: 10px; z-index: 1; font-size: 12px; color: #f6efe0aa; }

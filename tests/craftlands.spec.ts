@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 // A hosted runner steps this world several times slower than a desk machine: no test here keeps the 30 s default.
@@ -4694,6 +4695,234 @@ test("Craftlands storms: some showers bring lightning, which takes the tallest t
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands reach: the middle button takes the block looked at in hand — from the belt, from the pack, or in creative from nowhere", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const result = await page.evaluate(() => {
+    const g = game();
+    g.command("/peace on");
+    // A new wayfarer's pack is empty. The block to reach for stands two paces north at eye height, with clear air before it.
+    const feet = g.snapshot().player.position;
+    const [bx, by, bz] = [Math.floor(feet.x), Math.floor(feet.y) + 1, Math.floor(feet.z) - 2];
+    const set = (key: string) => { g.command(`/setblock ${bx} ${by} ${bz} ${key}`); g.setLook(Math.atan2(-(bx + 0.5 - feet.x), -(bz + 0.5 - feet.z)), Math.atan2(by + 0.5 - (feet.y + 1.62), Math.hypot(bx + 0.5 - feet.x, bz + 0.5 - feet.z))); g.advance(0.1); };
+    for (const dy of [0, 1]) g.command(`/setblock ${bx} ${by - 1 + dy} ${bz + 1} air`);
+    const belt = () => g.snapshot().hotbar.map((slot) => slot?.key ?? "-").join(" ");
+    const hand = () => g.snapshot().selectedSlot;
+    const at = (index: number) => { const slot = g.snapshot().inventory[index]; return slot === null || slot === undefined ? null : `${slot.key}×${slot.count}`; };
+    const pick = () => { g.press("pick"); g.advance(1 / 60); };
+    const stow = (from: number, to: number) => { g.press("inventory"); g.advance(0.05); g.clickSlot("inventory", from, "left"); g.clickSlot("inventory", to, "left"); g.press("escape"); g.advance(0.05); };
+    set("planks");
+    const out: Record<string, unknown> = { empty: g.snapshot().inventory.every((slot) => slot === null), target: g.snapshot().target?.blockKey };
+    // With none to hand, in survival, reaching finds nothing.
+    g.press("select-4"); pick();
+    out["none"] = [hand(), belt()];
+    // On the belt: that slot is taken in hand.
+    g.give("planks", 5); g.advance(0.05);
+    out["onBelt"] = [g.snapshot().hotbar.findIndex((slot) => slot?.key === "planks"), (pick(), hand())];
+    // In the pack, with something else in hand: it comes to the first empty belt slot.
+    stow(0, 20); g.give("stick", 1); g.press("select-1"); g.advance(0.05);
+    pick();
+    out["fromPack"] = [hand(), belt(), at(20)];
+    // In the pack, with the hand empty: it comes to the hand.
+    stow(1, 20); g.press("select-6"); g.advance(0.05);
+    pick();
+    out["toHand"] = [hand(), belt(), at(20)];
+    // With the belt full, it changes places with what is in hand.
+    stow(5, 20);
+    for (const key of ["coal", "flint", "feather", "string", "hide", "quill", "egg", "apple"]) g.give(key, 1);
+    g.press("select-3"); g.advance(0.05);
+    const held = g.snapshot().hotbar[2]!.key;
+    pick();
+    out["swapped"] = [hand(), g.snapshot().hotbar[2]?.key, at(20) === `${held}×1`, g.snapshot().hotbar.every((slot) => slot !== null)];
+    // A lit furnace is reached for as a furnace; in creative, with none anywhere, a stack is made and what was in hand is put by.
+    g.command("/gamemode creative");
+    set("furnace_lit");
+    pick();
+    out["made"] = [hand(), at(2), g.inspectInventory()["planks"], g.snapshot().inventory.findIndex((slot) => slot?.key === "planks") >= 9];
+    // Looking at nothing, nothing happens.
+    g.setLook(0, 1.4); g.advance(0.1);
+    g.press("select-1"); pick();
+    out["sky"] = [g.snapshot().target, hand()];
+    out["said"] = g.events().filter((event) => event.kind === "block-picked").map((event) => `${event.subject}:${event.value}`);
+    set("glass");
+    return out;
+  });
+  expect(result).toEqual({
+    empty: true, target: "planks",
+    none: [3, "- - - - - - - - -"],
+    onBelt: [0, 0],
+    fromPack: [1, "stick planks - - - - - - -", null],
+    toHand: [5, "stick - - - - planks - - -", null],
+    swapped: [2, "planks", true, true],
+    made: [2, "furnace×64", 5, true],
+    sky: [null, 0],
+    said: ["planks:-1", "planks:0", "planks:1", "planks:5", "planks:2", "furnace:2"],
+  });
+  // The button itself, over the view.
+  await page.mouse.click(640, 360, { button: "middle" });
+  expect(await page.evaluate(() => { const s = game().snapshot(); return [s.selectedSlot, s.hotbar[s.selectedSlot]?.key, s.hotbar[s.selectedSlot]?.count]; })).toEqual([0, "glass", 64]);
+  expect(await page.evaluate(() => game().inspectInventory()["stick"])).toBe(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands postcards: F2 keeps the view, without hand or HUD, on a card that says where and when", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  // The title screen has no world of the wayfarer's to send a card from.
+  expect(await page.evaluate(() => game().postcard())).toBeNull();
+  await page.click('[data-hud-action="start"]');
+  const before = await page.evaluate(() => { game().command("/time set noon"); game().give("torch", 1); game().advance(0.5); return { seed: game().snapshot().seed, biome: game().snapshot().biome, hand: game().inspectRenderer()!.hand.visible }; });
+  expect(before.hand).toBe(true);
+  // The card: the picture inside a border, a foot under it, and a caption of place, day, hour and seed.
+  const card = await page.evaluate(() => game().postcard());
+  expect(card).toMatchObject({ name: `craftlands-day-1-${before.biome.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`, caption: `${before.biome} · day 1, 12:00 · seed ${before.seed}`, width: 1280 + 28 * 2, height: 720 + 28 + 67 });
+  expect(card!.bytes).toBeGreaterThan(20_000);
+  // F2 sends the same card to the downloads with a shutter's blink; the hand is back in the view afterwards.
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("F2")]);
+  expect(download.suggestedFilename()).toBe(card!.name);
+  await expect(page.locator("#shutter")).toHaveClass(/blink/);
+  const file = readFileSync(await download.path());
+  expect(file.subarray(0, 8).toString("latin1")).toBe("\x89PNG\r\n\x1a\n");
+  expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([card!.width, card!.height]);
+  const seen = await page.evaluate(async (encoded) => {
+    const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    const picture = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = picture.width; canvas.height = picture.height;
+    const pen = canvas.getContext("2d")!;
+    pen.drawImage(picture, 0, 0);
+    const at = (x: number, y: number) => [...pen.getImageData(x, y, 1, 1).data.slice(0, 3)];
+    const colours = new Set<string>();
+    for (let x = 60; x < picture.width - 60; x += 97) for (let y = 60; y < 700; y += 83) colours.add(at(x, y).join(","));
+    // Ink in the foot: some pixel of the caption's band is dark.
+    let ink = 0;
+    const band = pen.getImageData(28, 720 + 28 + 10, 400, 47).data;
+    for (let i = 0; i < band.length; i += 4) if (band[i]! < 100) ink += 1;
+    return { corner: at(4, 4), foot: at(picture.width - 6, picture.height - 4), colours: colours.size, ink, hand: game().inspectRenderer()!.hand.visible };
+  }, file.toString("base64"));
+  expect(seen.corner).toEqual([246, 239, 224]);
+  expect(seen.foot).toEqual([246, 239, 224]);
+  expect(seen.colours).toBeGreaterThan(20);
+  expect(seen.ink).toBeGreaterThan(200);
+  expect(seen.hand).toBe(true);
+  // The pause menu has a button for it too, for hands with no F2 under them.
+  await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
+  const [again] = await Promise.all([page.waitForEvent("download"), page.click("#btn-postcard")]);
+  expect(again.suggestedFilename()).toBe(card!.name);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Craftlands kept copies: a world goes out as a file and comes back into another place, a world already there is only replaced when asked twice, and what is not a world is turned away", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const open = async (world?: number) => {
+    await page.goto(`/showcases/craftlands/index.html?test=1&distance=2&store=local${world === undefined ? "" : `&world=${world}`}`);
+    await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready)).toBe(true);
+    await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); game().advance(0.05); });
+  };
+  const worlds = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#worlds button")].map((button) => `${button.getAttribute("aria-pressed") === "true" ? "*" : ""}${button.textContent}`));
+  const leave = async () => {
+    await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+    await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+    await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  };
+  const note = page.locator("#worlds-note");
+  const bring = async (text: string) => {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#btn-import")]);
+    await chooser.setFiles({ name: "kept.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  };
+
+  // An empty place has nothing to keep a copy of.
+  await open();
+  expect(await page.evaluate(() => game().exportWorld())).toBeNull();
+  await page.click("#btn-export");
+  await expect(note).toHaveText("World 1 has nothing saved to keep a copy of");
+
+  // A world a day old with something in the pack, saved, and kept: the file is the save under the game's name.
+  await page.click('[data-hud-action="start"]');
+  const seed = await page.evaluate(() => { game().give("amber_shard", 7); game().command("/time add 24000"); game().advance(0.2); return game().snapshot().seed; });
+  await leave();
+  expect(await worlds()).toEqual(["*World 1day 2", "World 2empty", "World 3empty"]);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#btn-export")]);
+  expect(download.suggestedFilename()).toBe("craftlands-world-1-day-2.json");
+  await expect(note).toHaveText("A copy of World 1 is in your downloads");
+  const text = readFileSync(await download.path(), "utf8");
+  expect(text).toBe(await page.evaluate(() => game().exportWorld()));
+  const copy = JSON.parse(text) as { game: string; schemaVersion: number; data: { seed: number } };
+  expect(copy).toMatchObject({ game: "craftlands", schemaVersion: 1, data: { seed } });
+
+  // What is not a world is turned away, and so is a world where one already is, unless replacing is asked for.
+  const refused = await page.evaluate((text) => {
+    const world = JSON.parse(text) as { schemaVersion: number; data: Record<string, unknown> };
+    const tries: Record<string, string> = {
+      junk: "not a file of ours",
+      list: "[]",
+      other: JSON.stringify({ ...world, game: "another" }),
+      unmarked: JSON.stringify({ schemaVersion: world.schemaVersion, data: world.data }),
+      newer: JSON.stringify({ ...world, schemaVersion: 99 }),
+      seedless: JSON.stringify({ ...world, data: { ...world.data, seed: "seven" } }),
+      hollow: JSON.stringify({ ...world, data: null }),
+      huge: " ".repeat(6_000_001),
+      occupied: text,
+    };
+    return Object.fromEntries(Object.entries(tries).map(([name, body]) => [name, game().importWorld(body)]));
+  }, text);
+  const not = { ok: false, message: "That file is not a Craftlands world" };
+  expect(refused).toEqual({ junk: not, list: not, other: not, unmarked: not, seedless: not, hollow: not, newer: { ok: false, message: "That world was kept by a newer Craftlands than this one" }, huge: { ok: false, message: "That file is too large to be a world" }, occupied: { ok: false, message: "World 1 already holds a world" } });
+  expect(await page.evaluate(() => game().exportWorld())).toBe(text);
+
+  // Brought into the empty second place through the button, it is the same world there.
+  await open(2);
+  expect(await worlds()).toEqual(["World 1day 2", "*World 2empty", "World 3empty"]);
+  await bring(text);
+  await expect(note).toHaveText(`Brought in: day 2, seed ${seed}`);
+  await open(2);
+  expect(await worlds()).toEqual(["World 1day 2", "*World 2day 2", "World 3empty"]);
+  await page.click('.title [data-hud-action="continue"]');
+  const there = await page.evaluate(() => { game().advance(0.2); const state = { seed: game().snapshot().seed, day: game().snapshot().day, amber: game().inspectInventory()["amber_shard"] ?? 0 }; game().give("feather", 3); game().advance(0.1); return state; });
+  expect(there).toEqual({ seed, day: 2, amber: 7 });
+  await leave();
+  const changed = await page.evaluate(() => game().exportWorld());
+  expect(changed).not.toBe(text);
+
+  // Over the world now there the button asks first: the file is named for what it is, and nothing is written until the second press.
+  await bring(text);
+  await expect(note).toHaveText(`That is day 2 of seed ${seed}. Press again to put it in place of World 2.`);
+  await expect(page.locator("#btn-import")).toHaveText("Replace World 2");
+  expect(await page.evaluate(() => game().exportWorld())).toBe(changed);
+  // A file that is no world withdraws the question and changes nothing.
+  await page.click("#btn-export");
+  await expect(page.locator("#btn-import")).toHaveText("Bring One In");
+  await bring("{}");
+  await expect(note).toHaveText("That file is not a Craftlands world");
+  expect(await page.evaluate(() => game().exportWorld())).toBe(changed);
+  await bring(text);
+  await expect(page.locator("#btn-import")).toHaveText("Replace World 2");
+  await page.click("#btn-import");
+  await expect(note).toHaveText(`Brought in: day 2, seed ${seed}`);
+  await expect(page.locator("#btn-import")).toHaveText("Bring One In");
+  expect(await page.evaluate(() => game().exportWorld())).toBe(text);
+  await open(2);
+  await page.click('.title [data-hud-action="continue"]');
+  const again = await page.evaluate(() => { game().advance(0.2); return { amber: game().inspectInventory()["amber_shard"] ?? 0, feather: game().inspectInventory()["feather"] ?? 0 }; });
+  expect(again).toEqual({ amber: 7, feather: 0 });
+
+  // A page that keeps nothing between visits has nothing to copy and nowhere to put one.
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  expect(await page.evaluate((text) => ({ out: window.__CRAFTLANDS__!.exportWorld(), back: window.__CRAFTLANDS__!.importWorld(text) }), text)).toEqual({ out: null, back: { ok: false, message: "This page keeps nothing between visits" } });
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands worlds: three worlds are kept side by side, and a new one asks before it takes a saved one's place", async ({ page }) => {
   test.setTimeout(180_000);
   const pageErrors: string[] = [];
@@ -4755,6 +4984,26 @@ test("Craftlands worlds: three worlds are kept side by side, and a new one asks 
   expect(fresh.phase).toBe("playing");
   expect(fresh.pack["amber_shard"] ?? 0).toBe(0);
   expect(fresh.label).toBe("New World");
+
+  // A world begun from a chosen seed is found again when the address no longer names the seed.
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2&store=local&world=3&seed=4242");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); game().advance(0.05); });
+  await page.click('[data-hud-action="start"]');
+  expect(await page.evaluate(() => { game().give("quill", 5); game().advance(0.2); return game().snapshot().seed; })).toBe(4242);
+  await leave();
+  await open(3);
+  expect(await worlds()).toEqual(["World 1day 1", "World 2day 1", "*World 3day 1"]);
+  await page.click('.title [data-hud-action="continue"]');
+  expect(await page.evaluate(() => { game().advance(0.2); return { seed: game().snapshot().seed, quills: game().inspectInventory()["quill"] }; })).toEqual({ seed: 4242, quills: 5 });
+  // Asked for under another seed, the place still shows what it holds, offers no way into it, and New World asks before taking it.
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2&store=local&world=3&seed=99");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); game().advance(0.05); });
+  expect(await worlds()).toEqual(["World 1day 1", "World 2day 1", "*World 3day 1"]);
+  expect(await page.locator('.title [data-hud-action="continue"]').isHidden()).toBe(true);
+  await page.click('.title [data-hud-action="start"]');
+  expect(await page.evaluate(() => { game().advance(0.1); return { phase: game().snapshot().phase, seed: game().snapshot().seed, label: document.querySelector('.title [data-hud-action="start"]')!.textContent }; })).toEqual({ phase: "title", seed: 99, label: "Replace this world?" });
   expect(pageErrors).toEqual([]);
 });
 
@@ -5468,6 +5717,17 @@ test("Craftlands night sky: the aurora stands over the Frostfield on a clear nig
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
   const sky = () => page.evaluate(() => { game().advance(0.7); return new Promise<{ aurora: number; biome: string; earned: boolean }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ aurora: game().inspectRenderer()?.aurora ?? -1, biome: game().snapshot().biome, earned: game().snapshot().milestones.includes("aurora") })))); });
+
+  // The stars wait for the dusk to deepen: none half an hour before sunset, the first as the sun goes, all of them by midnight.
+  const stars = await page.evaluate(() => {
+    game().command("/peace on"); game().command("/weather clear");
+    const at = (time: string) => { game().command(`/time set ${time}`); game().advance(0.2); return game().inspectRenderer()!.stars.opacity; };
+    return { late: at("17500"), sunset: at("18000"), night: at("midnight") };
+  });
+  expect(stars.late).toBe(0);
+  expect(stars.sunset).toBeGreaterThan(0.2);
+  expect(stars.sunset).toBeLessThan(0.6);
+  expect(stars.night).toBeCloseTo(0.95, 5);
 
   // At spawn, in the plains, a clear midnight has stars and no aurora.
   await page.evaluate(() => { game().command("/peace on"); game().command("/weather clear"); game().command("/time set midnight"); });
