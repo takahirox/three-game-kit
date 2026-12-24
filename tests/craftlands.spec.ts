@@ -654,6 +654,36 @@ test("Craftlands liquids: flows thin out, dry up, well up and set", async ({ pag
   await wait(2);
   expect(await block(0, 3)).toBe("obsidian");
   expect(await events()).toContain("lava-set:obsidian");
+
+  // --- Hauling out: a swimmer holding the jump and pressing on toward a bank comes up onto it — level with the water, or a block above it, not two ---
+  const hauled = await page.evaluate(() => {
+    const g = game();
+    g.command("/gamemode creative"); g.command("/peace on");
+    const X = 40; const Z = -160; const surface = 101;
+    const swim = (bank: number, jump: boolean) => {
+      // A stone basin in the air, its water's top at y = 101, with a shelf to the north whose top is at `bank`.
+      for (let x = X - 2; x <= X + 2; x += 1) for (let z = Z - 6; z <= Z + 2; z += 1) for (let y = 96; y <= 106; y += 1) {
+        const wall = x === X - 2 || x === X + 2 || z === Z + 2 || y === 96;
+        g.command(`/setblock ${x} ${y} ${z} ${wall && y <= 104 ? "stone" : z <= Z - 3 ? (y < bank ? "stone" : "air") : y < surface ? "water" : "air"}`);
+      }
+      g.command(`/tp ${X + 0.5} ${surface - 1.5} ${Z + 0.5}`); g.command("/gamemode survival");
+      g.setLook(0, 0); g.advance(0.5);
+      const before = g.events().filter((event) => event.kind === "hauled-out").length;
+      g.setMove(0, -1); g.setHeld({ jump });
+      let top = -Infinity; let stood = false;
+      for (let tick = 0; tick < 240 && !stood; tick += 1) { g.advance(1 / 60); const player = g.snapshot().player; top = Math.max(top, player.position.y); stood = player.grounded && player.position.z < Z - 3.6; }
+      g.setMove(0, 0); g.setHeld({ jump: false }); g.advance(0.3);
+      const player = g.snapshot().player;
+      g.command("/gamemode creative");
+      return { stood, feet: Math.round(player.position.y * 100) / 100, wet: player.inWater, under: top < surface, hauls: g.events().filter((event) => event.kind === "hauled-out").length - before, health: player.health };
+    };
+    return { level: swim(surface, true), above: swim(surface + 1, true), high: swim(surface + 2, true), idle: swim(surface, false) };
+  });
+  expect(hauled.level).toEqual({ stood: true, feet: 101, wet: false, under: false, hauls: 1, health: 20 });
+  expect(hauled.above).toEqual({ stood: true, feet: 102, wet: false, under: false, hauls: 1, health: 20 });
+  // A bank two above the water is out of reach, and the swimmer who does not hold the jump is not lifted.
+  expect(hauled.high).toMatchObject({ stood: false, wet: true, under: true, hauls: 0 });
+  expect(hauled.idle).toMatchObject({ stood: false, wet: true, under: true, hauls: 0 });
   expect(pageErrors).toEqual([]);
 });
 

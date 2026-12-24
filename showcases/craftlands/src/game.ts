@@ -310,6 +310,9 @@ const KINDLE_CLEAR = 8;
 /** Daylight in the Gloam once it has a morning. */
 const GLOAM_MORNING = 0.92;
 const GLIDE_SPEED = 7.5;
+/** Hauling out of the water: the pace of the rise, and how far above the feet a bank's top may be (a block above the water, no more). */
+const HAUL_SPEED = 3.6;
+const HAUL_REACH = 1.5;
 const GLIDE_SINK = 1.3;
 const GLIDE_DIVE = 12;
 const GLOAM_DAYLIGHT = 0.5;
@@ -626,6 +629,8 @@ class Game implements CraftlandsGame {
   /** The hop: on, a block-high step in the way is jumped without asking; `bumped` is whether last tick's walking was stopped sideways. */
   private autoHop = false;
   private bumped = false;
+  /** Whether the wayfarer is hauling out of the water onto a bank this tick. */
+  private hauling = false;
   /** What is worth telling of the journey, oldest first: see `tell`. */
   private days: DayNote[] = [];
   /** The place the wayfarer is making for, by `Place` id. */
@@ -2018,6 +2023,11 @@ class Game implements CraftlandsGame {
         if (holdingJump || this.pushingWall) vy = TUNING.ladderSpeed;
       }
     }
+    // Hauling out: a swimmer pressing on toward a bank, with the jump held (or the hop on), goes on rising past the water's
+    // top until their feet clear the bank. Without it the last push of a swim falls a hand short of even a level shore.
+    const haul = !player.flying && !player.inLava && !onLadder && !sneaking && !uiOpen && (jump || holdingJump || this.autoHop) && (inWater || this.hauling) && this.bankAhead(wishX, wishZ);
+    if (haul) { if (vy < HAUL_SPEED) vy = HAUL_SPEED; if (!this.hauling) this.emit("hauled-out", PLAYER_ID); }
+    this.hauling = haul;
     const height = sneaking ? TUNING.sneakHeight : TUNING.height;
     const resolved = moveWithCollision(this.world, player.position, TUNING.halfWidth, height, vx * DT, vy * DT, vz * DT, sneaking && player.grounded, player.flying ? 0 : TUNING.stepHeight);
     this.pushingWall = onLadder && (resolved.hitX || resolved.hitZ) && (Math.abs(wishX) > 0.1 || Math.abs(wishZ) > 0.1);
@@ -5327,6 +5337,35 @@ class Game implements CraftlandsGame {
    * Whether a step stands in the way of where the wayfarer is trying to go that a hop would clear: a block-high
    * rise (more than a stride takes) with room for the body on top of it, and room overhead to leave the ground.
    */
+  /**
+   * Whether dry footing stands in the swimmer's way, near enough overhead to haul out onto: a solid block ahead whose top
+   * is above the feet by no more than a block and a half, with two clear, dry cells over it and room for the head to come up.
+   */
+  private bankAhead(wishX: number, wishZ: number): boolean {
+    const length = Math.hypot(wishX, wishZ);
+    if (length < 0.2) return false;
+    const at = this.player.position;
+    const reach = TUNING.halfWidth + 0.3;
+    const px = Math.floor(at.x); const pz = Math.floor(at.z); const base = Math.floor(at.y + 0.05);
+    const sx = Math.abs(wishX) / length > 0.3 ? Math.floor(at.x + Math.sign(wishX) * reach) : px;
+    const sz = Math.abs(wishZ) / length > 0.3 ? Math.floor(at.z + Math.sign(wishZ) * reach) : pz;
+    const bank = (x: number, z: number): boolean => {
+      if (x === px && z === pz) return false;
+      for (let y = base; y <= base + 1; y += 1) {
+        const rise = y + 1 - at.y;
+        if (rise <= 0 || rise > HAUL_REACH) continue;
+        const block = this.world.definition(x, y, z);
+        if (!block.solid || block.shape === "fence" || block.shape === "gate" || block.key === "cactus") continue;
+        const over = this.world.definition(x, y + 1, z); const top = this.world.definition(x, y + 2, z);
+        if (over.solid || top.solid || over.fluid !== null) continue;
+        if (this.world.definition(px, y + 2, pz).solid) continue;
+        return true;
+      }
+      return false;
+    };
+    return bank(sx, sz) || bank(sx, pz) || bank(px, sz);
+  }
+
   private stepInTheWay(wishX: number, wishZ: number): boolean {
     const length = Math.hypot(wishX, wishZ);
     if (length < 0.2) return false;
