@@ -892,9 +892,33 @@ listen(document, "dblclick", ((event: MouseEvent) => {
   if (game.gatherStack(Number(slot.dataset["index"]))) playSound("click", 0.5, 0.9);
   stepTestFrame();
 }) as EventListener);
+/**
+ * A trail: after a right press has set one of the stack in hand down in a slot, every further slot the pointer
+ * crosses with the button still held takes one too, once each — a row of seed, a grid laid for the bench.
+ */
+let trail: Set<string> | null = null;
+const TRAIL_SLOTS = new Set<string>(["inventory", "craft", "chest", "furnace-input", "furnace-fuel"]);
+
 listen(document, "mousemove", ((event: MouseEvent) => {
   mouseX = event.clientX;
   mouseY = event.clientY;
+  if (trail !== null) {
+    const over = (event.buttons & 2) === 0 ? null : event.target instanceof Element ? event.target.closest<HTMLElement>(".slot[data-container]") : null;
+    const inHand = game?.snapshot().cursor ?? null;
+    if ((event.buttons & 2) === 0 || inHand === null) trail = null;
+    else if (over !== null && game !== null) {
+      const container = over.dataset["container"] ?? "";
+      const id = `${container}:${over.dataset["index"]}`;
+      const holds = over.dataset["key"] ?? "";
+      // Only where one more would simply be added: an empty slot, or the same thing where it stacks.
+      if (TRAIL_SLOTS.has(container) && !trail.has(id) && (holds === "" || (holds === inHand.key && (itemByKey(inHand.key)?.maxStack ?? 1) > 1))) {
+        trail.add(id);
+        game.clickSlot(container as SlotContainer, Number(over.dataset["index"]), "right", false);
+        playSound("click", 0.35, 1.25);
+        stepTestFrame();
+      }
+    }
+  }
   const cursorItem = document.querySelector<HTMLElement>("#cursor-item");
   if (cursorItem !== null && !cursorItem.hidden) { cursorItem.style.left = `${mouseX}px`; cursorItem.style.top = `${mouseY}px`; }
   const tooltip = document.querySelector<HTMLElement>("#tooltip");
@@ -953,7 +977,12 @@ listen(document, "mousedown", ((event: MouseEvent) => {
   const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".slot[data-container]") ?? null;
   if (slot !== null && game?.snapshot().screen !== "none" && game?.snapshot().phase === "playing") {
     event.preventDefault();
-    game.clickSlot(slot.dataset["container"] as SlotContainer, Number(slot.dataset["index"]), event.button === 2 ? "right" : "left", event.shiftKey);
+    const container = slot.dataset["container"] as SlotContainer;
+    const carried = game.snapshot().cursor;
+    game.clickSlot(container, Number(slot.dataset["index"]), event.button === 2 ? "right" : "left", event.shiftKey);
+    // A right press that set one down, with more still in hand, begins a trail.
+    const left = game.snapshot().cursor;
+    trail = event.button === 2 && !event.shiftKey && carried !== null && left !== null && left.key === carried.key && left.count === carried.count - 1 && TRAIL_SLOTS.has(container) ? new Set([`${container}:${slot.dataset["index"]}`]) : null;
     stepTestFrame();
     return;
   }
@@ -992,6 +1021,7 @@ listen(document, "touchend", ((event: TouchEvent) => {
   if (slot !== null && slot.dataset["longPressed"] === "1") { delete slot.dataset["longPressed"]; event.preventDefault(); }
 }) as EventListener, { passive: false });
 listen(document, "mouseup", ((event: MouseEvent) => {
+  if (event.button === 2) trail = null;
   if (event.button === 0) game?.press("attack-end");
   if (event.button === 2) game?.press("use-end");
   stepTestFrame();
