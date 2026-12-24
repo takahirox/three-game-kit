@@ -2300,6 +2300,14 @@ test.describe("touch", () => {
     expect(clear.shown).toBe(true);
     expect(clear.left).toBeLessThan(40);
     expect(clear.under).toEqual([]);
+    // However many lines the log holds, none lies across the small chart.
+    expect(await page.evaluate(() => {
+      for (let i = 0; i < 8; i += 1) game().command(`/nosuchcommand ${i}`);
+      game().advance(0.2);
+      const chart = document.querySelector("#chart")!.getBoundingClientRect();
+      const lines = [...document.querySelectorAll(".chat-log div")].map((line) => line.getBoundingClientRect()).filter((line) => line.width > 0);
+      return { lines: lines.length > 3, across: lines.filter((line) => line.left < chart.right && chart.left < line.right && line.top < chart.bottom && chart.top < line.bottom).length };
+    })).toEqual({ lines: true, across: 0 });
     await page.tap("#chart");
     await expect(page.locator("#atlas")).toBeVisible();
     expect(await page.evaluate(() => ({ open: game().inspectChart().open, phase: game().snapshot().phase }))).toEqual({ open: true, phase: "paused" });
@@ -5972,6 +5980,13 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   expect(met.before).toEqual([]);
   expect([...met.after].sort()).toEqual(["mossback", "thornback"]);
   expect(met.noted).toBe(2);
+  // A long line in the log lies above the belt and its bars, not across them.
+  expect(await page.evaluate(() => {
+    game().command("/nosuchcommand and a good many more words after it, enough to run on past where the health bar begins"); game().advance(0.2);
+    const belt = document.querySelector(".bottom")!.getBoundingClientRect();
+    const lines = [...document.querySelectorAll(".chat-log div")].map((line) => line.getBoundingClientRect());
+    return { lines: lines.length > 0, across: lines.filter((line) => line.width > 0 && line.left < belt.right && belt.left < line.right && line.top < belt.bottom && belt.top < line.bottom).length };
+  })).toEqual({ lines: true, across: 0 });
 
   // The journal opens over the pause menu (J, or its button there) and Escape puts it away again.
   await page.keyboard.press("KeyJ");

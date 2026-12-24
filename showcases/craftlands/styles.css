@@ -86,7 +86,8 @@ body.is-pad .lock-hint { display: none; }
 .goal b { font-size: 13px; }
 .goal span { display: block; color: var(--muted); font-size: 12px; line-height: 15px; }
 @media (max-width: 700px) { .goal span { display: none; } }
-.chat-log { position: absolute; left: 10px; bottom: 76px; width: min(640px, 60vw); font-size: 14px; line-height: 19px; white-space: pre-wrap; }
+/* The log stands above the belt's whole stack (bars, held item's name), so a long line cannot lie across the health bar. */
+.chat-log { position: absolute; left: 10px; bottom: 122px; width: min(640px, 60vw); font-size: 14px; line-height: 19px; white-space: pre-wrap; }
 .chat-log div { background: #12252ab8; padding: 2px 8px; margin-top: 2px; width: fit-content; max-width: 100%; border-radius: 8px; }
 .chat-form { position: absolute; left: 10px; right: 10px; bottom: 10px; pointer-events: auto; }
 .chat-form input { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: #12252ae0; color: var(--cream); font: inherit; font-size: 14px; outline: none; }
@@ -406,6 +407,8 @@ body.is-touch .item-name { font-size: 13px; }
 .squint { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, transparent 52%, #05080ccc 100%); }
 .squint[hidden] { display: none; }
 .veil { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, #1a2a5a 0%, #0a0f2a 70%, #05071a 100%); opacity: 0; }
+/* On a phone held sideways the log would climb into the small chart: it stands to the right of it instead. */
+@media (max-height: 460px) { body.is-touch .chat-log { left: calc(126px + env(safe-area-inset-left)); width: min(520px, 50vw); } }
 /* Held upright, a phone is too narrow for the ribbon to share a line with the hint, or for the pack and drop buttons to stand beside the belt. */
 @media (max-width: 520px) {
   body.is-touch .compass { left: calc(128px + env(safe-area-inset-left)); right: 12px; top: 62px; width: auto; transform: none; }
