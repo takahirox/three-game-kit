@@ -660,7 +660,10 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       root.classList.toggle("is-scorched", snapshot.player.inLava && snapshot.mode !== "creative");
       root.classList.toggle("is-low-health", snapshot.mode !== "creative" && snapshot.player.health <= 4);
       root.classList.toggle("hud-hidden", snapshot.hudHidden);
-      saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
+      // A save the browser would not keep is said plainly, and for longer, so it is not mistaken for one that was.
+      const unkept = saveFailedTick !== null && snapshot.tick - saveFailedTick < 600;
+      saved.hidden = !unkept && !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
+      if (saved.classList.contains("failed") !== unkept) { saved.classList.toggle("failed", unkept); saved.textContent = unkept ? "Not saved: the browser would not keep it" : "World saved"; }
       // The veil closes as a stillpool draws the wayfarer under, and lifts again over a moment on the far side.
       veilLevel = snapshot.phase !== "playing" ? 0 : mode === "test" ? Math.min(1, snapshot.sinking * 1.15) : Math.max(Math.min(1, snapshot.sinking * 1.15), veilLevel - 0.04);
       veil.hidden = veilLevel <= 0.01;
@@ -1372,6 +1375,8 @@ function wireSounds(target: CraftlandsGame): void {
       case "keg-lit": playSound("swell", 0.7, 1.3); break;
       case "barter-opened": playSound("mob.peddler", 0.7, 1); break;
       case "traded": playSound("pop", 0.6, 1.2); playSound("orb", 0.4, 0.9); break;
+      case "world-save-failed": saveFailedTick = event.tick; playSound("click", 0.5, 0.5); break;
+      case "world-saved": saveFailedTick = null; break;
       case "trade-refused": playSound("click", 0.3, 0.7); break;
       case "ask-met": playSound("pop", 0.6, 1.0); playSound("orb", 0.5, 1.2); break;
       case "skiff-launched": playSound(event.subject === "water" ? "splash" : "hit.wood", 0.6, 0.9); break;
@@ -1603,6 +1608,8 @@ const atlasView = { x: 0, z: 0, fold: 1 };
 let atlasMarks: { id: string; name: string; kind: string; left: number; top: number }[] = [];
 let atlasDrawn = 0;
 const NO_CHUNKS: ReadonlySet<string> = new Set();
+/** The tick of the last save the browser refused, until one is kept. */
+let saveFailedTick: number | null = null;
 
 function drawAtlas(): void {
   const snapshot = game?.snapshot();

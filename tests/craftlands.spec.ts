@@ -5303,6 +5303,27 @@ test("Craftlands worlds: three worlds are kept side by side, and a new one asks 
   expect(await worlds()).toEqual(["World 1day 1", "World 2day 1", "*World 3day 1"]);
   await page.click('.title [data-hud-action="continue"]');
   expect(await page.evaluate(() => { game().advance(0.2); return { seed: game().snapshot().seed, quills: game().inspectInventory()["quill"] }; })).toEqual({ seed: 4242, quills: 5 });
+  // A save the browser will not keep is said plainly, and stays said until one is kept.
+  const refused = await page.evaluate(async () => {
+    const keep = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+    game().give("quill", 1); game().advance(0.1); game().press("save"); game().advance(0.1);
+    for (let i = 0; i < 40 && game().inspectSave().lastSave !== "adapter-failed"; i += 1) await new Promise((done) => setTimeout(done, 25));
+    game().advance(0.1);
+    const note = document.querySelector<HTMLElement>("#saved")!;
+    const told = { last: game().inspectSave().lastSave, hidden: note.hidden, failed: note.classList.contains("failed"), text: note.textContent, event: game().events().some((event) => event.kind === "world-save-failed") };
+    // It outlasts the few seconds a kept save is shown for.
+    game().advance(4);
+    const still = !note.hidden && note.classList.contains("failed");
+    Storage.prototype.setItem = keep;
+    game().press("save"); game().advance(0.1);
+    for (let i = 0; i < 40 && game().inspectSave().lastSave !== "saved"; i += 1) await new Promise((done) => setTimeout(done, 25));
+    game().advance(0.1);
+    return { told, still, after: { last: game().inspectSave().lastSave, hidden: note.hidden, failed: note.classList.contains("failed"), text: note.textContent } };
+  });
+  expect(refused.told).toEqual({ last: "adapter-failed", hidden: false, failed: true, text: "Not saved: the browser would not keep it", event: true });
+  expect(refused.still).toBe(true);
+  expect(refused.after).toEqual({ last: "saved", hidden: false, failed: false, text: "World saved" });
   // Asked for under another seed, the place still shows what it holds, offers no way into it, and New World asks before taking it.
   await page.goto("/showcases/craftlands/index.html?test=1&distance=2&store=local&world=3&seed=99");
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready), { timeout: 60_000 }).toBe(true);
