@@ -38,7 +38,7 @@ body:has(.screen.title:not([hidden])) #status { opacity: 0; }
 .chart { position: absolute; right: 14px; top: 14px; width: 144px; height: 144px; padding: 5px; border-radius: 12px; background: #e6d3a3; box-shadow: 0 6px 20px #0006, inset 0 0 0 2px #a8874f; }
 .chart canvas { display: block; width: 100%; height: 100%; border-radius: 7px; image-rendering: pixelated; }
 .chart i { position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -6px 0 0 -5px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 12px solid #fff7e6; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); transform-origin: 5px 7px; }
-#hud:has(> .chart:not([hidden])) > .toast { top: 180px; }
+body:not(.is-touch) #hud:has(> .chart:not([hidden])) > .toast { top: 180px; }
 #hud.hud-hidden > .chart, #hud:has(> .screen:not([hidden])) > .chart { display: none; }
 /* Tonics at work: pills down the left edge, each with its colour and the time it has left. */
 .effects { position: absolute; left: 14px; top: 84px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
@@ -86,7 +86,8 @@ body.is-pad .lock-hint { display: none; }
 .goal b { font-size: 13px; }
 .goal span { display: block; color: var(--muted); font-size: 12px; line-height: 15px; }
 @media (max-width: 700px) { .goal span { display: none; } }
-.chat-log { position: absolute; left: 10px; bottom: 76px; width: min(640px, 60vw); font-size: 14px; line-height: 19px; white-space: pre-wrap; }
+/* The log stands above the belt's whole stack (bars, held item's name), so a long line cannot lie across the health bar. */
+.chat-log { position: absolute; left: 10px; bottom: 122px; width: min(640px, 60vw); font-size: 14px; line-height: 19px; white-space: pre-wrap; }
 .chat-log div { background: #12252ab8; padding: 2px 8px; margin-top: 2px; width: fit-content; max-width: 100%; border-radius: 8px; }
 .chat-form { position: absolute; left: 10px; right: 10px; bottom: 10px; pointer-events: auto; }
 .chat-form input { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: #12252ae0; color: var(--cream); font: inherit; font-size: 14px; outline: none; }
@@ -266,8 +267,10 @@ body.is-pad .lock-hint { display: none; }
 .journal dt { opacity: .78; }
 .journal dd { margin: 0; font-weight: 700; text-align: right; }
 /* Two columns of settings where there is room, one scrolling column where there is not. */
-.options-menu { display: grid; grid-template-columns: 1fr 1fr; width: min(700px, 94vw); max-height: calc(100vh - 120px); overflow-y: auto; }
-.options-menu > .btn { grid-column: 1 / -1; justify-self: center; width: min(340px, 100%); }
+.options-menu { display: grid; grid-template-columns: 1fr 1fr; width: min(700px, 94vw); max-height: calc(100vh - 170px); overflow-y: auto; }
+/* Done stays in sight under the settings however short the screen. */
+.options > .btn { width: min(340px, 90vw); flex: none; }
+@media (max-height: 520px) { .options h2 { margin: 0; font-size: 20px; } .options-menu { max-height: calc(100vh - 112px); } .options > .btn { padding-top: 6px; padding-bottom: 6px; } }
 @media (max-width: 700px) { .options-menu { grid-template-columns: 1fr; width: 290px; } }
 .options-menu .slider { position: relative; display: flex; align-items: center; justify-content: center; height: 44px; overflow: hidden; border-radius: 14px; background: #12252a; border: 1px solid var(--line); }
 .options-menu .slider::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--fill, 50%); background: #2a4a50; }
@@ -373,11 +376,19 @@ body[data-mode="normal"] #status { display: none; }
 .touch-button.inventory { left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); margin-left: 232px; width: 44px; height: 44px; font-size: 22px; }
 .touch-button.drop { left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); margin-left: -276px; width: 44px; height: 44px; font-size: 18px; }
 body.is-touch .lock-hint, body.is-touch .help, body.is-touch .corner.right { display: none; }
+body.is-touch * { -webkit-tap-highlight-color: transparent; }
 body.is-touch .bottom { bottom: calc(8px + env(safe-area-inset-bottom)); }
+/* The small chart keeps clear of the buttons on the right: it sits under the hint on the left, and a tap unrolls the wide one. */
+body.is-touch .chart { right: auto; left: calc(12px + env(safe-area-inset-left)); top: 66px; width: 104px; height: 104px; padding: 4px; pointer-events: auto; }
+/* A milestone or a discovery is announced under the ribbon, clear of the buttons on the right. */
+body.is-touch .toast { right: auto; left: calc(50% - min(150px, 22vw)); top: 62px; width: min(300px, 44vw); padding: 7px 12px; }
+body.is-touch #hud:has(> .chart:not([hidden])) > .effects { left: calc(126px + env(safe-area-inset-left)); top: 66px; }
 body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(> .chat-form:not([hidden])) .touch, body.is-touch #hud:has(> .sign-form:not([hidden])) .touch, body.is-touch #hud:has(> .easel-form:not([hidden])) .touch { display: none; }
 body.is-touch #hud:has(> .panel-screen:not([hidden])) .touch > :not(.inventory):not(.pause) { display: none; }
 .panel-close { display: none; position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; background: var(--ink-soft); color: var(--cream); font: 700 13px/1 inherit; pointer-events: auto; }
 body.is-touch .panel-close { display: block; }
+/* The header row is tall enough for its buttons, so the close button and Tidy stand clear of the first row of slots. */
+body.is-touch #panel-title { min-height: 26px; line-height: 26px; }
 .panel-tidy { position: absolute; right: 16px; top: 10px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--ink-soft); color: var(--cream); font: 600 11px/1.4 inherit; letter-spacing: .08em; text-transform: uppercase; opacity: .7; cursor: pointer; pointer-events: auto; }
 .panel-tidy:hover { opacity: 1; border-color: var(--amber); }
 .panel-tidy[hidden] { display: none; }
@@ -395,3 +406,13 @@ body.is-touch .item-name { font-size: 13px; }
 .squint { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, transparent 52%, #05080ccc 100%); }
 .squint[hidden] { display: none; }
 .veil { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, #1a2a5a 0%, #0a0f2a 70%, #05071a 100%); opacity: 0; }
+/* On a phone held sideways the log would climb into the small chart: it stands to the right of it instead. */
+@media (max-height: 460px) { body.is-touch .chat-log { left: calc(126px + env(safe-area-inset-left)); width: min(520px, 50vw); } }
+/* Held upright, a phone is too narrow for the ribbon to share a line with the hint, or for the pack and drop buttons to stand beside the belt. */
+@media (max-width: 520px) {
+  body.is-touch .compass { left: calc(128px + env(safe-area-inset-left)); right: 12px; top: 62px; width: auto; transform: none; }
+  body.is-touch .toast { top: 122px; }
+  body.is-touch .touch-button.inventory { left: auto; right: 12px; margin-left: 0; bottom: calc(92px + env(safe-area-inset-bottom)); }
+  body.is-touch .touch-button.drop { left: 12px; margin-left: 0; bottom: calc(92px + env(safe-area-inset-bottom)); }
+  body.is-touch .chat-log { bottom: 144px; }
+}

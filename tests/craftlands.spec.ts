@@ -405,6 +405,34 @@ test("Craftlands homesteads: shaped blocks, doors, ladders and farming", async (
   expect(laidOut.result).toMatchObject({ key: "stick", count: 4 });
   expect(laidOut.events).toContain("recipe-filled:stick");
   expect(await page.evaluate(() => game().fillRecipe(9_999))).toBe(false);
+  // --- The hop: off, a block-high step stops the wayfarer; on, it is jumped without asking, but a wall twice as high is not ---
+  const hop = await page.evaluate((base) => {
+    const bx = Math.floor(base.x); const by = Math.floor(base.y) + 20; const bz = Math.floor(base.z);
+    game().setMove(0, 0);
+    if (game().snapshot().screen !== "none") { game().press("escape"); game().advance(0.1); }
+    for (let dz = -9; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) game().command(`/setblock ${bx + dx} ${by} ${bz + dz} stone`);
+    game().command(`/setblock ${bx} ${by + 1} ${bz - 3} stone`);
+    for (let dx = -1; dx <= 1; dx += 1) { game().command(`/setblock ${bx + dx} ${by + 1} ${bz - 8} stone`); game().command(`/setblock ${bx + dx} ${by + 2} ${bz - 8} stone`); }
+    const hops = () => game().events().filter((event) => event.kind === "jumped" && event.value === 1).length;
+    const walk = (seconds: number) => { let top = 0; game().setMove(0, -1); for (let i = 0; i < seconds * 20; i += 1) { game().advance(0.05); top = Math.max(top, game().snapshot().player.position.y); } game().setMove(0, 0); game().advance(0.3); const at = game().snapshot().player.position; return { top: top - by, y: at.y - by, z: at.z - bz, hops: hops() }; };
+    const start = () => { game().command(`/tp ${bx + 0.5} ${by + 1} ${bz + 0.5}`); game().setLook(0, 0); game().advance(0.2); };
+    const before = hops();
+    start();
+    const stopped = walk(1.5);
+    game().setOption("hop", 1);
+    start();
+    const over = walk(3);
+    game().setOption("hop", 0);
+    return { before, stopped, over };
+  }, base);
+  expect(hop.stopped.hops).toBe(hop.before);
+  expect(hop.stopped.y).toBeCloseTo(1, 2);
+  expect(hop.stopped.z).toBeCloseTo(-1.7, 1);
+  // One hop takes the step; the wayfarer comes down the far side and is stopped by the wall, on the ground.
+  expect(hop.over.hops).toBe(hop.before + 1);
+  expect(hop.over.top).toBeGreaterThan(2);
+  expect(hop.over.y).toBeCloseTo(1, 2);
+  expect(hop.over.z).toBeCloseTo(-6.7, 1);
   expect(pageErrors).toEqual([]);
 });
 
@@ -2262,9 +2290,69 @@ test.describe("touch", () => {
     await page.evaluate(() => game().advance(0.1));
     expect(await page.evaluate(() => game().snapshot().guarding)).toBe(false);
     await shoot(page, testInfo.outputPath("craftlands-touch-play.png"));
+    // The small chart keeps clear of every button, and a tap on it unrolls the wide one; Done goes back to play.
+    const clear = await page.evaluate(() => {
+      game().give("chart", 1); game().advance(0.3);
+      const chart = document.querySelector<HTMLElement>("#chart")!.getBoundingClientRect();
+      const under = [...document.querySelectorAll<HTMLElement>(".touch-button")].filter((button) => { const box = button.getBoundingClientRect(); return box.width > 0 && box.left < chart.right && chart.left < box.right && box.top < chart.bottom && chart.top < box.bottom; }).map((button) => button.dataset["touch"] ?? "");
+      return { shown: chart.width > 0, left: chart.left, under };
+    });
+    expect(clear.shown).toBe(true);
+    expect(clear.left).toBeLessThan(40);
+    expect(clear.under).toEqual([]);
+    // However many lines the log holds, none lies across the small chart.
+    expect(await page.evaluate(() => {
+      for (let i = 0; i < 8; i += 1) game().command(`/nosuchcommand ${i}`);
+      game().advance(0.2);
+      const chart = document.querySelector("#chart")!.getBoundingClientRect();
+      const lines = [...document.querySelectorAll(".chat-log div")].map((line) => line.getBoundingClientRect()).filter((line) => line.width > 0);
+      return { lines: lines.length > 3, across: lines.filter((line) => line.left < chart.right && chart.left < line.right && line.top < chart.bottom && chart.top < line.bottom).length };
+    })).toEqual({ lines: true, across: 0 });
+    await page.tap("#chart");
+    await expect(page.locator("#atlas")).toBeVisible();
+    expect(await page.evaluate(() => ({ open: game().inspectChart().open, phase: game().snapshot().phase }))).toEqual({ open: true, phase: "paused" });
+    await page.tap('[data-atlas="close"]');
+    await expect(page.locator("#atlas")).toBeHidden();
+    expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+    // A milestone is announced under the ribbon, clear of the buttons too.
+    const toast = await page.evaluate(() => {
+      game().give("oak_log", 1); game().advance(1.2);
+      const note = document.querySelector<HTMLElement>("#toast")!; const box = note.getBoundingClientRect();
+      const under = [...document.querySelectorAll<HTMLElement>(".touch-button")].filter((button) => { const b = button.getBoundingClientRect(); return b.width > 0 && b.left < box.right && box.left < b.right && b.top < box.bottom && box.top < b.bottom; }).map((button) => button.dataset["touch"] ?? "");
+      return { shown: !note.hidden && box.width > 0, middle: Math.abs((box.left + box.right) / 2 - innerWidth / 2), under };
+    });
+    expect(toast.shown).toBe(true);
+    expect(toast.middle).toBeLessThan(4);
+    expect(toast.under).toEqual([]);
     await page.tap('[data-touch="pause"]');
     await page.evaluate(() => game().advance(0.1));
     expect((await page.evaluate(() => game().snapshot())).phase).toBe("paused");
+    // On a short screen the options scroll and Done stays in sight beneath them.
+    await page.locator('.screen:not([hidden]) [data-options="open"]').tap();
+    const done = await page.evaluate(() => { const box = document.querySelector<HTMLElement>('#options > [data-options="close"]')!.getBoundingClientRect(); const menu = document.querySelector<HTMLElement>("#options .options-menu")!; return { bottom: box.bottom, top: box.top, height: innerHeight, scrolls: menu.scrollHeight > menu.clientHeight, menuBottom: menu.getBoundingClientRect().bottom }; });
+    expect(done.bottom).toBeLessThanOrEqual(done.height);
+    expect(done.top).toBeGreaterThanOrEqual(done.menuBottom);
+    expect(done.scrolls).toBe(true);
+    await page.tap('#options > [data-options="close"]');
+    await expect(page.locator("#options")).toBeHidden();
+    // Held upright: every button is wholly on the screen, and the ribbon stands clear of the hint, the small chart and the buttons.
+    await page.setViewportSize({ width: 390, height: 780 });
+    const upright = await page.evaluate(() => {
+      game().press("continue"); game().advance(0.3);
+      const box = (element: Element) => element.getBoundingClientRect();
+      const meets = (a: DOMRect, b: DOMRect) => a.width > 0 && b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const buttons = [...document.querySelectorAll<HTMLElement>(".touch-button")].filter((button) => box(button).width > 0);
+      const ribbon = box(document.querySelector("#compass")!);
+      return {
+        phase: game().snapshot().phase,
+        off: buttons.filter((button) => { const b = box(button); return b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight; }).map((button) => button.dataset["touch"] ?? ""),
+        ribbon: ribbon.width > 100 && ribbon.right <= innerWidth,
+        crossed: [["goal", "#goal"], ["chart", "#chart"]].filter(([, selector]) => meets(ribbon, box(document.querySelector(selector!)!))).map(([name]) => name).concat(buttons.filter((button) => meets(ribbon, box(button))).map((button) => button.dataset["touch"] ?? "")),
+      };
+    });
+    expect(upright).toEqual({ phase: "playing", off: [], ribbon: true, crossed: [] });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
     expect(pageErrors).toEqual([]);
     expect(await page.evaluate(() => game().errors())).toEqual([]);
     await page.evaluate(() => game().dispose());
@@ -5144,7 +5232,10 @@ test("Craftlands kept copies: a world goes out as a file and comes back into ano
   };
   const note = page.locator("#worlds-note");
   const bring = async (text: string) => {
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#btn-import")]);
+    // The browser's own picker has once failed to show itself under a loaded machine; it is asked a second time before the test gives up.
+    const first = page.waitForEvent("filechooser", { timeout: 20_000 }).catch(() => null);
+    await page.click("#btn-import");
+    const chooser = await first ?? (await Promise.all([page.waitForEvent("filechooser"), page.click("#btn-import")]))[0];
     await chooser.setFiles({ name: "kept.json", mimeType: "application/json", buffer: Buffer.from(text) });
   };
 
@@ -5324,6 +5415,21 @@ test("Craftlands worlds: three worlds are kept side by side, and a new one asks 
   expect(refused.told).toEqual({ last: "adapter-failed", hidden: false, failed: true, text: "Not saved: the browser would not keep it", event: true });
   expect(refused.still).toBe(true);
   expect(refused.after).toEqual({ last: "saved", hidden: false, failed: false, text: "World saved" });
+  // Put away — the tab hidden, the phone locked — the world is saved there and then, before the page can be let go, and play waits at the pause menu.
+  const putAway = await page.evaluate(async () => {
+    game().give("feather", 2); game().advance(0.1);
+    const before = game().exportWorld();
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const after = game().exportWorld();
+    delete (document as unknown as Record<string, unknown>)["visibilityState"];
+    await new Promise((done) => setTimeout(done, 50));
+    game().advance(0.1);
+    return { written: after !== before && after !== null && after.includes("feather"), had: before?.includes("feather") ?? false, phase: game().snapshot().phase, said: game().events().filter((event) => event.kind === "world-saved" && event.subject === "hidden").length, visible: document.visibilityState };
+  });
+  expect(putAway).toEqual({ written: true, had: false, phase: "paused", said: 1, visible: "visible" });
+  // On the title screen there is nothing of the wayfarer's to save.
+  expect(await page.evaluate(() => { game().press("quit"); game().advance(0.3); const saves = () => game().events().filter((event) => event.kind === "world-saved").length; const before = saves(); window.dispatchEvent(new Event("pagehide")); game().advance(0.1); return { phase: game().snapshot().phase, more: saves() - before }; })).toEqual({ phase: "title", more: 0 });
   // Asked for under another seed, the place still shows what it holds, offers no way into it, and New World asks before taking it.
   await page.goto("/showcases/craftlands/index.html?test=1&distance=2&store=local&world=3&seed=99");
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready), { timeout: 60_000 }).toBe(true);
@@ -5874,6 +5980,27 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   expect(met.before).toEqual([]);
   expect([...met.after].sort()).toEqual(["mossback", "thornback"]);
   expect(met.noted).toBe(2);
+  // A new world is met looking out over it: from the spawn, north is into a bank, and the way chosen has nothing standing in the face.
+  const facing = await page.evaluate(() => {
+    const g = game();
+    const spot = { x: 40.5, z: -167.5 };
+    const yaw = g.openFacing(spot.x, spot.z);
+    const sight = (way: number): number => {
+      const ground = g.snapshot().player.position.y;
+      for (let reach = 1; reach <= 14; reach += 1) if (g.blockAt(Math.floor(spot.x - Math.sin(way) * reach), Math.floor(ground + 1), Math.floor(spot.z - Math.cos(way) * reach)) !== "air") return reach;
+      return 15;
+    };
+    return { eighth: Math.abs(yaw / (Math.PI / 4) - Math.round(yaw / (Math.PI / 4))) < 1e-9, again: g.openFacing(spot.x, spot.z) === yaw, north: yaw === 0, clear: sight(yaw), ahead: sight(0), spawn: [Math.floor(g.snapshot().player.position.x), Math.floor(g.snapshot().player.position.z)] };
+  });
+  expect(facing).toMatchObject({ eighth: true, again: true, north: false });
+  expect(facing.clear).toBeGreaterThan(facing.ahead);
+  // A long line in the log lies above the belt and its bars, not across them.
+  expect(await page.evaluate(() => {
+    game().command("/nosuchcommand and a good many more words after it, enough to run on past where the health bar begins"); game().advance(0.2);
+    const belt = document.querySelector(".bottom")!.getBoundingClientRect();
+    const lines = [...document.querySelectorAll(".chat-log div")].map((line) => line.getBoundingClientRect());
+    return { lines: lines.length > 0, across: lines.filter((line) => line.width > 0 && line.left < belt.right && belt.left < line.right && line.top < belt.bottom && belt.top < line.bottom).length };
+  })).toEqual({ lines: true, across: 0 });
 
   // The journal opens over the pause menu (J, or its button there) and Escape puts it away again.
   await page.keyboard.press("KeyJ");

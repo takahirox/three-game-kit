@@ -64,7 +64,7 @@ export interface CraftlandsHandle {
   command(text: string): void;
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
-  setOption(key: "distance" | "fov" | "sensitivity" | "volume" | "shadows" | "music" | "invert" | "bob" | "far" | "clouds", value: number): void;
+  setOption(key: "distance" | "fov" | "sensitivity" | "volume" | "shadows" | "music" | "invert" | "bob" | "far" | "clouds" | "hop", value: number): void;
   /** What the options stand at, and the level the music is being played at (0 to 1). */
   inspectOptions(): Readonly<Record<string, number>>;
   /** Holds or lets go the squint (the C key), for tests. */
@@ -88,6 +88,8 @@ export interface CraftlandsHandle {
   inspectMusic(): MusicPiece | null;
   /** The journal's places: landmarks found and those a note has told of. */
   inspectPlaces(): readonly Place[];
+  /** The way a new world's wayfarer is turned to face from a spot: toward the lowest-lying ground of eight ways. */
+  openFacing(x: number, z: number): number;
   /** The chronicle: what was worth telling of the journey, and the day of each, oldest first. */
   inspectChronicle(): readonly DayNote[];
   /** The postcard F2 would keep, described: its file name, its caption, its size and how many bytes of PNG it is. */
@@ -945,6 +947,15 @@ listen(window, "keyup", ((event: KeyboardEvent) => {
   else if (event.code === "ControlLeft" || event.code === "ControlRight") game?.press("sprint-end");
   stepTestFrame();
 }) as EventListener);
+// Put away — the tab hidden, the phone locked, the app switched — the world is saved there and then, and play waits at the pause menu.
+const putAway = (): void => {
+  const snapshot = game?.snapshot();
+  if (game === null || snapshot === undefined || snapshot.phase === "title") return;
+  game.saveNow("hidden");
+  if (snapshot.phase === "playing" && snapshot.screen === "none") game.press("escape");
+};
+listen(document, "visibilitychange", (() => { if (document.visibilityState === "hidden") putAway(); }) as EventListener);
+listen(window, "pagehide", (() => putAway()) as EventListener);
 listen(window, "blur", (() => { held.clear(); updateMove(); game?.press("sprint-end"); game?.press("sneak-end"); game?.press("attack-end"); game?.press("use-end"); game?.press("jump-end"); }) as EventListener);
 listen(canvas, "click", (() => {
   if (mode === "normal" && game?.snapshot().phase === "playing" && game.snapshot().screen === "none" && !pointerLocked()) lockPointer();
@@ -1487,10 +1498,10 @@ function updateListener(snapshot: CraftlandsSnapshot): void {
 
 // --- Options (persisted per browser) -------------------------------------------------------
 
-interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; music: number; invert: number; bob: number; far: number; clouds: number; }
-const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "music", "invert", "bob", "far", "clouds"] as const;
+interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; music: number; invert: number; bob: number; far: number; clouds: number; hop: number; }
+const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "music", "invert", "bob", "far", "clouds", "hop"] as const;
 /** Settings that are a switch, not an amount, and what each position is called. */
-const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"], far: ["off", "on"], clouds: ["off", "on"] };
+const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"], far: ["off", "on"], clouds: ["off", "on"], hop: ["left to you", "hopped for you"] };
 const OPTIONS_KEY = "craftlands:options";
 let forcedSquint = false;
 let padSquint = false;
@@ -1751,6 +1762,16 @@ function wireAtlas(): void {
   listen(requireElement<HTMLElement>("#atlas-in"), "click", (() => foldAtlas(-1)) as EventListener);
   listen(requireElement<HTMLElement>("#atlas-out"), "click", (() => foldAtlas(1)) as EventListener);
   listen(requireElement<HTMLElement>("#atlas-home"), "click", (() => { const at = game?.snapshot().player.position; if (at === undefined) return; atlasView.x = at.x; atlasView.z = at.z; playSound("click", 0.4, 1); drawAtlas(); }) as EventListener);
+  // Where there is no key to hand, a tap on the small chart unrolls the wide one, and Done goes back to play.
+  listen(requireElement<HTMLElement>("#chart"), "click", (() => {
+    const snapshot = game?.snapshot();
+    if (!touchMode || snapshot === undefined || snapshot.phase !== "playing" || snapshot.screen !== "none") return;
+    unlockAudio(); playSound("click", 0.6, 1);
+    game?.press("escape");
+    overPlay = true;
+    stepTestFrame();
+    openAtlas();
+  }) as EventListener);
   // The sheet is dragged about under the hand, and the wheel folds it. A press on a place makes it the heading, or gives it up.
   const sheetBox = requireElement<HTMLElement>("#atlas-sheet");
   listen(requireElement<HTMLElement>("#atlas-marks"), "mousedown", ((event: MouseEvent) => {
@@ -1802,7 +1823,7 @@ function closeJournal(): boolean {
 }
 
 // The long view is on for play and off under test, where frames are counted and the land beyond the chunks is not the subject.
-const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1, music: 100, invert: 0, bob: 1, far: mode === "test" ? 0 : 1, clouds: mode === "test" ? 0 : 1 };
+const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1, music: 100, invert: 0, bob: 1, far: mode === "test" ? 0 : 1, clouds: mode === "test" ? 0 : 1, hop: touchMode && mode !== "test" ? 1 : 0 };
 
 function loadOptions(): void {
   if (mode === "test") return;
@@ -1831,6 +1852,7 @@ function applyOptions(): void {
   renderer?.setLongView(options.far >= 1);
   renderer?.setCloudShadows(options.clouds >= 1);
   renderer?.setShadows(options.shadows >= 1);
+  game?.setAutoHop(options.hop >= 1);
   if (game !== null && game.inspectWorld().simulationDistance !== options.distance) game.setSimulationDistance(options.distance);
   for (const input of document.querySelectorAll<HTMLInputElement>("input[data-option]")) {
     const key = input.dataset["option"] as keyof Options;
@@ -1890,6 +1912,7 @@ function boot(): void {
   // Kept copies: the open world goes out as a file, and a file comes in to take its place (asked twice if one is there).
   const copyNote = requireElement<HTMLElement>("#worlds-note");
   const bringButton = requireElement<HTMLButtonElement>("#btn-import");
+  let picker: HTMLInputElement | null = null;
   let offered: string | null = null;
   let offerTimer = 0;
   const withdraw = (): void => { offered = null; clearTimeout(offerTimer); bringButton.textContent = "Bring One In"; };
@@ -1922,11 +1945,14 @@ function boot(): void {
   }) as EventListener);
   listen(bringButton, "click", (() => {
     if (offered !== null) { brought(bringIn(offered, true)); return; }
+    // The picker is held on to until it answers: one nobody holds can be swept away while its dialog is still open, and its answer with it.
     const input = document.createElement("input");
+    picker = input;
     input.type = "file";
     input.accept = ".json,application/json";
     input.addEventListener("change", () => {
       const file = input.files?.[0];
+      if (picker === input) picker = null;
       if (file === undefined) return;
       if (file.size > COPY_LIMIT) { copyNote.textContent = "That file is too large to be a world"; return; }
       void file.text().then(offer, () => { copyNote.textContent = "That file could not be read"; });
@@ -2136,6 +2162,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectMusic() { return game === null ? null : chooseMusic(game.snapshot()); },
   inspectPlaces() { return game?.places() ?? []; },
   inspectChronicle() { return game?.chronicle() ?? []; },
+  openFacing(x: number, z: number) { return game?.openFacing(x, z) ?? 0; },
   async postcard() { const card = await postcard(); return card === null ? null : Object.freeze({ name: card.name, caption: card.caption, width: card.width, height: card.height, bytes: card.blob.size }); },
   exportWorld() { return worldCopy(); },
   importWorld(text: string, replace = false) { return bringIn(String(text), replace === true); },
