@@ -28,7 +28,7 @@ import { BLANK_HANGING, HANGING_CELLS, HANGING_PAINTS, HANGING_VIEW_RANGE, hangi
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { DYES, GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
 import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, SKEP, SKEP_FULL, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
-import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
+import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, tidySlots, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey, itemForBlock } from "./shared/items.js";
 import { MOB_DEFINITIONS, SQUALL_PASSES, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
@@ -126,6 +126,8 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "ask", title: "A Good Turn", description: "Bring a hamlet what it asks for", item: "*ask", icon: "bread" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
+/** The order a tidied pack is laid out in: the order of the creative stores. */
+const TIDY_RANK: ReadonlyMap<string, number> = new Map(CREATIVE_ITEMS.map((key, index) => [key, index] as const));
 /** Harm that armour cannot meet. */
 const UNARMOURED_SOURCES: ReadonlySet<string> = new Set(["fall", "void", "drowning", "starvation", "lava", "command", "restore"]);
 
@@ -153,6 +155,8 @@ export interface CraftlandsGame {
   beltSwap(container: SlotContainer, index: number, belt: number): boolean;
   /** Gathers matching stacks from the rest of the pack into a pack slot, up to a full stack (a double click). */
   gatherStack(index: number): boolean;
+  /** Puts the pack proper (not the belt), or the open chest, in order: like stacks pressed together, gaps closed. */
+  tidy(container: "inventory" | "chest"): boolean;
   writeSign(text: string): boolean;
   /** Sets down the picture painted on the open hanging (256 hex digits, row by row) and closes the easel; false if it asks for a paint that is not to hand. */
   paintHanging(picture: string): boolean;
@@ -4874,6 +4878,32 @@ class Game implements CraftlandsGame {
     } else return false;
     this.dirtySinceSave = true;
     this.emit("belt-swap", container, belt);
+    this.publishFrame();
+    return true;
+  }
+
+  tidy(container: "inventory" | "chest"): boolean {
+    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign" || this.screen === "easel") return false;
+    const rank = (key: string): number => TIDY_RANK.get(key) ?? TIDY_RANK.size;
+    const changed = (before: readonly SlotValue[], after: readonly SlotValue[]): boolean => before.some((slot, index) => { const other = after[index] ?? null; return slot === null ? other !== null : other === null || slot.key !== other.key || slot.count !== other.count || slot.damage !== other.damage; });
+    let stacks = 0;
+    if (container === "chest") {
+      const chest = this.currentChest();
+      if (chest === null) return false;
+      const before = chest.slots.map((slot) => (slot === null ? null : stack(slot.key, slot.count, slot.damage)));
+      const after = tidySlots(before, rank);
+      if (!changed(before, after)) return false;
+      chest.slots = after.map((slot) => (slot === null ? null : { key: slot.key, count: slot.count, damage: slot.damage }));
+      stacks = after.filter((slot) => slot !== null).length;
+    } else {
+      const before = MAIN.map((slot) => this.inventory.get(slot));
+      const after = tidySlots(before, rank);
+      if (!changed(before, after)) return false;
+      MAIN.forEach((slot, index) => this.inventory.set(slot, after[index] ?? null));
+      stacks = after.filter((slot) => slot !== null).length;
+    }
+    this.dirtySinceSave = true;
+    this.emit("tidied", container, stacks);
     this.publishFrame();
     return true;
   }

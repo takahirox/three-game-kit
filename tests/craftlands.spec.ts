@@ -1561,7 +1561,7 @@ test("Craftlands builder's parts: gates and hatches swing by hand and on a signa
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, tooltips name fuel, and a right drag lays one in each slot it crosses", async ({ page }) => {
+test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, tooltips name fuel, R tidies, and a right drag lays one in each slot it crosses", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -1622,6 +1622,60 @@ test("Craftlands pack handling: number keys swap a slot to the belt, a double cl
   await page.locator('.palette .slot[data-key="glowlamp"]').hover();
   await page.keyboard.press("Digit8");
   expect(await page.evaluate(() => game().snapshot().inventory[7])).toMatchObject({ key: "glowlamp", count: 64 });
+
+  // Tidy: the pack proper is pressed together and laid out in the stores' order, gaps closed; the belt is left as it is.
+  const tidied = await page.evaluate(() => {
+    game().press("inventory"); game().advance(0.1); game().command("/gamemode survival"); game().advance(0.1); game().press("inventory"); game().advance(0.2);
+    // First a mess: a stack of coal in the pack proper split twice into slots left empty further on.
+    for (let round = 0; round < 2; round += 1) {
+      const pack = game().snapshot().inventory;
+      const from = pack.findIndex((stack, slot) => slot >= 9 && stack?.key === "coal" && stack.count > 3);
+      const free = pack.map((stack, slot) => (slot >= 9 && stack === null ? slot : -1)).filter((slot) => slot >= 0);
+      game().clickSlot("inventory", from, "right", false); game().clickSlot("inventory", free[free.length - 1 - round * 2]!, "left", false); game().advance(0.05);
+    }
+    const belt = game().snapshot().inventory.slice(0, 9).map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`));
+    const total = (key: string) => game().snapshot().inventory.slice(9).reduce((sum, stack) => sum + (stack?.key === key ? stack.count : 0), 0);
+    const before = { coal: total("coal"), stacks: game().snapshot().inventory.slice(9).filter((stack) => stack?.key === "coal").length };
+    return { belt, before };
+  });
+  expect(tidied.before.stacks).toBeGreaterThan(Math.ceil(tidied.before.coal / 64));
+  await page.locator('.panel .slot[data-container="inventory"][data-index="20"]').hover();
+  await page.keyboard.press("KeyR");
+  const order = await page.evaluate(() => { game().advance(0.1); const main = game().snapshot().inventory.slice(9); return { belt: game().snapshot().inventory.slice(0, 9).map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)), main: main.map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)), event: game().events().filter((event) => event.kind === "tidied").map((event) => event.subject) }; });
+  expect(order.belt).toEqual(tidied.belt);
+  const held = order.main.filter((entry) => entry !== null);
+  // No gaps: everything stands at the front.
+  expect(order.main.slice(0, held.length)).toEqual(held);
+  const coals = held.filter((entry) => entry!.startsWith("coalx"));
+  expect(coals).toHaveLength(Math.ceil(tidied.before.coal / 64));
+  expect(coals.reduce((sum, entry) => sum + Number(entry!.split("x")[1]), 0)).toBe(tidied.before.coal);
+  expect(coals.slice(0, -1).every((entry) => entry === "coalx64")).toBe(true);
+  expect(order.event).toEqual(["inventory"]);
+  // A second tidy finds nothing to do; the button does the same work as the key.
+  expect(await page.evaluate(() => game().tidy())).toBe(false);
+  await page.evaluate(() => { game().clickSlot("inventory", 9, "left", false); game().clickSlot("inventory", 33, "left", false); game().advance(0.1); });
+  expect(await page.evaluate(() => game().snapshot().inventory[9])).toBeNull();
+  await page.locator("#btn-tidy").click();
+  expect(await page.evaluate(() => { game().advance(0.1); return game().snapshot().inventory.slice(9).map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)); })).toEqual(order.main);
+  // Over an open chest, R tidies the chest and leaves the pack be.
+  const chest = await page.evaluate(() => {
+    game().press("inventory"); game().advance(0.1);
+    game().command("/setblock 40 66 -170 chest"); game().command("/tp 40.5 66 -167.5"); game().advance(0.3);
+    game().setLook(0, -0.35); game().advance(0.2);
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.2);
+    const coal = game().snapshot().inventory.map((stack, slot) => (slot >= 9 && stack?.key === "coal" ? slot : -1)).filter((slot) => slot >= 0);
+    [[coal[0]!, 11], [coal[1]!, 5]].forEach(([from, to]) => { game().clickSlot("inventory", from!, "right", false); game().clickSlot("chest", to!, "left", false); });
+    game().advance(0.1);
+    return { screen: game().snapshot().screen, pack: game().snapshot().inventory.map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)) };
+  });
+  expect(chest.screen).toBe("chest");
+  await page.locator('.panel .slot[data-container="chest"][data-index="20"]').hover();
+  await page.keyboard.press("KeyR");
+  const kept = await page.evaluate(() => { game().advance(0.1); return { pack: game().snapshot().inventory.map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)), tidied: game().events().filter((event) => event.kind === "tidied").map((event) => event.subject), first: document.querySelector<HTMLElement>('.panel .slot[data-container="chest"][data-index="0"]')?.dataset["key"], second: document.querySelector<HTMLElement>('.panel .slot[data-container="chest"][data-index="1"]')?.dataset["key"], fifth: document.querySelector<HTMLElement>('.panel .slot[data-container="chest"][data-index="5"]')?.dataset["key"] }; });
+  expect(kept.pack).toEqual(chest.pack);
+  expect(kept.tidied.at(-1)).toBe("chest");
+  expect([kept.first, kept.second, kept.fifth]).toEqual(["coal", "", ""]);
+  await page.evaluate(() => { game().press("escape"); game().advance(0.2); game().command("/setblock 40 66 -170 air"); game().command("/gamemode creative"); game().advance(0.1); game().press("inventory"); game().advance(0.2); });
 
   // A trail: with a stack in hand, a right press sets one down, and every slot crossed with the button held takes one too — once each.
   const coalAt = await page.evaluate(() => {
