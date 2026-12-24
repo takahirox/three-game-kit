@@ -126,7 +126,7 @@ export interface CraftlandsSnapshot {
   readonly hangings: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly side: number; readonly cells: string }>[];
   /** The hanging being painted while the easel screen is open: its picture so far, and which of the sixteen paints are to hand. */
   readonly painting: Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly cells: string; readonly paints: readonly boolean[] }> | null;
-  readonly writing: Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly lines: readonly string[] }> | null;
+  readonly writing: Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly lines: readonly string[]; readonly mark: boolean }> | null;
   /** Tonic effects at work on the wayfarer. */
   readonly effects: readonly Readonly<{ readonly kind: string; readonly name: string; readonly ticks: number; readonly total: number }>[];
   /** The roused creature near enough to fight, or null. */

@@ -71,7 +71,7 @@
           <div id="help" class="help" hidden>
             <b>Controls</b>
             W A S D move · Mouse look · Space jump · Shift sneak · Ctrl / double-tap W sprint<br />
-            Left click dig / strike · Right click place / use / eat · Middle click reach for that block · Q drop · E pack (R tidies it) · 1–9 / wheel belt<br />
+            Left click dig / strike · Right click place / use / eat · Middle click reach for that block · Q drop · E pack (R tidies it, G stows into a chest) · 1–9 / wheel belt<br />
             Esc menu · T chat &amp; /commands · J journal · C squint · F3 readout · F5 camera · F1 hide HUD · F2 postcard · F save<br />
             Hold right click to draw a thornbow or raise a buckler.<br />
             Creative: double-tap Space to fly, Space up / Shift down.<br />
@@ -139,6 +139,7 @@
             <div class="panel-title" id="panel-title">Pack</div>
             <div class="panel-top" id="panel-top"></div>
             <button type="button" class="panel-tidy" id="btn-tidy" title="Tidy (R)">Tidy</button>
+            <button type="button" class="panel-tidy panel-stow" id="btn-stow" title="Stow what the chest already keeps (G)" hidden>Stow</button>
             <div class="panel-inventory" id="panel-inventory"></div>
             <div class="panel-hotbar" id="panel-hotbar"></div>
           </div>
@@ -159,6 +160,7 @@
         <form id="sign-form" class="sign-form" hidden autocomplete="off">
           <h2>Signpost</h2>
           <textarea id="sign-input" rows="4" cols="16" maxlength="67" spellcheck="false" aria-label="What the signpost says"></textarea>
+          <label class="sign-mark"><input type="checkbox" id="sign-mark" /> Mark it on the ribbon and the chart</label>
           <div class="sign-actions"><small>Four lines of sixteen letters</small><button type="submit" class="btn primary">Done</button></div>
         </form>
       </section>

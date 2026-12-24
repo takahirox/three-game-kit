@@ -23,7 +23,7 @@ import { CHIME, CHUTE, CONTRARY, COOKFIRE, DAYSTAR, DAYSTAR_LIT, DUSKSTONE, FLOA
 import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
-import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
+import { SIGN_MARKS, SIGN_READ_RANGE, signMarkName, tidySignText } from "./shared/signs.js";
 import { BLANK_HANGING, HANGING_CELLS, HANGING_PAINTS, HANGING_VIEW_RANGE, hangingSide, tidyHanging } from "./shared/hangings.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { DYES, GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
@@ -157,7 +157,10 @@ export interface CraftlandsGame {
   gatherStack(index: number): boolean;
   /** Puts the pack proper (not the belt), or the open chest, in order: like stacks pressed together, gaps closed. */
   tidy(container: "inventory" | "chest"): boolean;
-  writeSign(text: string): boolean;
+  /** Puts away into the open chest everything in the pack proper of a kind the chest already holds. */
+  stowPack(): boolean;
+  /** Sets down what the open signpost says; `mark` puts it on the ribbon and chart as a waymark of the wayfarer's own. */
+  writeSign(text: string, mark?: boolean): boolean;
   /** Sets down the picture painted on the open hanging (256 hex digits, row by row) and closes the easel; false if it asks for a paint that is not to hand. */
   paintHanging(picture: string): boolean;
   /** Makes one of the open peddler's swaps (as many times as the pack covers with `all`); false if it cannot be made. */
@@ -536,7 +539,7 @@ class Game implements CraftlandsGame {
   /** Leaves near a felled log, each waiting its turn to be checked for a trunk still holding it up. */
   private readonly leafWatch = new Map<string, { x: number; y: number; z: number; due: number }>();
   /** What is written on each signpost, keyed by its cell. */
-  private readonly signs = new Map<string, { x: number; y: number; z: number; lines: string[] }>();
+  private readonly signs = new Map<string, { x: number; y: number; z: number; lines: string[]; mark?: boolean }>();
   /** The signpost the sign screen is writing on. */
   private writingAt: { x: number; y: number; z: number } | null = null;
   /** The picture on each hanging, keyed by its cell (a bare one is all cloth). */
@@ -763,7 +766,7 @@ class Game implements CraftlandsGame {
       shelves: [...this.shelves.values()].slice(0, 4096).map((shelf) => [shelf.x, shelf.y, shelf.z, shelf.slots.map((slot) => (slot === null ? null : [slot.key, slot.damage]))]) as unknown as SaveValue,
       cookfires: [...this.cookfires.values()].filter((fire) => fire.slots.some((slot) => slot !== null)).map((fire) => [fire.x, fire.y, fire.z, fire.slots.map((slot) => (slot === null ? null : [slot.key, slot.ticks]))]) as unknown as SaveValue,
       hangings: [...this.hangings.values()].filter((hanging) => !this.world.isLoaded(hanging.x, hanging.z) || this.world.definition(hanging.x, hanging.y, hanging.z).shape === "hanging").map((hanging) => [hanging.x, hanging.y, hanging.z, hanging.cells]),
-      signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => [sign.x, sign.y, sign.z, sign.lines.join("\n")]),
+      signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => (sign.mark === true ? [sign.x, sign.y, sign.z, sign.lines.join("\n"), 1] : [sign.x, sign.y, sign.z, sign.lines.join("\n")])),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
@@ -881,9 +884,9 @@ class Game implements CraftlandsGame {
       if (cells !== null && this.hangings.size < 4096) this.hangings.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, cells });
     }
     if (Array.isArray(data.signs)) for (const entry of data.signs) {
-      if (!Array.isArray(entry) || entry.length !== 4 || typeof entry[3] !== "string" || ![entry[0], entry[1], entry[2]].every((value) => typeof value === "number" && Number.isInteger(value))) continue;
+      if (!Array.isArray(entry) || (entry.length !== 4 && entry.length !== 5) || typeof entry[3] !== "string" || ![entry[0], entry[1], entry[2]].every((value) => typeof value === "number" && Number.isInteger(value))) continue;
       const lines = tidySignText(entry[3]);
-      if (lines.length > 0 && this.signs.size < 4096) this.signs.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, lines });
+      if (lines.length > 0 && this.signs.size < 4096) this.signs.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, lines, ...(entry[4] === 1 ? { mark: true } : {}) });
     }
     this.effects.clear();
     if (Array.isArray(data.effects)) for (const entry of data.effects) {
@@ -2169,15 +2172,17 @@ class Game implements CraftlandsGame {
   }
 
   /** Sets down what the open signpost says and closes the sign screen. */
-  writeSign(text: string): boolean {
+  writeSign(text: string, mark = false): boolean {
     const at = this.writingAt;
     if (this.isDisposed || this.phase !== "playing" || this.screen !== "sign" || at === null) return false;
     const lines = tidySignText(text);
     const key = `${at.x},${at.y},${at.z}`;
     if (this.world.definition(at.x, at.y, at.z).shape === "sign") {
-      if (lines.length === 0) this.signs.delete(key); else { this.signs.set(key, { ...at, lines }); this.pendingObtained.add("*sign"); }
+      if (lines.length === 0) this.signs.delete(key); else { this.signs.set(key, mark ? { ...at, lines, mark: true } : { ...at, lines }); this.pendingObtained.add("*sign"); }
       this.dirtySinceSave = true;
+      this.waymarkTick = -1;
       this.emit("sign-written", key, lines.length);
+      if (mark && lines.length > 0) this.emit("sign-marked", key, lines.length);
     }
     this.closeScreen();
     return true;
@@ -4068,6 +4073,14 @@ class Game implements CraftlandsGame {
     }
     told.sort((a, b) => a.distance - b.distance);
     for (const entry of told.slice(0, 3)) marks.push(entry.mark);
+    // And the wayfarer's own: the nearest few signposts written to be marked.
+    const own: { mark: Waymark; distance: number }[] = [];
+    for (const [key, sign] of this.signs) {
+      if (sign.mark !== true || (realmAt(sign.z) === "gloam") !== gloam) continue;
+      own.push({ mark: { id: `sign:${key}`, kind: "sign", name: signMarkName(sign.lines), icon: "signpost", x: sign.x + 0.5, z: sign.z + 0.5 }, distance: Math.hypot(sign.x + 0.5 - position.x, sign.z + 0.5 - position.z) });
+    }
+    own.sort((a, b) => a.distance - b.distance);
+    for (const entry of own.slice(0, SIGN_MARKS)) marks.push(entry.mark);
     this.waymarks = Object.freeze(marks.map((mark) => Object.freeze(mark)));
     return this.waymarks;
   }
@@ -4882,6 +4895,29 @@ class Game implements CraftlandsGame {
     return true;
   }
 
+  stowPack(): boolean {
+    if (this.isDisposed || this.phase !== "playing") return false;
+    const chest = this.currentChest();
+    if (chest === null) return false;
+    const held = new Container(chest.slots.length);
+    chest.slots.forEach((slot, index) => { if (slot !== null) held.set(index, stack(slot.key, slot.count, slot.damage)); });
+    // Only kinds the chest held to begin with: what goes in does not open the door to more.
+    const kinds = new Set(chest.slots.filter((slot) => slot !== null).map((slot) => slot!.key));
+    let moved = 0;
+    for (const slot of MAIN) {
+      const from = this.inventory.get(slot);
+      if (from === null || !kinds.has(from.key)) continue;
+      const left = transferStack(this.inventory, slot, held);
+      moved += from.count - (left?.count ?? 0);
+    }
+    if (moved === 0) return false;
+    chest.slots = held.slots.map((slot) => (slot === null ? null : { key: slot.key, count: slot.count, damage: slot.damage }));
+    this.dirtySinceSave = true;
+    this.emit("stowed", "chest", moved);
+    this.publishFrame();
+    return true;
+  }
+
   tidy(container: "inventory" | "chest"): boolean {
     if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign" || this.screen === "easel") return false;
     const rank = (key: string): number => TIDY_RANK.get(key) ?? TIDY_RANK.size;
@@ -5265,7 +5301,7 @@ class Game implements CraftlandsGame {
       cookfires: this.cookfireViews(),
       shelves: this.shelfViews(),
       chimes: this.chimeViews(),
-      writing: this.writingAt === null ? null : Object.freeze({ ...this.writingAt, lines: Object.freeze([...(this.signs.get(`${this.writingAt.x},${this.writingAt.y},${this.writingAt.z}`)?.lines ?? [])]) }),
+      writing: this.writingAt === null ? null : Object.freeze({ ...this.writingAt, lines: Object.freeze([...(this.signs.get(`${this.writingAt.x},${this.writingAt.y},${this.writingAt.z}`)?.lines ?? [])]), mark: this.signs.get(`${this.writingAt.x},${this.writingAt.y},${this.writingAt.z}`)?.mark === true }),
       effects: Object.freeze([...this.effects].map(([kind, ticks]) => Object.freeze({ kind, name: EFFECTS[kind].name, ticks, total: EFFECTS[kind].ticks }))),
       barter: (() => {
         const post = this.barterPost();
@@ -5555,6 +5591,8 @@ class Game implements CraftlandsGame {
     };
     for (const key of this.discovered) list(key, false);
     for (const key of this.rumoured) list(key, true);
+    // The wayfarer's own marked signposts stand among them, under what they say.
+    for (const [key, sign] of this.signs) if (sign.mark === true) listed.push({ place: Object.freeze({ id: `sign:${key}`, kind: "sign", name: signMarkName(sign.lines), icon: "signpost", x: sign.x + 0.5, z: sign.z + 0.5, rumour: false, gloam: realmAt(sign.z) === "gloam", asksMet: 0 }), distance: Math.hypot(sign.x + 0.5 - position.x, sign.z + 0.5 - position.z) });
     listed.sort((a, b) => Number(a.place.gloam !== here) - Number(b.place.gloam !== here) || a.distance - b.distance);
     return Object.freeze(listed.map((entry) => entry.place));
   }
