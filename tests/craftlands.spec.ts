@@ -6244,7 +6244,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands air and water: cloud shadows come and go with the option, the weather and the realm; skeins of birds keep to fair days and lampmoths to dry nights; cookfires and furnaces smoke; leaves let go; wet faces are marked for caustics; water splashes and the ground is kicked up", async ({ page }) => {
+test("Craftlands air and water: cloud shadows come and go with the option, the weather and the realm; skeins of birds keep to fair days, flits to the flowers and lampmoths to dry nights; cookfires and furnaces smoke; leaves let go; wet faces are marked for caustics; water splashes and the ground is kicked up", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -6384,6 +6384,29 @@ test("Craftlands air and water: cloud shadows come and go with the option, the w
   expect((await moths()).strength).toBe(0);
   await page.evaluate(() => { for (const x of [38, 40, 42, 44]) game().command(`/setblock ${x} 66 -170 air`); game().command("/setblock 44 67 -170 air"); game().advance(0.2); });
   expect((await moths()).lamps).toBe(unlit);
+
+  // Flits have the fair days: over flowers that stand under the open sky, some three in five of them, gone by night and in the rain.
+  const flits = () => page.evaluate(() => { game().advance(0.1); return new Promise<{ flowers: number; count: number; strength: number }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()!.flits)))); });
+  const bare = await flits();
+  await page.evaluate(() => {
+    for (let x = 36; x <= 44; x += 1) { game().command(`/setblock ${x} 66 -175 ${x % 2 === 0 ? "poppy" : "dandelion"}`); }
+    // One of them is roofed over: no sky, no flit. (The row stands clear of the leaves hung over the yard earlier.)
+    game().command("/setblock 44 68 -175 stone");
+    game().advance(0.3);
+  });
+  const abroad = await flits();
+  expect(abroad.flowers).toBe(bare.flowers + 8);
+  expect(abroad.count).toBeGreaterThan(bare.count);
+  expect(abroad.count).toBeLessThan(abroad.flowers);
+  expect(abroad.strength).toBe(1);
+  await page.evaluate(() => { game().command("/time set midnight"); game().advance(0.2); });
+  expect((await flits()).strength).toBe(0);
+  await page.evaluate(() => { game().command("/time set noon"); game().command("/weather rain"); });
+  for (let i = 0; i < 12; i += 1) await page.evaluate(() => game().advance(1));
+  await page.evaluate(() => game().command("/time set noon"));
+  expect((await flits()).strength).toBe(0);
+  await page.evaluate(() => { game().command("/weather clear"); for (let x = 36; x <= 44; x += 1) game().command(`/setblock ${x} 66 -175 air`); game().advance(0.3); });
+  expect((await flits()).flowers).toBe(bare.flowers);
   expect(pageErrors).toEqual([]);
 });
 
