@@ -538,7 +538,7 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
 
 /** Blocks shown as a small 3D model in the hand, as drops and in the pack; everything else is a flat sprite. */
 export function hasModel(definition: BlockDefinition): boolean {
-  return definition.shape === "cube" || definition.shape === "slab" || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "bush" || definition.shape === "lantern" || definition.shape === "skep" || definition.shape === "chute";
+  return definition.shape === "cube" || definition.shape === "slab" || definition.shape === "stairs" || definition.shape === "fence" || definition.shape === "gate" || definition.shape === "hatch" || definition.shape === "bush" || definition.shape === "lantern" || definition.shape === "skep" || definition.shape === "hanging" || definition.shape === "chute";
 }
 
 /** Fence posts are shown with one rail either side wherever they stand alone (hand, drops, icons). */

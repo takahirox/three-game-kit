@@ -6115,3 +6115,104 @@ test("Craftlands skeps: straw hives fill with comb where flowers are in reach; s
   expect(after.milestone).toBe(true);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands hangings: cloth on a wall is painted a pixel at a time with the dyes in the pack; the picture is drawn, kept through a save, and goes with its wall", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  const made = await page.evaluate(async () => {
+    const { RECIPES } = await import("/showcases/craftlands/src/shared/recipes.ts");
+    const { HANGING_PAINTS, hangingSide, tidyHanging } = await import("/showcases/craftlands/src/shared/hangings.ts");
+    const recipe = RECIPES.filter((entry: { result: { key: string; count: number } }) => entry.result.key === "hanging");
+    return { recipes: recipe.length, yields: recipe[0]?.result.count, paints: HANGING_PAINTS.length, dyes: HANGING_PAINTS.slice(1, 4).map((paint: { dye: string | null }) => paint.dye), sides: [0, 1, 2, 4, 8, 3, 12].map((mask) => hangingSide(mask)), bad: [tidyHanging("0".repeat(255)), tidyHanging("g".repeat(256)), tidyHanging(7)] };
+  });
+  expect(made).toEqual({ recipes: 1, yields: 2, paints: 16, dyes: ["red_dye", "orange_dye", "yellow_dye"], sides: [0, 0, 1, 2, 3, 0, 2], bad: [null, null, null] });
+
+  // A plank wall on the basin floor; a hanging wants a wall beside its cell, and lies against the one it finds.
+  const hung = await page.evaluate(() => {
+    game().loadScenario("basin"); game().command("/peace on"); game().command("/weather clear"); game().command("/time set noon"); game().advance(0.3);
+    for (let x = 38; x <= 43; x += 1) for (let y = 66; y <= 69; y += 1) game().command(`/setblock ${x} ${y} -172 planks`);
+    game().give("hanging", 3); game().give("red_dye", 1);
+    game().press(`select-${game().snapshot().hotbar.findIndex((entry) => entry?.key === "hanging") + 1}` as never);
+    const use = (): void => { game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.2); };
+    // Out on the open floor there is nothing to hang it on.
+    game().command("/tp 40.5 66 -165.5"); game().setLook(Math.PI, -0.6); game().advance(0.3);
+    const before = game().snapshot().stats.placed;
+    use();
+    const refused = game().snapshot().stats.placed === before && game().snapshot().screen === "none";
+    game().command("/tp 40.5 66 -168.6"); game().setLook(0, 0.12); game().advance(0.3);
+    use();
+    const placed = { block: game().blockAt(40, 67, -171), prompt: game().snapshot().prompt?.text, bare: game().snapshot().hangings.map((entry) => ({ x: entry.x, y: entry.y, z: entry.z, side: entry.side, painted: entry.cells.replace(/0/g, "").length })) };
+    use();
+    const painting = game().snapshot().painting;
+    return { refused, placed, screen: game().snapshot().screen, paints: painting?.paints.map((open, index) => open ? index : -1).filter((index) => index >= 0), cells: painting?.cells.length };
+  });
+  expect(hung.refused).toBe(true);
+  expect(hung.placed).toEqual({ block: "hanging", prompt: "Paint the hanging", bare: [{ x: 40, y: 67, z: -171, side: 0, painted: 0 }] });
+  expect(hung.screen).toBe("easel");
+  // In survival the paints to hand are the bare cloth, and red and its wash for the one dye carried.
+  expect(hung.paints).toEqual([0, 1, 9]);
+  expect(hung.cells).toBe(256);
+
+  // The easel shows which paints may be taken up, and refuses a picture that wants one that is not there.
+  await expect(page.locator("#easel-form")).toBeVisible();
+  await expect(page.locator('#easel-paints button[data-paint="1"]')).toBeEnabled();
+  await expect(page.locator('#easel-paints button[data-paint="6"]')).toBeDisabled();
+  const refusedPaint = await page.evaluate(() => ({ blue: game().paintHanging("6" + "0".repeat(255)), short: game().paintHanging("1".repeat(12)), screen: game().snapshot().screen }));
+  expect(refusedPaint).toEqual({ blue: false, short: false, screen: "easel" });
+
+  // Painted with the pointer: red taken up, a stroke dragged corner to corner, and Done.
+  const box = (await page.locator("#easel-canvas").boundingBox())!;
+  await page.click('#easel-paints button[data-paint="1"]');
+  await page.mouse.move(box.x + box.width * (0.5 / 16), box.y + box.height * (0.5 / 16));
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * (15.5 / 16), box.y + box.height * (15.5 / 16), { steps: 40 });
+  await page.mouse.up();
+  await page.click("#easel-form button[type=submit]");
+  await page.evaluate(() => game().advance(0.2));
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  const painted = await page.evaluate(() => {
+    const picture = game().snapshot().hangings[0]!.cells;
+    return { screen: game().snapshot().screen, red: picture.replace(/[^1]/g, "").length, other: picture.replace(/[01]/g, "").length, diagonal: Array.from({ length: 16 }, (_, index) => picture[index * 17]).join(""), drawn: game().inspectRenderer()!.hangings, events: game().events().filter((event) => event.kind === "hanging-painted").map((event) => event.value), milestone: game().snapshot().milestones.includes("hanging") };
+  });
+  expect(painted.screen).toBe("none");
+  expect(painted.diagonal).toBe("1".repeat(16));
+  expect(painted.red).toBeGreaterThanOrEqual(16);
+  expect(painted.other).toBe(0);
+  expect(painted.drawn).toBe(1);
+  expect(painted.events).toEqual([painted.red]);
+  expect(painted.milestone).toBe(true);
+  await expect(page.locator("#easel-form")).toBeHidden();
+
+  // The picture is kept through a save.
+  await page.evaluate(() => { game().press("save"); game().advance(0.2); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.05); game().press("quit"); game().advance(0.3); });
+  await page.click('.title [data-hud-action="continue"]');
+  await page.evaluate(() => game().advance(0.5));
+  const kept = await page.evaluate(() => game().snapshot().hangings.map((entry) => ({ side: entry.side, red: entry.cells.replace(/[^1]/g, "").length })));
+  expect(kept).toEqual([{ side: 0, red: painted.red }]);
+
+  // A cell with two walls takes the first it finds (north before east); with its wall gone a hanging comes down, picture and all.
+  const fallen = await page.evaluate(() => {
+    game().command("/gamemode creative");
+    game().command("/setblock 44 67 -171 planks"); game().command("/setblock 43 67 -171 hanging"); game().advance(0.2);
+    game().press(`select-${game().snapshot().hotbar.findIndex((entry) => entry?.key === "hanging") + 1}` as never);
+    game().command("/tp 43.5 66 -169.2"); game().setLook(0, 0.2); game().advance(0.3);
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.2);
+    const all = game().snapshot().painting?.paints.every((open) => open);
+    const done = game().paintHanging("8".repeat(256)); game().advance(0.2);
+    const corner = game().snapshot().hangings.find((entry) => entry.x === 43)?.side;
+    game().command("/setblock 43 67 -172 air"); game().advance(0.2);
+    const turned = game().snapshot().hangings.find((entry) => entry.x === 43)?.side;
+    game().command("/setblock 40 67 -172 air"); game().advance(1.5);
+    return { all, done, corner, turned, block: game().blockAt(40, 67, -171), left: game().snapshot().hangings.map((entry) => entry.x) };
+  });
+  expect(fallen).toEqual({ all: true, done: true, corner: 0, turned: 1, block: "air", left: [43] });
+  expect(pageErrors).toEqual([]);
+});

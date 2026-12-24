@@ -9,6 +9,7 @@ import { synthesiseGloamMusic, synthesiseMusic, synthesiseSoundBank } from "./cl
 import { type GamepadControls, installGamepadControls } from "./client/gamepad.js";
 import { EFFECTS, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { SIGN_LINES, SIGN_LINE_LENGTH } from "./shared/signs.js";
+import { BLANK_HANGING, HANGING_PAINTS, HANGING_SIZE } from "./shared/hangings.js";
 import { GLOAM_Z } from "./shared/terrain.js";
 import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
@@ -44,6 +45,8 @@ export interface CraftlandsHandle {
   beltSwap(container: SlotContainer, index: number, belt: number): boolean;
   gatherStack(index: number): boolean;
   writeSign(text: string): boolean;
+  /** Sets down a picture (256 hex digits, row by row) on the hanging the easel has open; false if it is refused. */
+  paintHanging(cells: string): boolean;
   trade(index: number, all?: boolean): boolean;
   command(text: string): void;
   give(key: string, count: number, damage?: number): void;
@@ -266,6 +269,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const prompt = requireElement<HTMLElement>("#prompt");
   const effectList = requireElement<HTMLElement>("#effects");
   const signForm = requireElement<HTMLFormElement>("#sign-form");
+  const easelForm = requireElement<HTMLFormElement>("#easel-form");
   const signInput = requireElement<HTMLTextAreaElement>("#sign-input");
   const bossBar = requireElement<HTMLElement>("#boss");
   const bossName = requireElement<HTMLElement>("#boss b");
@@ -550,6 +554,8 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       if (panelOpen) paintPanel(snapshot); else { tooltip.hidden = true; cursorItem.hidden = true; }
       const chatOpen = snapshot.phase === "playing" && snapshot.screen === "chat";
       if (chatForm.hidden === chatOpen) { chatForm.hidden = !chatOpen; if (chatOpen) { chatInput.value = chatInput.dataset["prefill"] ?? ""; chatInput.dataset["prefill"] = ""; chatInput.focus(); } }
+      const easelOpen = snapshot.phase === "playing" && snapshot.screen === "easel";
+      if (easelForm.hidden === easelOpen) { easelForm.hidden = !easelOpen; if (easelOpen) openEasel(snapshot.painting?.cells ?? BLANK_HANGING, snapshot.painting?.paints ?? []); }
       const signOpen = snapshot.phase === "playing" && snapshot.screen === "sign";
       if (signForm.hidden === signOpen) { signForm.hidden = !signOpen; if (signOpen) { signInput.value = (snapshot.writing?.lines ?? []).join("\n"); signInput.focus(); signInput.setSelectionRange(signInput.value.length, signInput.value.length); } }
       // A panel opened from the world (a workbench, a chest, a signpost) needs the pointer back.
@@ -677,6 +683,12 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   const snapshot = game?.snapshot();
   if (snapshot?.screen === "chat") {
     if (event.code === "Escape") { event.preventDefault(); game?.press("escape"); stepTestFrame(); if (mode === "normal") lockPointer(); }
+    return;
+  }
+  if (snapshot?.screen === "easel") {
+    // Escape leaves the cloth as it was; Enter sets the picture down.
+    if (event.code === "Escape") { event.preventDefault(); game?.press("escape"); stepTestFrame(); if (mode === "normal") lockPointer(); }
+    else if (event.key === "Enter") { event.preventDefault(); game?.paintHanging(easelCells.join("")); stepTestFrame(); if (mode === "normal") lockPointer(); }
     return;
   }
   if (snapshot?.screen === "sign") {
@@ -1199,6 +1211,33 @@ let forcedSquint = false;
 let padSquint = false;
 let touchSquint = false;
 /** Whether the wayfarer is narrowing their eyes at something far off: C held (or a test holding it for them). */
+/** The easel's working copy of the picture, the paint in hand, and which paints may be taken up. */
+let easelCells: string[] = [...BLANK_HANGING];
+let easelPaint = 8;
+let easelToHand: readonly boolean[] = [];
+
+function openEasel(cells: string, paints: readonly boolean[]): void {
+  easelCells = [...cells];
+  easelToHand = paints;
+  // Start with a paint that is to hand: the one last used if it still is, else the darkest there is, else bare cloth.
+  if (!easelToHand[easelPaint]) { easelPaint = 0; for (let index = 8; index >= 1; index -= 1) if (easelToHand[index]) { easelPaint = index; break; } }
+  drawEasel();
+}
+
+function drawEasel(): void {
+  const canvas = document.querySelector<HTMLCanvasElement>("#easel-canvas");
+  const context = canvas?.getContext("2d") ?? null;
+  if (context !== null) for (let index = 0; index < easelCells.length; index += 1) {
+    context.fillStyle = `#${(HANGING_PAINTS[parseInt(easelCells[index]!, 16)]?.color ?? 0).toString(16).padStart(6, "0")}`;
+    context.fillRect(index % HANGING_SIZE, Math.floor(index / HANGING_SIZE), 1, 1);
+  }
+  for (const swatch of document.querySelectorAll<HTMLButtonElement>("#easel-paints button")) {
+    const index = Number(swatch.dataset["paint"]);
+    swatch.disabled = !easelToHand[index];
+    swatch.classList.toggle("chosen", index === easelPaint);
+  }
+}
+
 function squinting(): boolean { return forcedSquint || padSquint || touchSquint || held.has("KeyC"); }
 
 /** Fills the journal from the world as it stands and shows it over the pause menu. */
@@ -1340,6 +1379,29 @@ function boot(): void {
   listen(requireElement<HTMLButtonElement>("#btn-seed"), "click", (() => { const next = prompt("World seed (number)", String(game?.snapshot().seed ?? "")); if (next !== null && Number.isSafeInteger(Number(next)) && Number(next) > 0) { const url = new URL(location.href); url.searchParams.set("seed", next); location.href = url.toString(); } }) as EventListener);
   const chatForm = requireElement<HTMLFormElement>("#chat-form");
   const chatInput = requireElement<HTMLInputElement>("#chat-input");
+  // The easel: press or drag on the cloth to lay the chosen paint; the paints under it are those whose dye is in the pack.
+  const easelCanvas = requireElement<HTMLCanvasElement>("#easel-canvas");
+  const easelPaints = requireElement<HTMLElement>("#easel-paints");
+  HANGING_PAINTS.forEach((paint, index) => {
+    const swatch = document.createElement("button");
+    swatch.type = "button"; swatch.title = paint.name; swatch.setAttribute("aria-label", paint.name); swatch.dataset["paint"] = String(index);
+    swatch.style.background = `#${paint.color.toString(16).padStart(6, "0")}`;
+    listen(swatch, "click", (() => { easelPaint = index; drawEasel(); }) as EventListener);
+    easelPaints.append(swatch);
+  });
+  let easelDown = false;
+  const easelDab = (event: PointerEvent): void => {
+    const box = easelCanvas.getBoundingClientRect();
+    const column = Math.floor((event.clientX - box.left) / box.width * HANGING_SIZE); const row = Math.floor((event.clientY - box.top) / box.height * HANGING_SIZE);
+    if (column < 0 || row < 0 || column >= HANGING_SIZE || row >= HANGING_SIZE) return;
+    const digit = easelPaint.toString(16);
+    if (easelCells[row * HANGING_SIZE + column] !== digit) { easelCells[row * HANGING_SIZE + column] = digit; drawEasel(); }
+  };
+  listen(easelCanvas, "pointerdown", ((event: PointerEvent) => { event.preventDefault(); easelDown = true; easelCanvas.setPointerCapture?.(event.pointerId); easelDab(event); }) as EventListener);
+  listen(easelCanvas, "pointermove", ((event: PointerEvent) => { if (easelDown) easelDab(event); }) as EventListener);
+  for (const kind of ["pointerup", "pointercancel"]) listen(easelCanvas, kind, (() => { easelDown = false; }) as EventListener);
+  listen(requireElement<HTMLButtonElement>("#easel-wash"), "click", (() => { easelCells = [...BLANK_HANGING]; drawEasel(); }) as EventListener);
+  listen(requireElement<HTMLFormElement>("#easel-form"), "submit", ((event: Event) => { event.preventDefault(); game?.paintHanging(easelCells.join("")); stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);
   const signBox = requireElement<HTMLTextAreaElement>("#sign-input");
   listen(requireElement<HTMLFormElement>("#sign-form"), "submit", ((event: Event) => { event.preventDefault(); game?.writeSign(signBox.value); stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);
   // The page holds what the board holds: four lines of sixteen letters.
@@ -1465,6 +1527,7 @@ const handle: CraftlandsHandle = Object.freeze({
   beltSwap(container: SlotContainer, index: number, belt: number) { return game?.beltSwap(container, index, belt) ?? false; },
   gatherStack(index: number) { return game?.gatherStack(index) ?? false; },
   writeSign(text: string) { const done = game?.writeSign(text) ?? false; stepTestFrame(); return done; },
+  paintHanging(cells: string) { const done = game?.paintHanging(cells) ?? false; stepTestFrame(); return done; },
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   command(text: string) { game?.command(text); },
   give(key: string, count: number, damage?: number) { game?.give(key, count, damage); },

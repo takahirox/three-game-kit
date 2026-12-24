@@ -3,6 +3,7 @@
  * crosshair picking, the selection outline, chunk meshing and the pack icons, so a stair is one shape everywhere.
  * Authority-neutral: no DOM, no Three.js.
  */
+import { hangingSide } from "./hangings.js";
 import { SHUNT_DIRECTIONS, blockById, chuteWay, shuntDirection, type BlockDefinition, type Facing } from "./blocks.js";
 
 export type Box = readonly [x0: number, y0: number, z0: number, x1: number, y1: number, z1: number];
@@ -131,6 +132,8 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
     case "bush": return freeze([[2 * P, 0, 2 * P, 14 * P, 12 * P, 14 * P]]);
     // A skep: three courses of coiled straw, each narrower than the one under it.
     case "skep": return purpose === "render" ? freeze([[2 * P, 0, 2 * P, 14 * P, 6 * P, 14 * P], [3 * P, 6 * P, 3 * P, 13 * P, 10 * P, 13 * P], [5 * P, 10 * P, 5 * P, 11 * P, 13 * P, 11 * P]]) : freeze([[2 * P, 0, 2 * P, 14 * P, 13 * P, 14 * P]]);
+    // A hanging lies flat against whichever wall its cell has: north first, then east, south, west.
+    case "hanging": { const side = hangingSide(mask); return freeze([side === 0 ? [0, 0, 0, 1, 1, P] : side === 1 ? [1 - P, 0, 0, 1, 1, 1] : side === 2 ? [0, 0, 1 - P, 1, 1, 1] : [0, 0, 0, P, 1, 1]]); }
     case "lantern": return purpose === "render" ? freeze([[5 * P, 0, 5 * P, 11 * P, 8 * P, 11 * P], [7 * P, 8 * P, 7 * P, 9 * P, 10 * P, 9 * P]]) : freeze([[5 * P, 0, 5 * P, 11 * P, 10 * P, 11 * P]]);
     case "crop": return freeze([[0, 0, 0, 1, (4 + definition.stage * 3) * P, 1]]);
     case "cross": return freeze([[0.15, 0, 0.15, 0.85, 0.85, 0.85]]);
@@ -141,7 +144,7 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
 const CACHE = new Map<number, readonly Box[]>();
 
 function cached(definition: BlockDefinition, mask: number, purpose: "render" | "select" | "collide"): readonly Box[] {
-  const key = (definition.id * 16 + (definition.shape === "fence" || definition.shape === "pane" ? mask : 0)) * 3 + (purpose === "render" ? 0 : purpose === "select" ? 1 : 2);
+  const key = (definition.id * 16 + (definition.shape === "fence" || definition.shape === "pane" || definition.shape === "hanging" ? mask : 0)) * 3 + (purpose === "render" ? 0 : purpose === "select" ? 1 : 2);
   let boxes = CACHE.get(key);
   if (boxes === undefined) { boxes = build(definition, mask, purpose); CACHE.set(key, boxes); }
   return boxes;
@@ -164,9 +167,15 @@ export function paneConnects(neighbour: BlockDefinition): boolean {
   return neighbour.shape === "pane" || neighbour.key === "glass" || (neighbour.solid && neighbour.shape === "cube" && neighbour.opaque);
 }
 
-/** Connection mask for a block that joins its neighbours (fences and panes), given a lookup of the block id at a horizontal offset; 0 for anything else. */
+/** Whether a neighbouring block is wall enough to hang something on: anything that fills its cell. */
+export function wallHolds(neighbour: BlockDefinition): boolean {
+  return neighbour.solid && neighbour.shape === "cube";
+}
+
+/** Connection mask for a block that joins its neighbours (fences and panes) or lies against them (hangings), given a lookup of the block id at a horizontal offset; 0 for anything else. */
 export function linkMask(definition: BlockDefinition, idAt: (dx: number, dz: number) => number): number {
   if (definition.shape === "fence") return fenceMask(idAt);
+  if (definition.shape === "hanging") return (wallHolds(blockById(idAt(0, -1))) ? 1 : 0) | (wallHolds(blockById(idAt(1, 0))) ? 2 : 0) | (wallHolds(blockById(idAt(0, 1))) ? 4 : 0) | (wallHolds(blockById(idAt(-1, 0))) ? 8 : 0);
   if (definition.shape !== "pane") return 0;
   return (paneConnects(blockById(idAt(0, -1))) ? 1 : 0) | (paneConnects(blockById(idAt(1, 0))) ? 2 : 0) | (paneConnects(blockById(idAt(0, 1))) ? 4 : 0) | (paneConnects(blockById(idAt(-1, 0))) ? 8 : 0);
 }

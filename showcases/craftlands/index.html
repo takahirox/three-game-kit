@@ -145,6 +145,12 @@
         </section>
 
         <form id="chat-form" class="chat-form" hidden autocomplete="off"><input id="chat-input" type="text" maxlength="120" aria-label="Chat" /></form>
+        <form id="easel-form" class="easel-form" hidden autocomplete="off">
+          <h2>Paint the hanging</h2>
+          <canvas id="easel-canvas" width="16" height="16" aria-label="The hanging, sixteen pixels square"></canvas>
+          <div id="easel-paints" class="easel-paints" role="group" aria-label="Paints"></div>
+          <div class="sign-actions"><small id="easel-hint">A paint is to hand when its dye is in your pack</small><span><button type="button" class="btn" id="easel-wash">Wash off</button> <button type="submit" class="btn primary">Done</button></span></div>
+        </form>
         <form id="sign-form" class="sign-form" hidden autocomplete="off">
           <h2>Signpost</h2>
           <textarea id="sign-input" rows="4" cols="16" maxlength="67" spellcheck="false" aria-label="What the signpost says"></textarea>

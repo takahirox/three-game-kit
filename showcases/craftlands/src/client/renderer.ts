@@ -4,6 +4,7 @@ import { createParticleEmitter, type ParticleEmitter } from "@three-game-kit/cli
 import { createSkeins, type Skeins } from "./skeins.js";
 import { createHummers, type Hummers, type SkepHome } from "./hummers.js";
 import { createMoths, type Lamp, type Moths } from "./moths.js";
+import { HANGING_PAINTS, HANGING_SIZE } from "../shared/hangings.js";
 import type { RenderingFeatureAdapter } from "@three-game-kit/client/rendering";
 import { SKEP, SKEP_FULL, AIR, GRASS, SNOW_LAYER, TILE, blockById, blockByKey, type BlockDefinition } from "../shared/blocks.js";
 import { armorOf, itemByKey } from "../shared/items.js";
@@ -73,6 +74,8 @@ export interface CraftlandsRendererInspection {
   readonly smoking: number;
   /** Glowing sparks let go since the renderer was made (skyflare trails and bursts). */
   readonly sparks: number;
+  /** Painted hangings whose pictures are being drawn. */
+  readonly hangings: number;
   /** Lampmoths: torches and lanterns in the drawn set, the moths round them, and how plainly they show (0 by day, in rain, in the Gloam). */
   readonly moths: Readonly<{ readonly lamps: number; readonly count: number; readonly strength: number }>;
   /** The hummers about the skeps near the eye: skeps in the drawn set, hummers round them, how plainly they show (0 when indoors), and the nearest skep. */
@@ -402,6 +405,9 @@ class Renderer implements CraftlandsRenderer {
   private cookfireMaterial: THREE.ShaderMaterial | null = null;
   private readonly signs = new Map<string, { group: THREE.Group; material: THREE.MeshBasicMaterial; texture: THREE.CanvasTexture; text: string }>();
   private signGeometry: THREE.PlaneGeometry | null = null;
+  /** The picture on each painted hanging near the wayfarer: a square of sixteen pixels laid over its cloth. */
+  private readonly hangings = new Map<string, { mesh: THREE.Mesh; material: THREE.MeshBasicMaterial; texture: THREE.DataTexture; cells: string; side: number }>();
+  private hangingGeometry: THREE.PlaneGeometry | null = null;
   /** The angling float (a red cap over a pale keel) and the line that runs to it from the rod. */
   private float: { group: THREE.Group; cap: THREE.MeshBasicMaterial; keel: THREE.MeshBasicMaterial; line: THREE.Line; points: THREE.BufferAttribute; thread: THREE.LineBasicMaterial } | null = null;
   private readonly orbs = new Map<number, THREE.Mesh>();
@@ -1247,6 +1253,7 @@ class Renderer implements CraftlandsRenderer {
     this.syncKegs(snapshot);
     this.syncBoulders(snapshot);
     this.syncSigns(snapshot);
+    this.syncHangings(snapshot);
     this.syncCookfires(snapshot);
     this.syncShelves(snapshot);
     this.syncBobber(snapshot);
@@ -1364,6 +1371,51 @@ class Renderer implements CraftlandsRenderer {
       entry.material.color.setScalar(Math.min(1, this.brightnessAt(sign.x + 0.5, sign.y + 0.75, sign.z + 0.5)));
     }
     for (const key of [...this.signs.keys()]) if (!seen.has(key)) this.dropSign(key);
+  }
+
+  /** Painted hangings: each picture is a 16 x 16 texture on a plane a hair in front of its cloth, as bright as the wall it is on. */
+  private syncHangings(snapshot: CraftlandsSnapshot): void {
+    if (snapshot.hangings.length === 0 && this.hangings.size === 0) return;
+    const seen = new Set<string>();
+    const eye = this.camera.position;
+    for (const hanging of snapshot.hangings) {
+      const key = `${hanging.x},${hanging.y},${hanging.z}`;
+      seen.add(key);
+      let entry = this.hangings.get(key);
+      if (entry !== undefined && (entry.cells !== hanging.cells || entry.side !== hanging.side)) { this.dropHanging(key); entry = undefined; }
+      if (entry === undefined) {
+        const data = new Uint8Array(HANGING_SIZE * HANGING_SIZE * 4);
+        for (let row = 0; row < HANGING_SIZE; row += 1) for (let column = 0; column < HANGING_SIZE; column += 1) {
+          const paint = parseInt(hanging.cells[row * HANGING_SIZE + column] ?? "0", 16);
+          const color = HANGING_PAINTS[paint]?.color ?? 0;
+          data.set([(color >> 16) & 255, (color >> 8) & 255, color & 255, 255], ((HANGING_SIZE - 1 - row) * HANGING_SIZE + column) * 4);
+        }
+        const texture = new THREE.DataTexture(data, HANGING_SIZE, HANGING_SIZE, THREE.RGBAFormat);
+        texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+        texture.needsUpdate = true;
+        const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        if (this.hangingGeometry === null) this.hangingGeometry = this.geo(new THREE.PlaneGeometry(1, 1));
+        const mesh = new THREE.Mesh(this.hangingGeometry, material);
+        const out = 1 / 16 + 0.004;
+        const [dx, dz] = hanging.side === 0 ? [0.5, out] : hanging.side === 1 ? [1 - out, 0.5] : hanging.side === 2 ? [0.5, 1 - out] : [out, 0.5];
+        mesh.position.set(hanging.x + dx!, hanging.y + 0.5, hanging.z + dz!);
+        mesh.rotation.y = hanging.side === 0 ? 0 : hanging.side === 1 ? -Math.PI / 2 : hanging.side === 2 ? Math.PI : Math.PI / 2;
+        entry = { mesh, material, texture, cells: hanging.cells, side: hanging.side };
+        this.hangings.set(key, entry);
+        this.scene.add(mesh);
+      }
+      const distance = Math.hypot(hanging.x + 0.5 - eye.x, hanging.y + 0.5 - eye.y, hanging.z + 0.5 - eye.z);
+      entry.mesh.visible = distance < 46;
+      entry.material.opacity = Math.min(1, Math.max(0, (46 - distance) / 8));
+      entry.material.color.setScalar(Math.min(1, this.brightnessAt(entry.mesh.position.x, entry.mesh.position.y, entry.mesh.position.z)));
+    }
+    for (const key of [...this.hangings.keys()]) if (!seen.has(key)) this.dropHanging(key);
+  }
+
+  private dropHanging(key: string): void {
+    const entry = this.hangings.get(key);
+    if (entry === undefined) return;
+    this.scene.remove(entry.mesh); entry.material.dispose(); entry.texture.dispose(); this.hangings.delete(key);
   }
 
   /** Whatever lies cooking on a nearby cookfire, set out on the stones at its four corners. */
@@ -2183,6 +2235,7 @@ class Renderer implements CraftlandsRenderer {
       smoking: this.smoking,
       sparks: this.sparksEmitted,
       breaths: this.breaths,
+      hangings: this.hangings.size,
       moths: Object.freeze({ lamps: this.moths?.lamps ?? 0, count: this.moths?.count ?? 0, strength: this.moths?.strength ?? 0 }),
       hummers: Object.freeze({ skeps: this.hummers?.skeps ?? 0, count: this.hummers?.count ?? 0, strength: this.hummers?.strength ?? 0, nearest: this.nearestSkep }),
       burstGlow: this.burstGlow,
@@ -2248,6 +2301,7 @@ class Renderer implements CraftlandsRenderer {
     this.kegs.clear();
     for (const entry of this.boulders.values()) { this.scene.remove(entry.mesh); entry.material.dispose(); }
     for (const key of [...this.signs.keys()]) this.dropSign(key);
+    for (const key of [...this.hangings.keys()]) this.dropHanging(key);
     for (const key of [...this.cookfires.keys()]) this.dropCookfire(key);
     this.cookfireMaterial?.dispose();
     this.boulders.clear();

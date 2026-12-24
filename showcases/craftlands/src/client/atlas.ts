@@ -1958,6 +1958,8 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.sungrain0]: sungrain(0), [TILE.sungrain1]: sungrain(1), [TILE.sungrain2]: sungrain(2), [TILE.sungrain3]: sungrain(3),
   [TILE.dewberryBush]: dewberryBush(false),
   [TILE.dewberryBushRipe]: dewberryBush(true),
+  // Hanging: bare cloth with the weave showing, the picture is laid over it.
+  [TILE.hanging]: (px, py, noise) => speckle((px + py) % 2 === 0 ? 0xe9dcc0 : 0xe2d3b4, noise, 0.05),
   // Skep: coils of straw bound round and round, a dark door low in the front; a full one runs with comb.
   [TILE.skepSide]: skepSide(false),
   [TILE.skepFullSide]: skepSide(true),

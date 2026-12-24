@@ -93,6 +93,16 @@ body.is-pad .lock-hint { display: none; }
 /* Writing on a signpost: a small card with a board-coloured page. */
 .sign-form { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); pointer-events: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 18px; background: var(--ink); border: 1px solid var(--line); box-shadow: 0 12px 40px #0008; color: var(--cream); }
 .sign-form[hidden] { display: none; }
+/* Painting a hanging: the cloth, large, with the paints under it. */
+.easel-form { position: absolute; left: 50%; top: 48%; transform: translate(-50%, -50%); pointer-events: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 18px; background: #12252af2; border: 2px solid #f6efe033; box-shadow: 0 18px 50px #0009; }
+.easel-form[hidden] { display: none; }
+.easel-form h2 { margin: 0; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--amber); }
+.easel-form canvas { width: min(320px, 56vh); height: min(320px, 56vh); image-rendering: pixelated; border: 4px solid #a9773f; border-radius: 4px; background: #e9dcc0; cursor: crosshair; touch-action: none; align-self: center; }
+.easel-paints { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.easel-paints button { height: 28px; border-radius: 6px; border: 2px solid #f6efe044; padding: 0; cursor: pointer; }
+.easel-paints button.chosen { border-color: var(--cream); box-shadow: 0 0 0 2px var(--amber); }
+.easel-paints button:disabled { opacity: .22; cursor: not-allowed; }
+.easel-form .sign-actions .btn { padding: 6px 14px; font-size: 14px; }
 .sign-form h2 { margin: 0; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--amber); }
 .sign-form textarea { resize: none; padding: 10px 12px; border-radius: 8px; border: 3px solid #a9773f; background: #e6c692; color: #2b1c0e; font: inherit; font-weight: 700; font-size: 20px; line-height: 1.3; text-align: center; outline: none; overflow: hidden; }
 .sign-form textarea:focus { border-color: var(--amber); }
@@ -292,7 +302,7 @@ body[data-mode="normal"] #status { display: none; }
 .touch-button.drop { left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); margin-left: -276px; width: 44px; height: 44px; font-size: 18px; }
 body.is-touch .lock-hint, body.is-touch .help, body.is-touch .corner.right { display: none; }
 body.is-touch .bottom { bottom: calc(8px + env(safe-area-inset-bottom)); }
-body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(> .chat-form:not([hidden])) .touch, body.is-touch #hud:has(> .sign-form:not([hidden])) .touch { display: none; }
+body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(> .chat-form:not([hidden])) .touch, body.is-touch #hud:has(> .sign-form:not([hidden])) .touch, body.is-touch #hud:has(> .easel-form:not([hidden])) .touch { display: none; }
 body.is-touch #hud:has(> .panel-screen:not([hidden])) .touch > :not(.inventory):not(.pause) { display: none; }
 .panel-close { display: none; position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; background: var(--ink-soft); color: var(--cream); font: 700 13px/1 inherit; pointer-events: auto; }
 body.is-touch .panel-close { display: block; }

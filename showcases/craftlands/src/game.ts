@@ -24,6 +24,7 @@ import { SHORN_TICKS } from "./shared/mobs.js";
 import { planAmberwork, signalTouches } from "./shared/amberwork.js";
 import { CART_TOP_SPEED, isTrack, stepCart, trackPoint, trackShape, type Cart } from "./shared/tracks.js";
 import { SIGN_READ_RANGE, tidySignText } from "./shared/signs.js";
+import { BLANK_HANGING, HANGING_CELLS, HANGING_PAINTS, HANGING_VIEW_RANGE, hangingSide, tidyHanging } from "./shared/hangings.js";
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { DYES, GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
 import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, SKEP, SKEP_FULL, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
@@ -111,6 +112,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "fireside", title: "Fireside Supper", description: "Cook something over a cookfire", item: "*fireside", icon: "cookfire" },
   { id: "lamp", title: "First Glow", description: "Light a glowlamp from a lever or a tread plate", item: "*lamp", icon: "glowlamp" },
   { id: "skyflare", title: "Colour Overhead", description: "Send a skyflare up", item: "*skyflare", icon: "red_skyflare" },
+  { id: "hanging", title: "A Hand for It", description: "Paint a hanging", item: "*painted", icon: "hanging" },
   { id: "comb", title: "Smoke and Shears", description: "Cut comb from a skep", item: "*comb", icon: "comb" },
   { id: "buckler", title: "Turned Aside", description: "Meet a blow with a raised buckler", item: "*turned", icon: "buckler" },
 ]);
@@ -143,6 +145,8 @@ export interface CraftlandsGame {
   /** Gathers matching stacks from the rest of the pack into a pack slot, up to a full stack (a double click). */
   gatherStack(index: number): boolean;
   writeSign(text: string): boolean;
+  /** Sets down the picture painted on the open hanging (256 hex digits, row by row) and closes the easel; false if it asks for a paint that is not to hand. */
+  paintHanging(picture: string): boolean;
   /** Makes one of the open peddler's swaps (as many times as the pack covers with `all`); false if it cannot be made. */
   trade(index: number, all?: boolean): boolean;
   command(text: string): void;
@@ -261,6 +265,7 @@ const GLOAM_DAYLIGHT = 0.5;
 const LEAF_REACH = 5;
 /** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
 const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "dead_bush"].map((key) => blockByKey(key)?.id ?? -1).filter((id) => id >= 0)]);
+const NO_HANGINGS: CraftlandsSnapshot["hangings"] = Object.freeze([]);
 /** What is said over a wayfarer by the harm that ended them (creatures are named where they are met). */
 const EPITAPHS: Readonly<Record<string, string>> = Object.freeze({
   fall: "The ground came up too fast",
@@ -403,6 +408,7 @@ type SaveShape = Readonly<{
   readonly plates?: SaveValue;
   readonly effects?: SaveValue;
   readonly signs?: SaveValue;
+  readonly hangings?: SaveValue;
   readonly cookfires?: SaveValue;
   readonly shelves?: SaveValue;
   readonly chimes?: SaveValue;
@@ -498,6 +504,10 @@ class Game implements CraftlandsGame {
   private readonly signs = new Map<string, { x: number; y: number; z: number; lines: string[] }>();
   /** The signpost the sign screen is writing on. */
   private writingAt: { x: number; y: number; z: number } | null = null;
+  /** The picture on each hanging, keyed by its cell (a bare one is all cloth). */
+  private readonly hangings = new Map<string, { x: number; y: number; z: number; cells: string }>();
+  /** The hanging the easel screen is painting. */
+  private paintingAt: { x: number; y: number; z: number } | null = null;
   /** Tonic effects at work, with the ticks each has left. */
   private readonly effects = new Map<EffectKind, number>();
   /** Ticks until the hearthstone will answer again. */
@@ -710,6 +720,7 @@ class Game implements CraftlandsGame {
       relayDue: [...this.relayDue.values()].slice(0, 4096).map((flip) => [flip.x, flip.y, flip.z, flip.want ? 1 : 0, Math.max(0, flip.due - this.tick)]),
       shelves: [...this.shelves.values()].slice(0, 4096).map((shelf) => [shelf.x, shelf.y, shelf.z, shelf.slots.map((slot) => (slot === null ? null : [slot.key, slot.damage]))]) as unknown as SaveValue,
       cookfires: [...this.cookfires.values()].filter((fire) => fire.slots.some((slot) => slot !== null)).map((fire) => [fire.x, fire.y, fire.z, fire.slots.map((slot) => (slot === null ? null : [slot.key, slot.ticks]))]) as unknown as SaveValue,
+      hangings: [...this.hangings.values()].filter((hanging) => !this.world.isLoaded(hanging.x, hanging.z) || this.world.definition(hanging.x, hanging.y, hanging.z).shape === "hanging").map((hanging) => [hanging.x, hanging.y, hanging.z, hanging.cells]),
       signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => [sign.x, sign.y, sign.z, sign.lines.join("\n")]),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
@@ -819,6 +830,12 @@ class Game implements CraftlandsGame {
       this.cookfires.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, slots });
     }
     this.signs.clear();
+    this.hangings.clear();
+    if (Array.isArray(data.hangings)) for (const entry of data.hangings) {
+      if (!Array.isArray(entry) || entry.length !== 4 || ![entry[0], entry[1], entry[2]].every((value) => typeof value === "number" && Number.isInteger(value))) continue;
+      const cells = tidyHanging(entry[3]);
+      if (cells !== null && this.hangings.size < 4096) this.hangings.set(`${entry[0]},${entry[1]},${entry[2]}`, { x: entry[0] as number, y: entry[1] as number, z: entry[2] as number, cells });
+    }
     if (Array.isArray(data.signs)) for (const entry of data.signs) {
       if (!Array.isArray(entry) || entry.length !== 4 || typeof entry[3] !== "string" || ![entry[0], entry[1], entry[2]].every((value) => typeof value === "number" && Number.isInteger(value))) continue;
       const lines = tidySignText(entry[3]);
@@ -924,6 +941,7 @@ class Game implements CraftlandsGame {
     this.relayWaits.clear();
     this.relayDue.clear();
     this.signs.clear();
+    this.hangings.clear();
     this.leafWatch.clear();
     this.fluidTicks.clear();
     this.writingAt = null;
@@ -1253,6 +1271,7 @@ class Game implements CraftlandsGame {
     this.stepBoulders(tick);
     this.stepEffects(tick);
     if (tick % 40 === 0 && this.signs.size > 0) this.pruneSigns();
+    if (tick % 40 === 10 && this.hangings.size > 0) for (const [key, hanging] of this.hangings) if (this.world.isLoaded(hanging.x, hanging.z) && this.world.definition(hanging.x, hanging.y, hanging.z).shape !== "hanging") this.hangings.delete(key);
     if (tick % 40 === 20 && this.chimes.size > 0) for (const key of [...this.chimes.keys()]) { const [cx, cy, cz] = key.split(",").map(Number) as [number, number, number]; if (this.world.isLoaded(cx, cz) && this.world.get(cx, cy, cz) !== CHIME) this.chimes.delete(key); }
     if (this.cookfires.size > 0) this.stepCookfires(tick);
     if (this.shelves.size > 0 && tick % 10 === 5) this.stepShelves();
@@ -1295,6 +1314,7 @@ class Game implements CraftlandsGame {
     if (this.cursor !== null) { const leftover = this.inventory.add(this.cursor.key, this.cursor.count, HOTBAR, this.cursor.damage); if (leftover > 0) this.spawnItem(this.cursor.key, leftover, this.cursor.damage, this.eyePosition(), this.player.yaw, 3); this.cursor = null; }
     this.craftResult = null;
     this.writingAt = null;
+    this.paintingAt = null;
     this.emit("screen-closed", this.screen);
     this.screen = "none";
     this.furnacePos = null;
@@ -2043,6 +2063,57 @@ class Game implements CraftlandsGame {
     return true;
   }
 
+  private openHanging(x: number, y: number, z: number): void {
+    this.openScreen("easel");
+    this.paintingAt = { x, y, z };
+  }
+
+  /** Which of the sixteen paints are to hand: all of them in creative; otherwise the bare cloth, and each dye that is in the pack. */
+  private paintsToHand(): boolean[] {
+    return HANGING_PAINTS.map((paint) => this.mode === "creative" || paint.dye === null || this.inventory.count(paint.dye) > 0);
+  }
+
+  /**
+   * Sets down the picture painted on the open hanging and closes the easel. A pixel may only be changed to a paint
+   * that is to hand; a picture that asks for more is refused, and the easel stays open.
+   */
+  paintHanging(picture: string): boolean {
+    const at = this.paintingAt;
+    if (this.isDisposed || this.phase !== "playing" || this.screen !== "easel" || at === null) return false;
+    const cells = tidyHanging(picture);
+    if (cells === null) return false;
+    const key = `${at.x},${at.y},${at.z}`;
+    const before = this.hangings.get(key)?.cells ?? BLANK_HANGING;
+    const paints = this.paintsToHand();
+    let changed = 0;
+    for (let index = 0; index < HANGING_CELLS; index += 1) {
+      if (cells[index] === before[index]) continue;
+      if (!paints[parseInt(cells[index]!, 16)]) return false;
+      changed += 1;
+    }
+    if (changed > 0 && this.world.definition(at.x, at.y, at.z).shape === "hanging") {
+      this.hangings.set(key, { ...at, cells });
+      if (cells !== BLANK_HANGING) this.pendingObtained.add("*painted");
+      this.dirtySinceSave = true;
+      this.emit("hanging-painted", key, changed);
+    }
+    this.closeScreen();
+    return true;
+  }
+
+  private hangingViews(): CraftlandsSnapshot["hangings"] {
+    if (this.hangings.size === 0) return NO_HANGINGS;
+    const { x, y, z } = this.player.position;
+    const views: CraftlandsSnapshot["hangings"][number][] = [];
+    for (const hanging of this.hangings.values()) {
+      if (Math.abs(hanging.x + 0.5 - x) > HANGING_VIEW_RANGE || Math.abs(hanging.z + 0.5 - z) > HANGING_VIEW_RANGE || Math.abs(hanging.y - y) > HANGING_VIEW_RANGE) continue;
+      const definition = this.world.definition(hanging.x, hanging.y, hanging.z);
+      if (definition.shape !== "hanging") continue;
+      views.push(Object.freeze({ x: hanging.x, y: hanging.y, z: hanging.z, side: hangingSide(this.world.connectionMask(hanging.x, hanging.y, hanging.z, definition)), cells: hanging.cells }));
+    }
+    return Object.freeze(views);
+  }
+
   /** Writing goes with its board: a signpost that is gone takes its words with it. */
   /** The step each tuned chime is set to; one not listed is on its lowest note. */
   private readonly chimes = new Map<string, number>();
@@ -2544,6 +2615,7 @@ class Game implements CraftlandsGame {
         if (targeted !== undefined && swings(targeted)) { this.toggleDoor(target.x, target.y, target.z, targeted); return; }
         if (targeted?.amber === "lever") { this.throwLever(target.x, target.y, target.z, targeted); return; }
         if (targeted?.shape === "sign") { this.openSign(target.x, target.y, target.z); return; }
+        if (targeted?.shape === "hanging") { this.openHanging(target.x, target.y, target.z); return; }
         if (blockId === SKEP_FULL && item?.tool?.type === "shears") { this.cutComb(target.x, target.y, target.z, tick); return; }
         if (blockId === DEWBERRY_BUSH_RIPE) {
           this.world.set(target.x, target.y, target.z, DEWBERRY_BUSH);
@@ -3026,6 +3098,8 @@ class Game implements CraftlandsGame {
         definition = blockById(base.id + facingFromYaw(this.player.yaw) + (high ? 8 : 0));
         break;
       }
+      // A hanging wants a wall beside its cell to lie against.
+      case "hanging": if (this.world.connectionMask(x, y, z, definition) === 0) { blocked(); return; } break;
       // A signpost's board faces whoever plants it.
       case "sign": { if (!isFullCube(below)) { blocked(); return; } definition = blockById(base.id + (facingFromYaw(this.player.yaw) % 2)); break; }
       case "torch": if (!isFullCube(below) && !(target.normal.y === 0 && targetDefinition !== undefined && isFullCube(targetDefinition))) { blocked(); return; } break;
@@ -3047,6 +3121,8 @@ class Game implements CraftlandsGame {
     if (definition.shape === "door") { this.world.set(x, y + 1, z, definition.id + 8); this.pendingObtained.add("*door"); }
     // A fresh signpost is blank, and asks at once what it should say.
     if (definition.shape === "sign") { this.signs.delete(`${x},${y},${z}`); this.openSign(x, y, z); }
+    // A fresh hanging is bare cloth, kept from the first so that its cloth is drawn as its picture will be.
+    if (definition.shape === "hanging") this.hangings.set(`${x},${y},${z}`, { x, y, z, cells: BLANK_HANGING });
     this.stats.placed += 1;
     this.dirtySinceSave = true;
     this.swing = 1;
@@ -3243,7 +3319,7 @@ class Game implements CraftlandsGame {
     const target = this.target;
     if (target === null || this.player.sneaking) return false;
     const definition = blockByKey(target.blockKey);
-    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.shape === "chute" || definition.id === FURNACE || definition.id === FURNACE_LIT || swings(definition) || definition.shape === "sign" || definition.amber === "lever");
+    return definition !== undefined && (definition.id === CRAFTING_TABLE || definition.id === WHETSTONE || definition.id === BED || definition.id === CHEST || definition.shape === "chute" || definition.id === FURNACE || definition.id === FURNACE_LIT || swings(definition) || definition.shape === "sign" || definition.shape === "hanging" || definition.amber === "lever");
   }
 
   /** Looses the drawn quill: the longer the draw, the faster and harder it flies. */
@@ -3304,6 +3380,7 @@ class Game implements CraftlandsGame {
       if (swings(block)) return say(`${block.open ? "Close" : "Open"} the ${block.shape}`);
       if (block.amber === "lever") return say(block.lit ? "Throw the lever back" : "Throw the lever");
       if (block.shape === "sign") return say("Write on the signpost");
+      if (block.shape === "hanging") return say("Paint the hanging");
       if (block.amber === "relay") return say(`Set the ${block.id >= CONTRARY ? "contrary" : "relay"}'s wait (now ${RELAY_WAITS[this.relayWaits.get(`${target!.x},${target!.y},${target!.z}`) ?? 0]! / 60} s)`);
       if (block.id === CHIME) return say(`Tune the chime (note ${(this.chimes.get(`${target!.x},${target!.y},${target!.z}`) ?? 0) + 1} of ${CHIME_NOTES.length})`);
       if (block.shape === "shelf" && !this.held.sneak) {
@@ -4109,6 +4186,7 @@ class Game implements CraftlandsGame {
       case "ladder": { const [dx, dz] = FACING_OFFSET[definition.facing]!; if (!isFullCube(this.world.definition(x + dx, y, z + dz))) this.pop(x, y, z, definition); return; }
       case "bush": case "lantern": case "skep": if (!this.world.isSolid(x, y - 1, z)) this.pop(x, y, z, definition); return;
       case "sign": if (!isFullCube(this.world.definition(x, y - 1, z))) this.pop(x, y, z, definition); return;
+      case "hanging": if (this.world.connectionMask(x, y, z, definition) === 0) this.pop(x, y, z, definition); return;
       default: break;
     }
     // Thread and tread plates lie on a floor and come up when it goes.
@@ -4549,7 +4627,7 @@ class Game implements CraftlandsGame {
   }
 
   beltSwap(container: SlotContainer, index: number, belt: number): boolean {
-    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign") return false;
+    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign" || this.screen === "easel") return false;
     if (!Number.isInteger(belt) || belt < 0 || belt > 8 || !Number.isInteger(index) || index < 0) return false;
     if (container === "creative") {
       const key = CREATIVE_ITEMS[index];
@@ -4575,7 +4653,7 @@ class Game implements CraftlandsGame {
   }
 
   gatherStack(index: number): boolean {
-    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign") return false;
+    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign" || this.screen === "easel") return false;
     const into = this.inventory.get(index);
     if (into === null) return false;
     const room = (itemByKey(into.key)?.maxStack ?? 64) - into.count;
@@ -4600,7 +4678,7 @@ class Game implements CraftlandsGame {
   }
 
   clickSlot(container: SlotContainer, index: number, button: "left" | "right", shift: boolean): void {
-    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign") return;
+    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign" || this.screen === "easel") return;
     const furnace = this.currentFurnace();
     const furnaceContainer = (name: "input" | "fuel" | "output"): Container => { const c = new Container(1); if (furnace !== null && furnace[name] !== null) c.set(0, stack(furnace[name]!.key, furnace[name]!.count, furnace[name]!.damage)); return c; };
     const writeFurnace = (name: "input" | "fuel" | "output", c: Container): void => { if (furnace === null) return; const slot = c.get(0); furnace[name] = slot === null ? null : { key: slot.key, count: slot.count, damage: slot.damage }; this.dirtySinceSave = true; };
@@ -4915,6 +4993,8 @@ class Game implements CraftlandsGame {
       boulders: Object.freeze(this.boulders.map((boulder) => Object.freeze({ id: boulder.id, position: boulder.position }))),
       boss: this.bossView(),
       signs: this.signViews(),
+      hangings: this.hangingViews(),
+      painting: this.paintingAt === null ? null : Object.freeze({ ...this.paintingAt, cells: this.hangings.get(`${this.paintingAt.x},${this.paintingAt.y},${this.paintingAt.z}`)?.cells ?? BLANK_HANGING, paints: Object.freeze(this.paintsToHand()) }),
       cookfires: this.cookfireViews(),
       shelves: this.shelfViews(),
       chimes: this.chimeViews(),

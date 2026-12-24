@@ -283,7 +283,7 @@ export class World {
 
   /** Fence connection mask at a position (0 for every other shape). */
   connectionMask(x: number, y: number, z: number, definition: BlockDefinition): number {
-    if (definition.shape !== "fence" && definition.shape !== "pane") return 0;
+    if (definition.shape !== "fence" && definition.shape !== "pane" && definition.shape !== "hanging") return 0;
     this.maskLookup.x = x; this.maskLookup.y = y; this.maskLookup.z = z;
     return linkMask(definition, this.maskAt);
   }

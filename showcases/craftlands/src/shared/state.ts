@@ -4,7 +4,7 @@ import type { MobKind } from "./mobs.js";
 import type { Vec3 } from "./world.js";
 
 export type Phase = "title" | "playing" | "paused" | "dead";
-export type Screen = "none" | "inventory" | "crafting" | "furnace" | "chest" | "barter" | "chat" | "sign";
+export type Screen = "none" | "inventory" | "crafting" | "furnace" | "chest" | "barter" | "chat" | "sign" | "easel";
 export type GameMode = "survival" | "creative";
 export type Action =
   | "jump" | "jump-end" | "attack-start" | "attack-end" | "use-start" | "use-end" | "sprint-start" | "sprint-end" | "sneak-start" | "sneak-end"
@@ -122,6 +122,10 @@ export interface CraftlandsSnapshot {
   /** Signposts near enough to read: where each stands, which way its board runs, and what is written on it. */
   readonly signs: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly turned: boolean; readonly lines: readonly string[] }>[];
   /** The signpost being written on while the sign screen is open. */
+  /** The painted hangings near the wayfarer: where each is, which wall it lies against (0 north, 1 east, 2 south, 3 west), and its picture (256 hex digits, row by row). */
+  readonly hangings: readonly Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly side: number; readonly cells: string }>[];
+  /** The hanging being painted while the easel screen is open: its picture so far, and which of the sixteen paints are to hand. */
+  readonly painting: Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly cells: string; readonly paints: readonly boolean[] }> | null;
   readonly writing: Readonly<{ readonly x: number; readonly y: number; readonly z: number; readonly lines: readonly string[] }> | null;
   /** Tonic effects at work on the wayfarer. */
   readonly effects: readonly Readonly<{ readonly kind: string; readonly name: string; readonly ticks: number; readonly total: number }>[];
