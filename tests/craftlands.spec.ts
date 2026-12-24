@@ -7081,3 +7081,122 @@ test("Craftlands mist: some mornings a mist lies in the low ground; it closes th
   expect(mornings.day).toBeGreaterThan(14);
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands chart unrolled: the land walked is kept chunk by chunk and drawn on a wide sheet with its places; M unrolls it, it folds nearer and farther and is dragged about, and it is kept with the world", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const open = async () => {
+    await page.goto("/showcases/craftlands/index.html?test=1&distance=2&store=local");
+    await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+    await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  };
+  await open();
+  await page.click('[data-hud-action="start"]');
+
+  // Runs of chunks pack and unpack without loss, either side of zero.
+  const packed = await page.evaluate(async () => {
+    const { packCharted, unpackCharted } = await import("/showcases/craftlands/src/shared/charting.ts" as string) as { packCharted: (set: ReadonlySet<string>) => number[]; unpackCharted: (packed: unknown, into: Set<string>) => void };
+    const walked = new Set(["-2,-1", "-1,-1", "0,-1", "5,-1", "3,4", "4,4", "-7,9"]);
+    const flat = packCharted(walked);
+    const back = new Set<string>(); unpackCharted(flat, back);
+    const odd = new Set<string>(); unpackCharted([1, 2], odd); unpackCharted("no", odd); unpackCharted([0, 0, -3, 0.5, 1, 2], odd);
+    return { flat, same: back.size === walked.size && [...walked].every((key) => back.has(key)), odd: odd.size };
+  });
+  expect(packed.flat).toEqual([-1, -2, 3, -1, 5, 1, 4, 3, 2, 9, -7, 1]);
+  expect(packed).toMatchObject({ same: true, odd: 0 });
+
+  // The land for three chunks round the wayfarer is taken in as they go: seven by seven to begin with, as much again somewhere new, one more row for a step into the next chunk.
+  const walk = await page.evaluate(() => {
+    game().command("/gamemode creative"); game().command("/peace on"); game().advance(0.5);
+    const first = game().inspectChart().walked;
+    const at = game().snapshot().player.position;
+    game().command(`/tp ${at.x + 160} 110 ${at.z}`); game().advance(0.5);
+    const second = game().inspectChart().walked;
+    game().command(`/tp ${at.x + 176} 110 ${at.z}`); game().advance(0.5);
+    const third = game().inspectChart().walked;
+    game().command(`/tp ${at.x + 176} 110 ${at.z + 3}`); game().advance(0.5);
+    return { first, second, third, still: game().inspectChart().walked, open: game().inspectChart().open };
+  });
+  expect(walk).toEqual({ first: 49, second: 98, third: 105, still: 105, open: false });
+
+  // Without a chart the sheet is bare and says how one is made.
+  await page.keyboard.press("KeyM");
+  await expect(page.locator("#atlas")).toBeVisible();
+  await expect(page.locator("#atlas-none")).toBeVisible();
+  expect(await page.evaluate(() => { const chart = game().inspectChart(); return { open: chart.open, carried: chart.carried, drawn: chart.drawn, marks: chart.marks.length, phase: game().snapshot().phase }; })).toEqual({ open: true, carried: false, drawn: 0, marks: 0, phase: "paused" });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#atlas")).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
+
+  // With one, after finding a place: the walked land is drawn, the rest is parchment, and camp and the place stand on it by name.
+  const place = await page.evaluate(() => {
+    game().press("continue"); game().advance(0.05);
+    const place = game().nearestLandmark()!;
+    game().command(`/tp ${place.x + 0.5} ${place.y + 3} ${place.z + 0.5}`); for (let i = 0; i < 3; i += 1) game().advance(0.5);
+    game().give("chart", 1); game().advance(0.2);
+    return { name: place.name, id: `${place.cellX},${place.cellZ}`, found: game().inspectPlaces().some((entry) => entry.name === place.name && !entry.rumour) };
+  });
+  expect(place.found).toBe(true);
+  await page.keyboard.press("KeyM");
+  await expect(page.locator("#atlas-none")).toBeHidden();
+  const sheet = await page.evaluate(() => {
+    const chart = game().inspectChart();
+    const pixels = document.querySelector<HTMLCanvasElement>("#atlas-canvas")!.getContext("2d")!.getImageData(0, 0, 320, 240).data;
+    const tones = new Set<number>();
+    for (let at = 0; at < pixels.length; at += 4) tones.add((pixels[at]! >> 4) << 8 | (pixels[at + 1]! >> 4) << 4 | (pixels[at + 2]! >> 4));
+    const middle = (120 * 320 + 160) * 4;
+    const here = game().snapshot().player.position;
+    return { chart, tones: tones.size, corner: [pixels[0]!, pixels[1]!, pixels[2]!], middle: [pixels[middle]!, pixels[middle + 1]!, pixels[middle + 2]!], here: [here.x, here.z], you: document.querySelector<HTMLElement>("#atlas-you")!.style.left, labels: [...document.querySelectorAll("#atlas-marks .atlas-mark b")].map((label) => label.textContent) };
+  });
+  expect(sheet.chart).toMatchObject({ open: true, carried: true, scale: 4 });
+  expect(sheet.chart.centre).toEqual(sheet.here);
+  expect(sheet.chart.drawn).toBeGreaterThanOrEqual(49);
+  expect(sheet.chart.drawn).toBeLessThanOrEqual(sheet.chart.walked);
+  expect(sheet.tones).toBeGreaterThan(5);
+  // Unwalked corner: parchment, give or take its grain. The middle, where the wayfarer stands, is land of some kind.
+  for (const [index, tone] of [0xd6, 0xc3, 0x93].entries()) expect(Math.abs(sheet.corner[index]! - tone)).toBeLessThanOrEqual(6);
+  expect(Math.abs(sheet.middle[0]! - 0xd6) + Math.abs(sheet.middle[1]! - 0xc3) + Math.abs(sheet.middle[2]! - 0x93)).toBeGreaterThan(24);
+  expect(parseFloat(sheet.you)).toBe(50);
+  expect(sheet.chart.marks.map((mark) => [mark.id, mark.kind])).toContainEqual([place.id, "found"]);
+  expect(sheet.labels).toContain(place.name);
+  const found = sheet.chart.marks.find((mark) => mark.id === place.id)!;
+  expect(Math.abs(found.left - 50)).toBeLessThan(3);
+  expect(Math.abs(found.top - 50)).toBeLessThan(3);
+
+  // It folds farther and nearer by its buttons, and is dragged about under the hand; Here brings it back.
+  await page.click("#atlas-out");
+  expect(await page.evaluate(() => game().inspectChart().scale)).toBe(8);
+  await expect(page.locator("#atlas")).toHaveClass(/far/);
+  await expect(page.locator("#atlas-out")).toBeDisabled();
+  await expect(page.locator("#atlas-scale")).toContainText("2560 paces across");
+  await page.click("#atlas-in");
+  await page.click("#atlas-in");
+  expect(await page.evaluate(() => game().inspectChart().scale)).toBe(2);
+  await expect(page.locator("#atlas-in")).toBeDisabled();
+  const box = (await page.locator("#atlas-sheet").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 - 60, { steps: 4 });
+  await page.mouse.up();
+  const dragged = await page.evaluate(() => game().inspectChart().centre);
+  // The sheet follows the hand: dragged right and up, its middle now lies west and south of the wayfarer.
+  expect(dragged[0]).toBeCloseTo(sheet.here[0]! - 120 * (2 * 320) / box.width, 0);
+  expect(dragged[1]).toBeCloseTo(sheet.here[1]! + 60 * (2 * 320) / box.width, 0);
+  await page.click("#atlas-home");
+  expect(await page.evaluate(() => game().inspectChart().centre)).toEqual(sheet.here);
+  // M rolls it up again, back to the pause menu; its button there unrolls it too.
+  await page.keyboard.press("KeyM");
+  await expect(page.locator("#atlas")).toBeHidden();
+  await page.click('[data-atlas="open"]');
+  await expect(page.locator("#atlas")).toBeVisible();
+  await page.click('[data-atlas="close"]');
+
+  // What has been walked is kept with the world.
+  const before = await page.evaluate(() => { game().press("continue"); game().advance(0.05); game().press("save"); game().advance(0.1); return game().inspectChart().walked; });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await open();
+  await page.click('.title [data-hud-action="continue"]');
+  expect(await page.evaluate(() => { game().advance(0.5); return game().inspectChart().walked; })).toBe(before);
+  expect(pageErrors).toEqual([]);
+});
