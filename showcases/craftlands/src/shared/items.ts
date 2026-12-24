@@ -10,7 +10,7 @@ export const ITEM_TILE = Object.freeze({
   glowpear: 314, driftSilk: 318, driftwing: 319, ribbonCrisp: 326, jar: 334,
   hideCap: 224, hideJerkin: 225, hideLeggings: 226, hideBoots: 227, ironHelm: 228, ironCuirass: 229, ironGreaves: 230, ironSabatons: 231, diamondHelm: 232, diamondCuirass: 233, diamondGreaves: 234, diamondSabatons: 235, skiff: 236, anglingRod: 237, chart: 238, dye: 240, wakeheart: 222, hearthstone: 223, tonic: 186, mulch: 174, shears: 260, ridingPad: 268, trundle: 297,
   /** Skyflares: eight tiles from here, in the order of `DYES`. */
-  skyflare: 340, buckler: 348, comb: 352, sweetloaf: 353,
+  skyflare: 340, buckler: 348, comb: 352, sweetloaf: 353, bottledNote: 356,
 });
 
 export type ItemKind = "block" | "material" | "tool" | "food";
@@ -161,6 +161,7 @@ const OTHER_ITEMS: readonly ItemDefinition[] = [
   ...DYES.map((dye, index) => material(`${dye.key}_skyflare`, `${dye.name} Skyflare`, ITEM_TILE.skyflare + index, dye.color, { maxStack: 16 })),
   material("bowl", "Bowl", ITEM_TILE.bowl, 0x9a7b4f, { fuel: 5 }),
   material("jar", "Jar", ITEM_TILE.jar, 0xbfe3d0, { maxStack: 16 }),
+  material("bottled_note", "Bottled Note", ITEM_TILE.bottledNote, 0xcfe6da, { maxStack: 16 }),
   material("amber_shard", "Amber Shard", ITEM_TILE.amberShard, 0xf2a93a),
   material("feather", "Feather", ITEM_TILE.feather, 0xf2f2f2),
   material("riding_pad", "Riding Pad", ITEM_TILE.ridingPad, 0x2f6d70, { maxStack: 1 }),

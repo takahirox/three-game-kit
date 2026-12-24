@@ -4695,6 +4695,129 @@ test("Craftlands storms: some showers bring lightning, which takes the tallest t
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands bottled notes: the water gives up a note now and then; read, it tells of the nearest place not yet seen and marks it on the ribbon until it is found", async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const open = async () => {
+    await page.goto("/showcases/craftlands/index.html?test=1&distance=2&store=local");
+    await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready)).toBe(true);
+    await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); game().advance(0.05); });
+  };
+  await open();
+  await page.click('[data-hud-action="start"]');
+  const read = await page.evaluate(() => {
+    const g = game();
+    g.command("/peace on");
+    const rumours = () => g.snapshot().waymarks.filter((mark) => mark.kind === "rumour");
+    const use = () => { g.setHeld({ use: true }); g.advance(0.05); g.setHeld({ use: false }); g.advance(0.5); };
+    const said = () => g.events().filter((event) => event.kind === "note-read").map((event) => `${event.subject}:${event.value}`);
+    g.give("bottled_note", 3); g.advance(0.05);
+    g.press(`select-${g.snapshot().hotbar.findIndex((slot) => slot?.key === "bottled_note") + 1}` as never);
+    // Looking at the sky, so nothing under the crosshair answers the use instead.
+    g.setLook(0, 1.3); g.advance(0.1);
+    const before = { marks: g.snapshot().waymarks.map((mark) => mark.kind), nearest: g.nearestLandmark() };
+    use();
+    const feet = g.snapshot().player.position;
+    const first = rumours();
+    const afterFirst = { notes: g.inspectInventory()["bottled_note"], said: said(), chat: [...document.querySelectorAll("#chat-log > *")].map((line) => line.textContent ?? "").filter((line) => line.startsWith("The note")) };
+    use();
+    const second = rumours();
+    const afterSecond = { notes: g.inspectInventory()["bottled_note"], said: said().length, ribbon: document.querySelectorAll("#compass-ribbon i").length };
+    return { before, feet: { x: feet.x, z: feet.z }, first, afterFirst, second, afterSecond };
+  });
+  // Nothing was marked but camp; the first note tells of the nearest landmark and a second of the next one out.
+  expect(read.before.marks).toEqual(["camp"]);
+  const place = read.before.nearest!;
+  expect(read.first).toHaveLength(1);
+  expect(read.first[0]).toMatchObject({ id: `rumour:${place.cellX},${place.cellZ}`, icon: "bottled_note", x: place.x + 0.5, z: place.z + 0.5 });
+  expect(read.first[0]!.name).toMatch(/^Told of: an? /);
+  expect(read.first[0]!.name).not.toContain(place.name);
+  const distance = Math.hypot(place.x + 0.5 - read.feet.x, place.z + 0.5 - read.feet.z);
+  const paces = Math.max(10, Math.round(distance / 10) * 10);
+  const bearing = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Math.round(Math.atan2(place.x + 0.5 - read.feet.x, -(place.z + 0.5 - read.feet.z)) / (Math.PI / 4) + 8) % 8];
+  expect(read.afterFirst).toEqual({ notes: 2, said: [`${place.kind}:${paces}`], chat: [`The note tells of ${read.first[0]!.name.slice("Told of: ".length)}, some ${paces} paces to the ${bearing}`] });
+  expect(read.second).toHaveLength(2);
+  expect(new Set(read.second.map((mark) => mark.id)).size).toBe(2);
+  expect(read.afterSecond).toEqual({ notes: 1, said: 2, ribbon: 3 });
+  // The journal lists them as places told of, each with the way to it.
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal")).toBeVisible();
+  await expect(page.locator("#journal-place-count")).toHaveText("0 found · 2 told of");
+  await expect(page.locator("#journal-places li.rumour b")).toHaveText(read.second.map((mark) => mark.name));
+  await expect(page.locator("#journal-places li.rumour span").first()).toHaveText(`${paces} paces to the ${bearing}`);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#journal")).toBeHidden();
+  expect(await page.evaluate(() => { game().press("continue"); game().advance(0.05); return game().snapshot().phase; })).toBe("playing");
+
+  // Rumours are kept with the world.
+  await page.evaluate(() => { game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await open();
+  await page.click('.title [data-hud-action="continue"]');
+  expect(await page.evaluate(() => { game().advance(0.5); return game().snapshot().waymarks.filter((mark) => mark.kind === "rumour").map((mark) => mark.id).sort(); })).toEqual(read.second.map((mark) => mark.id).sort());
+
+  // Going there finds the place: it takes its own name and mark, and the rumour of it is done with.
+  const found = await page.evaluate((place) => {
+    const g = game();
+    g.command("/gamemode creative"); g.command("/peace on");
+    g.command(`/tp ${place.x + 0.5} ${place.y + 3} ${place.z + 0.5}`);
+    for (let i = 0; i < 6; i += 1) g.advance(0.5);
+    const marks = g.snapshot().waymarks;
+    return { rumours: marks.filter((mark) => mark.kind === "rumour").map((mark) => mark.id), named: marks.find((mark) => mark.id === `${place.cellX},${place.cellZ}`)?.name, discovered: g.events().some((event) => event.kind === "discovered") };
+  }, place);
+  expect(found.rumours).toEqual(read.second.map((mark) => mark.id).filter((id) => id !== `rumour:${place.cellX},${place.cellZ}`));
+  expect(found.named).toBe(place.name);
+  expect(found.discovered).toBe(true);
+  // In the journal the place stands under its own name, first, and the other is still only told of.
+  expect(await page.evaluate(() => game().inspectPlaces().map((entry) => [entry.name, entry.rumour]))).toEqual([[place.name, false], [read.second.find((mark) => mark.id !== `rumour:${place.cellX},${place.cellZ}`)!.name, true]]);
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal-place-count")).toHaveText("1 found · 1 told of");
+  await expect(page.locator("#journal-places li b").first()).toHaveText(place.name);
+  await expect(page.locator("#journal-places li span").first()).toHaveText("Here");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { game().press("continue"); game().advance(0.05); });
+
+  // And the water gives one up now and then: thirty catches, most of them fish (creative, so the rod does not wear out).
+  const angled = await page.evaluate(() => {
+    const g = game();
+    g.loadScenario("water"); g.command("/gamemode creative"); g.command("/peace on");
+    g.give("angling_rod", 1); g.advance(0.05);
+    g.press(`select-${g.snapshot().hotbar.findIndex((slot) => slot?.key === "angling_rod") + 1}` as never);
+    const pull = () => { g.setHeld({ use: true }); g.advance(0.05); g.setHeld({ use: false }); };
+    // Find a heading with water under the float.
+    let heading = NaN;
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2, Math.PI / 4, -Math.PI / 4, 3 * Math.PI / 4, -3 * Math.PI / 4]) {
+      g.setLook(yaw, 0.1); g.advance(0.05); pull(); g.advance(2);
+      const afloat = g.snapshot().bobber?.state === "floating";
+      pull(); g.advance(0.3);
+      if (afloat) { heading = yaw; break; }
+    }
+    let pulls = 0;
+    const kinds = new Set<string>();
+    const bottles = () => g.events().filter((event) => event.kind === "rod-catch" && event.subject === "bottled_note").length;
+    while (Number.isFinite(heading) && pulls < 30) {
+      pull();
+      let waited = 0;
+      while (g.snapshot().bobber?.biting !== true && waited < 40) { g.advance(0.1); waited += 0.1; }
+      g.advance(0.2); pull(); g.advance(0.6);
+      pulls += 1;
+      for (const event of g.events()) if (event.kind === "rod-catch") kinds.add(event.subject ?? "");
+    }
+    for (let i = 0; i < 6; i += 1) g.advance(0.5);
+    return { found: Number.isFinite(heading), catches: g.events().filter((event) => event.kind === "rod-catch").length, bottles: bottles(), kinds: [...kinds], held: (g.inspectInventory()["bottled_note"] ?? 0) + g.snapshot().items.filter((item) => item.key === "bottled_note").length };
+  });
+  expect(angled.found).toBe(true);
+  expect(angled.catches).toBeGreaterThanOrEqual(25);
+  expect(angled.bottles).toBeGreaterThanOrEqual(1);
+  expect(angled.bottles).toBeLessThanOrEqual(8);
+  expect(angled.kinds).toContain("raw_finlet");
+  // Each one landed is in the pack, beside the note left unread above.
+  expect(angled.held).toBe(angled.bottles + 1);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands reach: the middle button takes the block looked at in hand — from the belt, from the pack, or in creative from nowhere", async ({ page }) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -5557,6 +5680,8 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   await expect(page.locator("#journal-creatures li:not(.unmet) span").first()).toContainText("Its treat: sungrain.");
   await expect(page.locator("#journal-milestones li:not(.open) b")).toHaveText(["First Timber"]);
   await expect(page.locator("#journal-stats dd").first()).toHaveText("1");
+  await expect(page.locator("#journal-place-count")).toHaveText("0 found");
+  await expect(page.locator("#journal-places li.nowhere b")).toHaveText(["Nowhere yet"]);
   await page.keyboard.press("Escape");
   await expect(journal).toBeHidden();
   expect(await page.evaluate(() => { game().advance(0.1); return game().snapshot().phase; })).toBe("paused");
