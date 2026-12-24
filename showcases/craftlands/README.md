@@ -32,7 +32,8 @@ Open <http://127.0.0.1:4174/showcases/craftlands/index.html>. The title screen o
 | `T` or `/` | Chat and commands: `/time set day\|night`, `/gamemode creative\|survival`, `/give <item> [n]`, `/tp x y z`, `/spawn <mob>`, `/seed`, `/kill` |
 | `F3` / `F5` / `F1` | Debug overlay / cycle first-person → behind → facing camera / hide HUD |
 | `F` | Save now (the world also autosaves every 30 s of play and when quitting) |
-| `J` | Journal: milestones reached and still open, creatures met, and the journey's figures (also a button on the pause menu) |
+| `J` | Journal: milestones reached and still open, creatures met, places, and the journey's figures (also a button on the pause menu). Opened from play, `J` or Done puts it away and play goes on; `Esc` puts it away to the pause menu |
+| `M` | The chart unrolled: a wide sheet of everywhere walked (also a button on the pause menu); it closes as the journal does |
 | `C` (hold) | Squint: the view narrows to a third and the mouse turns the head a third as far, to look at something far off |
 | **Options** (title / pause menu) | View distance, field of view, sun shadows, the long view and cloud shadows (both on by default except on phones), look sensitivity, sound volume, a music level of its own under it, looking up and down turned over (mouse, pad and touch alike), and view bob on or still; saved in browser storage. One more belongs to the world: whether dusk creatures are abroad in it |
 

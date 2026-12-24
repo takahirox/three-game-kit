@@ -848,6 +848,17 @@ function pointerLocked(): boolean {
   return document.pointerLockElement === canvas;
 }
 
+/** Whether the journal or the chart was opened straight from play (J, M) rather than from the pause menu: put away by its key or Done, play goes on. */
+let overPlay = false;
+function backToPlay(): void {
+  if (!overPlay) return;
+  overPlay = false;
+  if (game?.snapshot().phase !== "paused") return;
+  game.press("continue");
+  if (mode === "normal") lockPointer();
+  stepTestFrame();
+}
+
 /** Pointer lock can be refused (no user gesture, sandboxed frame); that is not a game error. */
 function lockPointer(): void {
   if (touchMode) return;
@@ -911,9 +922,9 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "KeyE") { const open = snapshot?.screen !== "none"; game?.press("inventory"); if (mode === "normal") { if (!open && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } else if (open) lockPointer(); } }
   else if (event.code === "KeyF") game?.press("save");
   else if (event.code === "KeyT" || event.code === "Slash") { if (snapshot?.phase === "playing" && snapshot.screen === "none") { requireElement<HTMLInputElement>("#chat-input").dataset["prefill"] = event.code === "Slash" ? "/" : ""; game?.press("chat"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } } }
-  else if (event.code === "KeyJ") { if (!closeJournal()) { if (snapshot?.phase === "paused") openJournal(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } openJournal(); } } }
-  else if (event.code === "KeyM") { if (!closeAtlas()) { closeJournal(); if (snapshot?.phase === "paused") openAtlas(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } openAtlas(); } } }
-  else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (closeAtlas() || closeJournal()) { /* back to the pause menu */ } else if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
+  else if (event.code === "KeyJ") { if (closeJournal()) backToPlay(); else { closeAtlas(); if (snapshot?.phase === "paused") openJournal(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } overPlay = true; openJournal(); } } }
+  else if (event.code === "KeyM") { if (closeAtlas()) backToPlay(); else { closeJournal(); if (snapshot?.phase === "paused") openAtlas(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } overPlay = true; openAtlas(); } } }
+  else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (closeAtlas() || closeJournal()) { overPlay = false; /* back to the pause menu */ } else if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
   else if (event.code === "F1") game?.press("toggle-hud");
   else if (event.code === "F2") { if (!event.repeat) void keepPostcard(); }
   else if (event.code === "F3") game?.press("toggle-debug");
@@ -1715,7 +1726,7 @@ function foldAtlas(step: number): void {
 
 function wireAtlas(): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-atlas]")) {
-    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["atlas"] === "open") openAtlas(); else closeAtlas(); }) as EventListener);
+    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["atlas"] === "open") { overPlay = false; openAtlas(); } else if (closeAtlas()) backToPlay(); }) as EventListener);
   }
   listen(requireElement<HTMLElement>("#atlas-in"), "click", (() => foldAtlas(-1)) as EventListener);
   listen(requireElement<HTMLElement>("#atlas-out"), "click", (() => foldAtlas(1)) as EventListener);
@@ -1825,7 +1836,7 @@ function showWorldOptions(): void {
 function wireOptions(): void {
   wireAtlas();
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-journal]")) {
-    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["journal"] === "open") openJournal(); else closeJournal(); }) as EventListener);
+    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["journal"] === "open") { overPlay = false; openJournal(); } else if (closeJournal()) backToPlay(); }) as EventListener);
   }
   const screen = requireElement<HTMLElement>("#options");
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-options]")) {
@@ -1981,7 +1992,7 @@ function boot(): void {
       sensitivity: () => options.sensitivity / 100 * (squinting() ? 0.35 : 1),
       squint: (on) => { padSquint = on; },
       back: () => {
-        if (closeAtlas() || closeJournal()) return;
+        if (closeAtlas() || closeJournal()) { overPlay = false; return; }
         const optionsScreen = document.querySelector<HTMLElement>("#options");
         if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); return; }
         const snapshot = bound.snapshot();

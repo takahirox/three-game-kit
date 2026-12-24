@@ -5894,6 +5894,27 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   await expect(journal).toBeVisible();
   await page.click('[data-journal="close"]');
   await expect(journal).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
+  // Opened straight from play, J puts it away and play goes on; M from the journal turns to the chart, and M again goes on with play too.
+  await page.evaluate(() => { game().press("continue"); game().advance(0.1); });
+  await page.keyboard.press("KeyJ");
+  await expect(journal).toBeVisible();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
+  await page.keyboard.press("KeyJ");
+  await expect(journal).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+  await page.keyboard.press("KeyJ");
+  await page.keyboard.press("KeyM");
+  await expect(journal).toBeHidden();
+  await expect(page.locator("#atlas")).toBeVisible();
+  await page.keyboard.press("KeyJ");
+  await expect(journal).toBeVisible();
+  await expect(page.locator("#atlas")).toBeHidden();
+  await page.keyboard.press("KeyM");
+  await page.keyboard.press("KeyM");
+  await expect(page.locator("#atlas")).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
 
   // What has been met is kept with the world.
   await page.evaluate(() => { game().press("continue"); game().advance(0.2); game().press("save"); game().advance(0.2); });
@@ -7224,12 +7245,22 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
   expect(dragged[1]).toBeCloseTo(sheet.here[1]! + 60 * (2 * 320) / box.width, 0);
   await page.click("#atlas-home");
   expect(await page.evaluate(() => game().inspectChart().centre)).toEqual(sheet.here);
-  // M rolls it up again, back to the pause menu; its button there unrolls it too.
+  // Unrolled straight from play, M rolls it up and play goes on; so does Done. Escape puts it away to the pause menu, whose button unrolls it too — and from there Done comes back to the menu.
   await page.keyboard.press("KeyM");
   await expect(page.locator("#atlas")).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+  await page.keyboard.press("KeyM");
+  await expect(page.locator("#atlas")).toBeVisible();
+  await page.click('[data-atlas="close"]');
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+  await page.keyboard.press("KeyM");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#atlas")).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
   await page.click('[data-atlas="open"]');
   await expect(page.locator("#atlas")).toBeVisible();
   await page.click('[data-atlas="close"]');
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
   // The journal counts the country walked among the journey's figures.
   const walkedNow = await page.evaluate(() => game().inspectChart().walked);
   await page.keyboard.press("KeyJ");
@@ -7270,8 +7301,7 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
       return { scale: chart.scale, rgb: [...document.querySelector<HTMLCanvasElement>("#atlas-canvas")!.getContext("2d")!.getImageData(px, py, 1, 1).data].slice(0, 3) };
     }, site);
     await page.keyboard.press("KeyM");
-    // (M from play opens the sheet over the pause menu, and closing it leaves the menu up.)
-    expect(await page.evaluate(() => { const was = game().snapshot().phase; game().press("continue"); game().advance(0.05); return [was, game().snapshot().phase]; })).toEqual(["paused", "playing"]);
+    expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
     expect(tone.scale).toBe(2);
     return tone.rgb as number[];
   };
