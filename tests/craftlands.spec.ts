@@ -7171,6 +7171,14 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
   const found = sheet.chart.marks.find((mark) => mark.id === place.id)!;
   expect(Math.abs(found.left - 50)).toBeLessThan(3);
   expect(Math.abs(found.top - 50)).toBeLessThan(3);
+  // A press on a place on the sheet makes it the wayfarer's heading; another gives it up.
+  const onSheet = page.locator(`#atlas-marks .atlas-mark[data-place="${place.id}"]`);
+  await onSheet.click();
+  expect(await page.evaluate(() => game().snapshot().heading)).toBe(place.id);
+  await expect(onSheet).toHaveClass(/heading/);
+  await onSheet.click();
+  expect(await page.evaluate(() => game().snapshot().heading)).toBeNull();
+  await expect(onSheet).not.toHaveClass(/heading/);
 
   // It folds farther and nearer by its buttons, and is dragged about under the hand; Here brings it back.
   await page.click("#atlas-out");
@@ -7183,10 +7191,12 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
   expect(await page.evaluate(() => game().inspectChart().scale)).toBe(2);
   await expect(page.locator("#atlas-in")).toBeDisabled();
   const box = (await page.locator("#atlas-sheet").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // (Taken hold of away from the middle, where the place's own mark would take the press.)
+  await page.mouse.move(box.x + box.width / 4, box.y + (box.height * 3) / 4);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 - 60, { steps: 4 });
+  await page.mouse.move(box.x + box.width / 4 + 120, box.y + (box.height * 3) / 4 - 60, { steps: 4 });
   await page.mouse.up();
+  expect(await page.evaluate(() => game().snapshot().heading)).toBeNull();
   const dragged = await page.evaluate(() => game().inspectChart().centre);
   // The sheet follows the hand: dragged right and up, its middle now lies west and south of the wayfarer.
   expect(dragged[0]).toBeCloseTo(sheet.here[0]! - 120 * (2 * 320) / box.width, 0);
@@ -7203,13 +7213,34 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
   const walkedNow = await page.evaluate(() => game().inspectChart().walked);
   await page.keyboard.press("KeyJ");
   await expect(page.locator("#journal-stats")).toContainText(`Country walked${walkedNow} chunks`);
+  // A place in the journal is pressed for the same end.
+  const inJournal = page.locator(`#journal-places li[data-place="${place.id}"]`);
+  await inJournal.click();
+  await expect(inJournal).toHaveClass(/heading/);
+  await expect(inJournal.locator("span")).toContainText("your heading");
+  expect(await page.evaluate(() => game().snapshot().heading)).toBe(place.id);
   await page.keyboard.press("Escape");
+  // Standing on it, the heading is reached as soon as the wayfarer walks on. Set again from far off, it rides the ribbon ringed, past the reach of other marks.
+  const bound = await page.evaluate((id) => {
+    game().press("continue"); game().advance(0.6);
+    const reached = { heading: game().snapshot().heading, events: game().events().filter((event) => event.kind === "heading-reached").map((event) => event.subject), said: [...document.querySelectorAll("#chat-log div, #chat div")].some((line) => line.textContent?.startsWith("You have come to ")) };
+    const at = game().snapshot().player.position;
+    game().command(`/tp ${at.x + 800} 110 ${at.z}`); game().advance(0.6);
+    const unbound = game().snapshot().waymarks.some((mark) => mark.id === id);
+    const set = game().setHeading(id); const again = game().setHeading(id); const unknown = game().setHeading("nowhere");
+    game().advance(0.5);
+    return { reached, unbound, set, again, unknown, mark: game().snapshot().waymarks.find((mark) => mark.id === id), ringed: document.querySelectorAll("#compass-ribbon i.heading").length };
+  }, place.id);
+  expect(bound.reached).toEqual({ heading: null, events: [place.id], said: true });
+  expect(bound).toMatchObject({ unbound: false, set: true, again: false, unknown: false, ringed: 1 });
+  expect(bound.mark).toMatchObject({ id: place.id, name: place.name, heading: true });
+  await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
 
   // What has been walked is kept with the world.
   const before = await page.evaluate(() => { game().press("continue"); game().advance(0.05); game().press("save"); game().advance(0.1); return game().inspectChart().walked; });
   await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
   await open();
   await page.click('.title [data-hud-action="continue"]');
-  expect(await page.evaluate(() => { game().advance(0.5); return game().inspectChart().walked; })).toBe(before);
+  expect(await page.evaluate(() => { game().advance(0.5); return { walked: game().inspectChart().walked, heading: game().snapshot().heading }; })).toEqual({ walked: before, heading: place.id });
   expect(pageErrors).toEqual([]);
 });

@@ -197,6 +197,8 @@ export interface CraftlandsSnapshot {
   readonly discovered: number;
   /** Places worth walking back to, for the compass ribbon: camp, where the wayfarer last fell, and nearby discoveries. */
   readonly waymarks: readonly Waymark[];
+  /** The id of the place made the wayfarer's heading (a `Place` id), or null. */
+  readonly heading: string | null;
 }
 
 /** The eight bearings, clockwise from north, and the one a step of (dx east, dz south) lies along. */
@@ -240,6 +242,8 @@ export interface Waymark {
   readonly icon: string;
   readonly x: number;
   readonly z: number;
+  /** The place the wayfarer has made their heading: ringed on the ribbon, and shown however far off it lies. */
+  readonly heading?: boolean;
 }
 
 export type CraftlandsEvent = Readonly<{ readonly kind: string; readonly tick: number; readonly subject?: string; readonly value?: number }>;

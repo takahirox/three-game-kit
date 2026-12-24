@@ -54,6 +54,8 @@ export interface CraftlandsHandle {
   tidy(container?: "inventory" | "chest"): boolean;
   /** Puts away into the open chest what it already keeps a kind of. */
   stow(): boolean;
+  /** Makes a place (a `Place` id) the heading, or gives it up with null. */
+  setHeading(id: string | null): boolean;
   /** The chart unrolled: whether it is open and a chart is carried, its scale and centre, chunks walked and drawn, and the marks on it. */
   inspectChart(): Readonly<{ open: boolean; carried: boolean; scale: number; centre: readonly [number, number]; walked: number; drawn: number; marks: readonly Readonly<{ id: string; name: string; kind: string; left: number; top: number }>[] }>;
   /** Hands the open peddler's hamlet what it asks for. */
@@ -374,7 +376,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     if (compass.hidden === playing) compass.hidden = !playing;
     if (!playing || icons === null) return;
     const { position, yaw } = snapshot.player;
-    const key = `${yaw.toFixed(3)}|${position.x.toFixed(1)}|${position.z.toFixed(1)}|${snapshot.waymarks.map((mark) => mark.id).join(";")}`;
+    const key = `${yaw.toFixed(3)}|${position.x.toFixed(1)}|${position.z.toFixed(1)}|${snapshot.heading ?? ""}|${snapshot.waymarks.map((mark) => mark.id).join(";")}`;
     if (key === compassKey) return;
     compassKey = key;
     for (const bearing of bearings) slide(bearing.element, bearing.yaw, yaw);
@@ -390,6 +392,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
         compassRibbon.append(element);
         compassMarks.set(mark.id, element);
       }
+      element.classList.toggle("heading", mark.heading === true);
       const dx = mark.x - position.x; const dz = mark.z - position.z;
       const distance = Math.hypot(dx, dz);
       // Standing on a mark it has no bearing: tuck it away.
@@ -1502,9 +1505,10 @@ function openJournal(): void {
   const screen = document.querySelector<HTMLElement>("#journal");
   const snapshot = game?.snapshot();
   if (screen === null || snapshot === undefined) return;
-  const entry = (list: HTMLElement, image: string, title: string, text: string, state: string): void => {
+  const entry = (list: HTMLElement, image: string, title: string, text: string, state: string, place = ""): void => {
     const row = document.createElement("li");
     if (state !== "") row.className = state;
+    if (place !== "") { row.dataset["place"] = place; row.title = "Make this your heading, or give it up"; }
     const slot = document.createElement("i"); slot.className = "slot"; if (image !== "") slot.style.backgroundImage = `url("${image}")`;
     const words = document.createElement("div");
     const name = document.createElement("b"); name.textContent = title;
@@ -1541,7 +1545,8 @@ function openJournal(): void {
   for (const place of listed) {
     const away = Math.hypot(place.x - feet.x, place.z - feet.z);
     const way = place.gloam !== here ? (place.gloam ? "In the Gloam" : "In the waking world") : away < 12 ? "Here" : `${Math.max(10, Math.round(away / 10) * 10)} paces to the ${bearingOf(place.x - feet.x, place.z - feet.z)}`;
-    entry(places, icons?.icon(place.icon) ?? "", place.name, place.asksMet === 0 ? way : `${way} · ${place.asksMet === 1 ? "a good turn done" : `${place.asksMet} good turns done`}`, place.rumour ? "rumour" : "");
+    const bound = snapshot.heading === place.id;
+    entry(places, icons?.icon(place.icon) ?? "", place.name, `${place.asksMet === 0 ? way : `${way} · ${place.asksMet === 1 ? "a good turn done" : `${place.asksMet} good turns done`}`}${bound ? " · your heading" : ""}`, [place.rumour ? "rumour" : "", bound ? "heading" : ""].filter((name) => name !== "").join(" "), place.id);
   }
   if (listed.length === 0) entry(places, "", "Nowhere yet", "Landmarks you come upon, or read of in a bottled note, are written here", "nowhere");
   const foundCount = listed.filter((place) => !place.rumour && place.kind !== "sign").length;
@@ -1614,7 +1619,7 @@ function drawAtlas(): void {
   const put = (id: string, kind: string, name: string, icon: string, x: number, z: number): void => {
     const [l, t] = spot(x, z);
     if (l < 1 || t < 1 || l > 99 || t > 99) return;
-    const mark = document.createElement("i"); mark.className = `atlas-mark ${kind}`; mark.style.left = `${l.toFixed(2)}%`; mark.style.top = `${t.toFixed(2)}%`;
+    const mark = document.createElement("i"); mark.className = `atlas-mark ${kind}${snapshot.heading === id ? " heading" : ""}`; if (kind !== "camp" && kind !== "fall") mark.dataset["place"] = id; mark.style.left = `${l.toFixed(2)}%`; mark.style.top = `${t.toFixed(2)}%`;
     if (icon !== "" && icons !== null) mark.style.backgroundImage = `url("${icons.icon(icon)}")`;
     const label = document.createElement("b"); label.textContent = name; mark.append(label);
     box.append(mark);
@@ -1668,8 +1673,25 @@ function wireAtlas(): void {
   listen(requireElement<HTMLElement>("#atlas-in"), "click", (() => foldAtlas(-1)) as EventListener);
   listen(requireElement<HTMLElement>("#atlas-out"), "click", (() => foldAtlas(1)) as EventListener);
   listen(requireElement<HTMLElement>("#atlas-home"), "click", (() => { const at = game?.snapshot().player.position; if (at === undefined) return; atlasView.x = at.x; atlasView.z = at.z; playSound("click", 0.4, 1); drawAtlas(); }) as EventListener);
-  // The sheet is dragged about under the hand, and the wheel folds it.
+  // The sheet is dragged about under the hand, and the wheel folds it. A press on a place makes it the heading, or gives it up.
   const sheetBox = requireElement<HTMLElement>("#atlas-sheet");
+  listen(requireElement<HTMLElement>("#atlas-marks"), "mousedown", ((event: MouseEvent) => {
+    const id = (event.target as HTMLElement | null)?.closest<HTMLElement>(".atlas-mark[data-place]")?.dataset["place"];
+    if (id === undefined || game === null) return;
+    event.preventDefault(); event.stopPropagation();
+    game.setHeading(game.snapshot().heading === id ? null : id);
+    playSound("click", 0.5, 1.15);
+    stepTestFrame();
+    drawAtlas();
+  }) as EventListener);
+  listen(requireElement<HTMLElement>("#journal-places"), "click", ((event: MouseEvent) => {
+    const id = (event.target as HTMLElement | null)?.closest<HTMLElement>("li[data-place]")?.dataset["place"];
+    if (id === undefined || game === null) return;
+    game.setHeading(game.snapshot().heading === id ? null : id);
+    playSound("click", 0.5, 1.15);
+    stepTestFrame();
+    openJournal();
+  }) as EventListener);
   let grip: { x: number; y: number } | null = null;
   let owed = false;
   listen(sheetBox, "mousedown", ((event: MouseEvent) => { if (event.button === 0) { grip = { x: event.clientX, y: event.clientY }; event.preventDefault(); } }) as EventListener);
@@ -2007,6 +2029,7 @@ const handle: CraftlandsHandle = Object.freeze({
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   tidy(container: "inventory" | "chest" = "inventory") { return game?.tidy(container) ?? false; },
   stow() { return game?.stowPack() ?? false; },
+  setHeading(id: string | null) { const done = game?.setHeading(id) ?? false; stepTestFrame(); return done; },
   inspectChart() {
     const open = document.querySelector<HTMLElement>("#atlas")?.hidden === false;
     return { open, carried: game?.snapshot().inventory.some((slot) => slot?.key === "chart") ?? false, scale: CHART_SCALES[atlasView.fold] ?? 4, centre: [atlasView.x, atlasView.z] as const, walked: game?.charted().size ?? 0, drawn: open ? atlasDrawn : 0, marks: open ? atlasMarks : [] };
