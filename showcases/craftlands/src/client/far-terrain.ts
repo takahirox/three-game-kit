@@ -97,6 +97,11 @@ const unpack = (hex: number): Rgb => [((hex >> 16) & 255) / 255, ((hex >> 8) & 2
 const GRASS_TINTS = BIOME_GRASS.map(unpack);
 const FOLIAGE_TINTS = BIOME_FOLIAGE.map(unpack);
 /** How thickly each biome is wooded, as the generator sows it. */
+/** How far in from its cell's edge a far crown stands, as a share of the cell: pines are narrower than broadleaves. And the share of the cell that leaves covered. */
+const PINE_INSET = 0.15;
+const BROAD_INSET = 0.07;
+const PINE_FILL = (1 - 2 * PINE_INSET) ** 2;
+const BROAD_FILL = (1 - 2 * BROAD_INSET) ** 2;
 const WOODED: readonly number[] = [0, 0, 0.004, 0.055, 0.05, 0, 0.022, 0.012, 0, 0, 0.014];
 
 export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, survey: (x: number, z: number) => number, seed: number, palette: FarPalette, radius: number, marksIn: (x0: number, z0: number, x1: number, z1: number) => readonly FarMark[] = () => [], memory: FarMemory | null = null, isles: ((x: number, z: number, deck: 0 | 1) => number) | null = null, glowMaterial: THREE.Material | null = null): FarTerrain {
@@ -292,11 +297,15 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
     let tileBeacons = 0;
     const grassOf = (biome: number): Rgb => { const tint = GRASS_TINTS[biome] ?? GRASS_TINTS[BIOME.plains]!; const { tinted, plain } = palette.grass; return [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; };
     const leavesOf = (biome: number): Rgb => { const tint = FOLIAGE_TINTS[biome] ?? FOLIAGE_TINTS[BIOME.plains]!; const { tinted, plain } = palette.leaves; return [tinted[0] * tint[0] + plain[0], tinted[1] * tint[1] + plain[1], tinted[2] * tint[2] + plain[2]]; };
+    // The side of a rise of turf or snow: soil for the most part, with the fringe its top hangs over it. Real slopes are steps a block high, each with that fringe.
+    const bank = (top: Rgb): Rgb => [palette.dirt[0] * 0.68 + top[0] * 0.32, palette.dirt[1] * 0.68 + top[1] * 0.32, palette.dirt[2] * 0.68 + top[2] * 0.32];
     const colourOf = (stuff: FarStuff, biome: number): Rgb => stuff.kind === "grass" ? grassOf(biome) : stuff.kind === "snow" ? palette.snow : stuff.kind === "water" ? palette.water : stuff.kind === "oak" ? leavesOf(biome) : stuff.kind === "pine" ? palette.pine : stuff.kind === "birch" ? palette.birch : stuff.colour;
     let heldCx = Number.NaN; let heldCz = Number.NaN; let held: Uint8Array | undefined;
     /** Lights left burning in the open, as [cell i, cell j, height] triples. */
     const beacons: number[] = [];
-    const canopyChance = (biome: number): number => 1 - Math.pow(1 - (WOODED[biome] ?? 0), step * step * 0.45);
+    // How likely a cell is to carry a crown: the share of the ground that the biome's trees really shade (each trunk spreads a
+    // crown over twenty-odd columns), made up for the part of its cell a far crown leaves bare.
+    const canopyChance = (biome: number): number => { const pine = biome === BIOME.snowy || biome === BIOME.mountains; return Math.min(0.96, (1 - Math.exp(-(WOODED[biome] ?? 0) * (pine ? 21 : 25))) / (pine ? PINE_FILL : BROAD_FILL)); };
     let land = false;
     for (let j = 0; j < side; j += 1) for (let i = 0; i < side; i += 1) {
       const x = x0 + (i - 1) * step + (step >> 1);
@@ -322,11 +331,11 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
           land = true;
           let top = ground.thin ? groundY + 0.125 : groundY + 1;
           let colour = colourOf(ground, biome);
-          let wall: Rgb = ground.kind === "grass" || ground.kind === "snow" ? palette.dirt : [colour[0] * 0.86, colour[1] * 0.86, colour[2] * 0.86];
+          let wall: Rgb = ground.kind === "grass" || ground.kind === "snow" ? bank(colour) : [colour[0] * 0.86, colour[1] * 0.86, colour[2] * 0.86];
           if (standing !== null && standing.leaf) {
             // A tree that really stands there: its crown, from a little over the ground to its top.
             const high = topY + 1; const low = Math.min(top + (standing.kind === "pine" ? 1.5 : 2.5), high - 1);
-            crowns[index * 6] = high - low; crowns[index * 6 + 1] = low - top; crowns[index * 6 + 2] = standing.kind === "pine" ? step * 0.25 : step * 0.12;
+            crowns[index * 6] = high - low; crowns[index * 6 + 1] = low - top; crowns[index * 6 + 2] = standing.kind === "pine" ? step * PINE_INSET : step * BROAD_INSET;
             crowns.set(colourOf(standing, biome), index * 6 + 3);
           } else if (standing !== null) {
             // Something built: the cell stands to its height, in its colour.
@@ -350,8 +359,8 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
       const rocky = biome === BIOME.mountains && height > SEA_LEVEL + 26;
       if (rocky) { colour = palette.stone; wall = palette.stone; }
       else if (sandy) { colour = palette.sand; wall = palette.sand; }
-      else if (biome === BIOME.snowy) { colour = palette.snow; top += 0.125; }
-      else colour = grassOf(biome);
+      else if (biome === BIOME.snowy) { colour = palette.snow; top += 0.125; wall = bank(colour); }
+      else { colour = grassOf(biome); wall = bank(colour); }
       // Woods show as crowns standing over the ground on their trunks' height, in the colour of their leaves.
       if (!rocky && !sandy && hash2(Math.floor(x / step), Math.floor(z / step), seed + 811) < canopyChance(biome)) {
         const kind = hash2(Math.floor(x / step), Math.floor(z / step), seed + 813);
@@ -363,7 +372,7 @@ export function createFarTerrain(scene: THREE.Scene, material: THREE.Material, s
         const tall = (pine ? 5 : 3) + Math.floor(hash2(Math.floor(x / step), Math.floor(z / step), seed + 812) * 3);
         crowns[index * 6] = tall;
         crowns[index * 6 + 1] = tall > 5 ? 1.5 : 2.5;
-        crowns[index * 6 + 2] = pine ? step * 0.25 : step * 0.12;
+        crowns[index * 6 + 2] = pine ? step * PINE_INSET : step * BROAD_INSET;
         crowns.set(leaf, index * 6 + 3);
       }
       tops[index] = top;
