@@ -382,7 +382,6 @@ body.is-touch .bottom { bottom: calc(8px + env(safe-area-inset-bottom)); }
 body.is-touch .chart { right: auto; left: calc(12px + env(safe-area-inset-left)); top: 66px; width: 104px; height: 104px; padding: 4px; pointer-events: auto; }
 /* A milestone or a discovery is announced under the ribbon, clear of the buttons on the right. */
 body.is-touch .toast { right: auto; left: calc(50% - min(150px, 22vw)); top: 62px; width: min(300px, 44vw); padding: 7px 12px; }
-}
 body.is-touch #hud:has(> .chart:not([hidden])) > .effects { left: calc(126px + env(safe-area-inset-left)); top: 66px; }
 body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(> .chat-form:not([hidden])) .touch, body.is-touch #hud:has(> .sign-form:not([hidden])) .touch, body.is-touch #hud:has(> .easel-form:not([hidden])) .touch { display: none; }
 body.is-touch #hud:has(> .panel-screen:not([hidden])) .touch > :not(.inventory):not(.pause) { display: none; }
@@ -416,3 +415,4 @@ body.is-touch .item-name { font-size: 13px; }
   body.is-touch .touch-button.inventory { left: auto; right: 12px; margin-left: 0; bottom: calc(92px + env(safe-area-inset-bottom)); }
   body.is-touch .touch-button.drop { left: 12px; margin-left: 0; bottom: calc(92px + env(safe-area-inset-bottom)); }
   body.is-touch .chat-log { bottom: 144px; }
+}
