@@ -5980,6 +5980,20 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   expect(met.before).toEqual([]);
   expect([...met.after].sort()).toEqual(["mossback", "thornback"]);
   expect(met.noted).toBe(2);
+  // A new world is met looking out over it: from the spawn, north is into a bank, and the way chosen has nothing standing in the face.
+  const facing = await page.evaluate(() => {
+    const g = game();
+    const spot = { x: 40.5, z: -167.5 };
+    const yaw = g.openFacing(spot.x, spot.z);
+    const sight = (way: number): number => {
+      const ground = g.snapshot().player.position.y;
+      for (let reach = 1; reach <= 14; reach += 1) if (g.blockAt(Math.floor(spot.x - Math.sin(way) * reach), Math.floor(ground + 1), Math.floor(spot.z - Math.cos(way) * reach)) !== "air") return reach;
+      return 15;
+    };
+    return { eighth: Math.abs(yaw / (Math.PI / 4) - Math.round(yaw / (Math.PI / 4))) < 1e-9, again: g.openFacing(spot.x, spot.z) === yaw, north: yaw === 0, clear: sight(yaw), ahead: sight(0), spawn: [Math.floor(g.snapshot().player.position.x), Math.floor(g.snapshot().player.position.z)] };
+  });
+  expect(facing).toMatchObject({ eighth: true, again: true, north: false });
+  expect(facing.clear).toBeGreaterThan(facing.ahead);
   // A long line in the log lies above the belt and its bars, not across them.
   expect(await page.evaluate(() => {
     game().command("/nosuchcommand and a good many more words after it, enough to run on past where the health bar begins"); game().advance(0.2);

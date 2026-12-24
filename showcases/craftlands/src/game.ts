@@ -183,6 +183,8 @@ export interface CraftlandsGame {
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
   setSimulationDistance(chunks: number): void;
+  /** The way to face from a spot for the longest look at the country: of eight ways, the one whose ground lies lowest ahead. */
+  openFacing(x: number, z: number): number;
   /** Saves the open world at once, without waiting for a tick: for when the page is about to be put away. False on the title screen. */
   saveNow(reason: string): boolean;
   /** Whether a block-high step met while walking is hopped without the jump being asked for. */
@@ -1008,6 +1010,8 @@ class Game implements CraftlandsGame {
     this.world.reset();
     this.spawn = this.world.findSpawn();
     this.player = this.createPlayer(this.spawn);
+    // A new world is met looking out over it, not into the nearest bank. (Tests keep to the north, which their steps are written for.)
+    if (!this.testMode) this.player.yaw = this.openFacing(this.spawn.x, this.spawn.z);
     this.health.reset(PLAYER_ID);
     this.inventory.clear();
     this.armor.clear();
@@ -5278,6 +5282,31 @@ class Game implements CraftlandsGame {
     if (leftover > 0) this.spawnItem(key, leftover, 0, this.eyePosition(), this.player.yaw, 1);
     this.dirtySinceSave = true;
     this.emit("gave", key, count - leftover);
+  }
+
+  openFacing(x: number, z: number): number {
+    const height = (px: number, pz: number): number => Math.max(SEA_LEVEL, Math.floor(this.world.generator.survey(Math.floor(px), Math.floor(pz)) / 16));
+    const here = height(x, z);
+    // What stands close by — a tree, mostly — is read from the blocks themselves, which are made here if they are not yet.
+    for (let cx = Math.floor((x - 14) / CHUNK); cx <= Math.floor((x + 14) / CHUNK); cx += 1) for (let cz = Math.floor((z - 14) / CHUNK); cz <= Math.floor((z + 14) / CHUNK); cz += 1) this.world.ensureChunk(cx, cz);
+    const eye = here + 2;
+    let best = 0; let least = Number.POSITIVE_INFINITY;
+    for (let turn = 0; turn < 8; turn += 1) {
+      const yaw = turn * Math.PI / 4;
+      // A bank close by shuts out more of the view than a hill far off.
+      let cost = 0;
+      for (let reach = 4; reach <= 40; reach += 4) cost += (height(x - Math.sin(yaw) * reach, z - Math.cos(yaw) * reach) - here) * (reach <= 16 ? 2 : 1);
+      // And something in the face shuts out the most: three sightlines, each the worse the sooner it is stopped.
+      for (const lean of [-0.3, 0, 0.3]) {
+        const dx = -Math.sin(yaw + lean); const dz = -Math.cos(yaw + lean);
+        for (let reach = 1; reach <= 14; reach += 1) {
+          const bx = Math.floor(x + dx * reach); const bz = Math.floor(z + dz * reach);
+          if (this.world.isSolid(bx, eye, bz) || this.world.isSolid(bx, eye + 1, bz)) { cost += (15 - reach) * 3; break; }
+        }
+      }
+      if (cost < least - 0.5) { least = cost; best = yaw; }
+    }
+    return best;
   }
 
   saveNow(reason: string): boolean {

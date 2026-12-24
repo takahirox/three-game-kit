@@ -88,6 +88,8 @@ export interface CraftlandsHandle {
   inspectMusic(): MusicPiece | null;
   /** The journal's places: landmarks found and those a note has told of. */
   inspectPlaces(): readonly Place[];
+  /** The way a new world's wayfarer is turned to face from a spot: toward the lowest-lying ground of eight ways. */
+  openFacing(x: number, z: number): number;
   /** The chronicle: what was worth telling of the journey, and the day of each, oldest first. */
   inspectChronicle(): readonly DayNote[];
   /** The postcard F2 would keep, described: its file name, its caption, its size and how many bytes of PNG it is. */
@@ -2160,6 +2162,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectMusic() { return game === null ? null : chooseMusic(game.snapshot()); },
   inspectPlaces() { return game?.places() ?? []; },
   inspectChronicle() { return game?.chronicle() ?? []; },
+  openFacing(x: number, z: number) { return game?.openFacing(x, z) ?? 0; },
   async postcard() { const card = await postcard(); return card === null ? null : Object.freeze({ name: card.name, caption: card.caption, width: card.width, height: card.height, bytes: card.blob.size }); },
   exportWorld() { return worldCopy(); },
   importWorld(text: string, replace = false) { return bringIn(String(text), replace === true); },
