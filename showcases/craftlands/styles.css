@@ -225,6 +225,12 @@ body.is-pad .lock-hint { display: none; }
 .atlas-foot span { display: flex; gap: 6px; }
 .atlas-foot .btn { flex: none; width: auto; padding: 4px 16px; font-size: 14px; min-width: 40px; }
 .atlas-foot .btn:disabled { opacity: .35; cursor: default; }
+@media (max-height: 520px) {
+  .atlas { gap: 6px; }
+  .atlas h2 { display: none; }
+  .atlas-sheet, .atlas-foot { width: min(94vw, calc((100vh - 104px) * 4 / 3)); }
+  .atlas > .btn { padding-top: 6px; padding-bottom: 6px; }
+}
 .journal { background: #0b1518; z-index: 5; }
 .journal h2 { margin-bottom: 2px; }
 .journal > .btn { width: min(340px, 90vw); flex: none; }

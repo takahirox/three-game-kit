@@ -1673,16 +1673,24 @@ function wireAtlas(): void {
   let grip: { x: number; y: number } | null = null;
   let owed = false;
   listen(sheetBox, "mousedown", ((event: MouseEvent) => { if (event.button === 0) { grip = { x: event.clientX, y: event.clientY }; event.preventDefault(); } }) as EventListener);
+  const drag = (x: number, y: number): void => {
+    if (grip === null) return;
+    const perPixel = ((CHART_SCALES[atlasView.fold] ?? 4) * SHEET_WIDTH) / Math.max(1, sheetBox.clientWidth);
+    atlasView.x -= (x - grip.x) * perPixel; atlasView.z -= (y - grip.y) * perPixel;
+    grip = { x, y };
+    if (mode === "test") { drawAtlas(); return; }
+    if (!owed) { owed = true; requestAnimationFrame(() => { owed = false; drawAtlas(); }); }
+  };
   listen(document, "mousemove", ((event: MouseEvent) => {
     if (grip === null) return;
     if ((event.buttons & 1) === 0) { grip = null; return; }
-    const perPixel = ((CHART_SCALES[atlasView.fold] ?? 4) * SHEET_WIDTH) / Math.max(1, sheetBox.clientWidth);
-    atlasView.x -= (event.clientX - grip.x) * perPixel; atlasView.z -= (event.clientY - grip.y) * perPixel;
-    grip = { x: event.clientX, y: event.clientY };
-    if (mode === "test") { drawAtlas(); return; }
-    if (!owed) { owed = true; requestAnimationFrame(() => { owed = false; drawAtlas(); }); }
+    drag(event.clientX, event.clientY);
   }) as EventListener);
   listen(document, "mouseup", (() => { grip = null; }) as EventListener);
+  // A finger drags it the same way.
+  listen(sheetBox, "touchstart", ((event: TouchEvent) => { const touch = event.touches[0]; if (touch !== undefined) grip = { x: touch.clientX, y: touch.clientY }; }) as EventListener, { passive: true });
+  listen(sheetBox, "touchmove", ((event: TouchEvent) => { const touch = event.touches[0]; if (touch === undefined || grip === null) return; event.preventDefault(); drag(touch.clientX, touch.clientY); }) as EventListener, { passive: false });
+  listen(sheetBox, "touchend", (() => { grip = null; }) as EventListener);
   listen(sheetBox, "wheel", ((event: WheelEvent) => { event.preventDefault(); event.stopPropagation(); foldAtlas(event.deltaY > 0 ? 1 : -1); }) as EventListener, { passive: false });
 }
 
