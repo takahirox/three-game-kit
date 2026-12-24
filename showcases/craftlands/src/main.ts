@@ -151,7 +151,7 @@ function statusLine(snapshot: CraftlandsSnapshot): string {
   if (snapshot.phase === "title") return "Craftlands · choose New World, then click the world to look around";
   if (snapshot.phase === "dead") return "The wilds claimed you";
   const p = snapshot.player.position;
-  const sky = snapshot.weather.rain < 0.5 || snapshot.weather.dry ? "" : snapshot.weather.snowing ? " · snow" : " · rain";
+  const sky = snapshot.weather.mist > 0.5 ? " · mist" : snapshot.weather.rain < 0.5 || snapshot.weather.dry ? "" : snapshot.weather.snowing ? " · snow" : " · rain";
   // In the Gloam the count runs from the place that answers to the waking world's middle, so the two realms read alike.
   return `${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z) - (snapshot.realm === "gloam" ? GLOAM_Z : 0)} · ${snapshot.target?.blockName ?? "—"} · ${snapshot.biome} · day ${snapshot.day}${sky}`;
 }

@@ -241,6 +241,18 @@ const SCENT_TICKS = 600;
 /** A driftwing spread in the air: its level speed and sink in blocks a second, and how much of each a full dive adds. */
 /** One shower in three is a storm; while it is at its height a bolt comes down every eight seconds or so, somewhere within earshot. */
 const STORM_SHARE = 0.34;
+/**
+ * Morning mist. It gathers before sunrise on a share of mornings (most of them over the Reedmire, never the first), stands through
+ * sunrise and lifts by mid-morning; it lies in the low ground, thinning out above MIST_TOP. Its veil halves the daylight that reaches
+ * the night's creatures, so they do not wither until it lifts.
+ */
+const MIST_SHARE = 0.4;
+const MIST_SHARE_FEN = 0.85;
+const MIST_GATHERS = 0.19;
+const MIST_LIFTS = 0.32;
+const MIST_TOP = 86;
+const MIST_VEIL = 0.5;
+const eased = (t: number): number => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
 const STRIKE_MEAN_TICKS = 480;
 const STRIKE_NEAR = 14;
 const STRIKE_FAR = 72;
@@ -546,6 +558,9 @@ class Game implements CraftlandsGame {
   private weatherIndex = 0;
   /** Set by hand with /weather: this shower is (or is not) a storm whatever its roll says. */
   private stormForced: boolean | null = null;
+  /** Set by hand with /weather mist: a mist stands whatever the hour, until the weather is next set. */
+  private mistForced = false;
+  private mistUp = false;
   private rain = 0;
   private playTicks = 0;
   private stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} as Record<string, number> };
@@ -1086,7 +1101,7 @@ class Game implements CraftlandsGame {
 
   /** Whether hummers are abroad: by day and in the dry. By night and in rain they keep indoors. */
   private hummersOut(): boolean {
-    return this.daylight() >= HUMMER_DAYLIGHT && this.rain < 0.2;
+    return this.daylight() >= HUMMER_DAYLIGHT && this.rain < 0.2 && this.mist() < 0.5;
   }
 
   /** Flowers a skep's hummers can reach: within four blocks to any side and two up or down. */
@@ -2738,6 +2753,20 @@ class Game implements CraftlandsGame {
     if (announce) this.chat(kind !== "rain" ? "The sky clears" : this.storming() ? "A storm comes up" : "The sky clouds over");
   }
 
+  /** How thick the morning mist stands about the wayfarer, 0 to 1. Rain washes it out; the dunes and the Gloam have none. */
+  private mist(): number {
+    const eye = this.eyePosition();
+    const biome = this.world.biomeAt(Math.floor(eye.x), Math.floor(eye.z));
+    if (biome === BIOME.gloam || biome === BIOME.desert) return 0;
+    const low = (1 - eased((eye.y - MIST_TOP) / 24)) * (1 - this.rain);
+    if (this.mistForced) return low;
+    // Mornings are counted from the world's first midnight, so the roll holds from the mist's gathering to its lifting.
+    const dawn = Math.round((this.playTicks - this.timeTicks) / DAY_TICKS);
+    if (dawn < 1 || hash3(dawn, 41, 0, this.world.seed + 517) >= (biome === BIOME.fen ? MIST_SHARE_FEN : MIST_SHARE)) return 0;
+    const hour = this.timeTicks / DAY_TICKS;
+    return eased((hour - MIST_GATHERS) / 0.035) * (1 - eased((hour - MIST_LIFTS) / 0.05)) * low;
+  }
+
   /** Whether the shower now falling is a storm: rolled from the seed for each shower, unless set by hand. */
   private storming(): boolean {
     return this.weatherKind === "rain" && (this.stormForced ?? hash3(this.weatherIndex, 23, 0, this.world.seed + 303) < STORM_SHARE);
@@ -2778,6 +2807,11 @@ class Game implements CraftlandsGame {
     // Showers roll in and out over about ten seconds.
     const target = this.weatherKind === "rain" ? 1 : 0;
     this.rain = Math.max(0, Math.min(1, this.rain + Math.sign(target - this.rain) * (1 / 600)));
+    if (tick % 20 === 0) {
+      const mist = this.mist();
+      if (!this.mistUp && mist > 0.5) { this.mistUp = true; this.emit("mist", "gathered"); }
+      else if (this.mistUp && mist < 0.2) { this.mistUp = false; this.emit("mist", "lifted"); }
+    }
     // A storm at its height throws a bolt now and then, somewhere between close and far.
     if (this.rain > 0.8 && this.phase === "playing" && this.storming() && this.mobRng(tick, 9100) < 1 / STRIKE_MEAN_TICKS) {
       const angle = this.mobRng(tick, 9101) * Math.PI * 2;
@@ -2816,8 +2850,8 @@ class Game implements CraftlandsGame {
     const x = Math.floor(eye.x); const y = Math.floor(eye.y); const z = Math.floor(eye.z);
     const biome = this.world.biomeAt(x, z);
     // No rain falls in the Gloam.
-    if (biome === BIOME.gloam) return Object.freeze({ kind: "clear" as const, rain: 0, exposed: this.world.skyLight(x, y, z) >= 12, snowing: false, dry: true, storm: false });
-    return Object.freeze({ kind: this.weatherKind, rain: this.rain, exposed: this.world.skyLight(x, y, z) >= 12, snowing: biome === BIOME.snowy, dry: biome === BIOME.desert, storm: this.storming() });
+    if (biome === BIOME.gloam) return Object.freeze({ kind: "clear" as const, rain: 0, exposed: this.world.skyLight(x, y, z) >= 12, snowing: false, dry: true, storm: false, mist: 0 });
+    return Object.freeze({ kind: this.weatherKind, rain: this.rain, exposed: this.world.skyLight(x, y, z) >= 12, snowing: biome === BIOME.snowy, dry: biome === BIOME.desert, storm: this.storming(), mist: this.mist() });
   }
 
   private day(): number { return Math.floor(this.playTicks / DAY_TICKS) + 1; }
@@ -3210,7 +3244,8 @@ class Game implements CraftlandsGame {
   }
 
   private stepMobs(tick: number): void {
-    const daylight = this.daylight();
+    // Under a mist the sun is a pale disc: the night's creatures neither wither nor are joined by more until it lifts.
+    const daylight = this.daylight() * (1 - MIST_VEIL * this.mist());
     const context = { world: this.world, tick, dt: DT, daylight, peaceful: this.peaceful, squalls: this.daybreak !== null ? "still" as const : this.kindling !== null ? "gale" as const : "wild" as const, player: { position: this.player.position, eye: this.eyePosition(), alive: this.phase === "playing", creative: this.mode === "creative", heldKey: this.heldStack()?.key ?? null, sneaking: this.player.sneaking }, rng: (salt: number) => this.mobRng(tick, salt), rider: this.mounted === null || this.phase !== "playing" ? null : { mobId: this.mounted, yaw: this.player.yaw, forward: this.screen === "none" ? -this.move.z : 0, strafe: this.screen === "none" ? this.move.x : 0, jump: this.screen === "none" && this.held.jump, pitch: this.player.pitch } };
     const events = [...stepMobs(this.mobs, context, () => this.nextEntityId++), ...spawnMobs(this.mobs, context, () => this.nextEntityId++)];
     for (const mob of this.mobs) {
@@ -4794,9 +4829,18 @@ class Game implements CraftlandsGame {
     const [name, ...args] = text.slice(1).split(/\s+/);
     switch (name) {
       case "time": {
+        if (args[0] === "add") {
+          // Time passes at a stroke: the clock and the count of days both move on.
+          const ticks = Math.round(Number(args[1]) / 24_000 * DAY_TICKS);
+          if (!Number.isFinite(ticks) || ticks < 0 || ticks > DAY_TICKS * 100) { this.chat("Usage: /time add <0-2400000>"); break; }
+          this.playTicks += ticks;
+          this.timeTicks = (this.timeTicks + ticks) % DAY_TICKS;
+          this.chat(`It is ${formatClock(this.timeTicks / DAY_TICKS)} on day ${this.day()}`);
+          break;
+        }
         const value = args[0] === "set" ? args[1] : args[0];
         const fraction = value === "day" ? 0.28 : value === "noon" ? 0.5 : value === "night" ? 0.85 : value === "midnight" ? 0 : Number(value) / 24_000;
-        if (Number.isFinite(fraction)) { this.setTimeOfDay(fraction); this.chat(`Set the time to ${formatClock(this.timeTicks / DAY_TICKS)}`); } else this.chat("Usage: /time set <day|noon|night|midnight|0-24000>");
+        if (Number.isFinite(fraction)) { this.setTimeOfDay(fraction); this.chat(`Set the time to ${formatClock(this.timeTicks / DAY_TICKS)}`); } else this.chat("Usage: /time set <day|noon|night|midnight|0-24000> or /time add <0-2400000>");
         break;
       }
       case "setblock": {
@@ -4818,8 +4862,10 @@ class Game implements CraftlandsGame {
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
       case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.mounted = null; this.aboard = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${[x, y, z].map((value) => Math.round(value * 10) / 10).join(", ")}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
       case "weather": {
+        if (args[0] === "mist") { this.setWeather("clear", false); this.rain = 0; this.mistForced = true; this.chat("A mist gathers"); break; }
         const kind = args[0] === "rain" || args[0] === "storm" ? "rain" : args[0] === "clear" ? "clear" : null;
-        if (kind === null) { this.chat("Usage: /weather <clear|rain|storm>"); break; }
+        if (kind === null) { this.chat("Usage: /weather <clear|rain|storm|mist>"); break; }
+        this.mistForced = false;
         this.setWeather(kind, true, kind === "rain" ? args[0] === "storm" : null);
         // Typed weather arrives at once, which also keeps tests and screenshots short.
         this.rain = kind === "rain" ? 1 : 0;

@@ -6218,3 +6218,110 @@ test("Craftlands hangings: cloth on a wall is painted a pixel at a time with the
   expect(fallen).toEqual({ all: true, done: true, corner: 0, turned: 1, block: "air", left: [43] });
   expect(pageErrors).toEqual([]);
 });
+
+test("Craftlands mist: some mornings a mist lies in the low ground; it closes the view, veils the sun so the night's creatures do not wither, and keeps hummers in", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=4");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+
+  // A clear morning to begin with: the sun is up, the view is long, and a gloomkin caught out in it withers.
+  const clear = await page.evaluate(() => {
+    game().loadScenario("basin");
+    game().command("/gamemode creative");
+    game().command("/weather clear");
+    game().command("/time set 7000");
+    game().advance(0.5);
+    return { mist: game().snapshot().weather.mist, drawn: game().inspectRenderer().mist, fogFar: game().inspectRenderer().fogFar, hummers: game().snapshot().hummersOut };
+  });
+  expect(clear.mist).toBe(0);
+  expect(clear.drawn).toBe(0);
+  expect(clear.fogFar).toBeGreaterThan(60);
+  expect(clear.hummers).toBe(true);
+
+  // A mist called up: it stands thick in the basin, the haze closes to a few dozen blocks, hummers keep in, and the gloomkin stands unharmed in it.
+  const misty = await page.evaluate(() => {
+    game().command("/weather mist");
+    game().command("/spawn gloomkin");
+    let struck = 0;
+    for (let i = 0; i < 12; i += 1) { game().advance(1); if (game().snapshot().mobs.some((mob) => mob.kind === "gloomkin" && mob.sunstruck)) struck += 1; }
+    const foe = game().snapshot().mobs.find((mob) => mob.kind === "gloomkin");
+    return { mist: game().snapshot().weather.mist, drawn: game().inspectRenderer().mist, fogFar: game().inspectRenderer().fogFar, hummers: game().snapshot().hummersOut, struck, alive: foe !== undefined && foe.deadTicks === 0,
+      stars: game().inspectRenderer().stars.opacity, said: game().events().filter((event) => event.kind === "mist").map((event) => event.subject) };
+  });
+  expect(misty.mist).toBe(1);
+  expect(misty.drawn).toBe(1);
+  expect(misty.fogFar).toBeLessThan(clear.fogFar);
+  expect(misty.fogFar).toBeLessThan(60);
+  expect(misty.hummers).toBe(false);
+  expect(misty.struck).toBe(0);
+  expect(misty.alive).toBe(true);
+  expect(misty.said).toEqual(["gathered"]);
+
+  // It lies low: from well above the ground the air is clear, and part-way up it is thinning.
+  const climbed = await page.evaluate(() => {
+    const me = game().snapshot().player.position;
+    game().press("fly-toggle");
+    const at = (y: number): number => { game().command(`/tp ${me.x} ${y} ${me.z}`); game().advance(0.1); return game().snapshot().weather.mist; };
+    const high = at(122); const mid = at(96); const drawnMid = game().inspectRenderer().mist; const low = at(me.y);
+    return { high, mid, drawnMid, low };
+  });
+  expect(climbed.high).toBe(0);
+  expect(climbed.mid).toBeGreaterThan(0.1);
+  expect(climbed.mid).toBeLessThan(0.9);
+  expect(climbed.drawnMid).toBeCloseTo(climbed.mid, 5);
+  expect(climbed.low).toBe(1);
+
+  // The sky clears: the mist is gone, the view opens, and the sun finds the gloomkin.
+  const lifted = await page.evaluate(() => {
+    game().command("/weather clear");
+    let struck = 0;
+    for (let i = 0; i < 12; i += 1) { game().advance(1); if (game().snapshot().mobs.some((mob) => mob.kind === "gloomkin" && mob.sunstruck)) struck += 1; }
+    return { mist: game().snapshot().weather.mist, fogFar: game().inspectRenderer().fogFar, hummers: game().snapshot().hummersOut, struck, said: game().events().filter((event) => event.kind === "mist").map((event) => event.subject) };
+  });
+  expect(lifted.mist).toBe(0);
+  expect(lifted.fogFar).toBe(clear.fogFar);
+  expect(lifted.hummers).toBe(true);
+  expect(lifted.struck).toBeGreaterThan(0);
+  expect(lifted.said).toEqual(["gathered", "lifted"]);
+
+  // Left to itself: the first morning is always clear; of the mornings after, some are misty and some are not, the same ones every time
+  // for the seed. A misty one gathers before sunrise and has lifted by mid-morning; rain washes it out.
+  const mornings = await page.evaluate(() => {
+    game().command("/time set 6500");
+    game().advance(0.1);
+    const first = game().snapshot().weather.mist;
+    const days: number[] = [];
+    for (let day = 0; day < 14; day += 1) { game().command("/time add 24000"); game().advance(0.1); days.push(game().snapshot().weather.mist); }
+    // Back to a misty morning, and through its hours.
+    let turns = 0;
+    while (game().snapshot().weather.mist === 0 && turns < 14) { game().command("/time add 24000"); game().advance(0.1); turns += 1; }
+    const hours: number[] = [];
+    for (const hour of [3000, 4800, 6500, 8200, 9500, 12000]) { game().command(`/time set ${hour}`); game().advance(0.1); hours.push(game().snapshot().weather.mist); }
+    game().command("/time set 6500");
+    game().advance(0.1);
+    const before = game().snapshot().weather.mist;
+    game().command("/weather rain");
+    game().advance(0.1);
+    return { first, days, hours, before, wet: game().snapshot().weather.mist, day: game().snapshot().day };
+  });
+  expect(mornings.first).toBe(0);
+  expect(mornings.days.filter((mist) => mist === 1).length).toBeGreaterThanOrEqual(2);
+  expect(mornings.days.filter((mist) => mist === 0).length).toBeGreaterThanOrEqual(4);
+  expect(mornings.days.every((mist) => mist === 0 || mist === 1)).toBe(true);
+  expect(mornings.hours[0]).toBe(0);
+  expect(mornings.hours[1]).toBeGreaterThan(0);
+  expect(mornings.hours[1]).toBeLessThan(1);
+  expect(mornings.hours[2]).toBe(1);
+  expect(mornings.hours[3]).toBeGreaterThan(0);
+  expect(mornings.hours[3]).toBeLessThan(1);
+  expect(mornings.hours[4]).toBe(0);
+  expect(mornings.hours[5]).toBe(0);
+  expect(mornings.before).toBe(1);
+  expect(mornings.wet).toBe(0);
+  expect(mornings.day).toBeGreaterThan(14);
+  expect(pageErrors).toEqual([]);
+});

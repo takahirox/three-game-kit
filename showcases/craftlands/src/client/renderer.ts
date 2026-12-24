@@ -92,6 +92,8 @@ export interface CraftlandsRendererInspection {
   readonly leavesShed: number;
   /** Where the haze closes, in blocks from the eye. */
   readonly fogFar: number;
+  /** How thick the morning mist is drawn, 0 to 1. */
+  readonly mist: number;
   /** How bright the light in the wayfarer's hand is, 0 (none) to 1 (as a lantern set down). */
   readonly carriedLight: number;
   /** How many small lights in the loaded chunks carry a glow. */
@@ -167,6 +169,7 @@ const PALETTE = Object.freeze({
   sunHigh: new THREE.Color(0.66, 0.6, 0.46), sunLow: new THREE.Color(0.7, 0.42, 0.22), moon: new THREE.Color(0.12, 0.15, 0.25),
   glowDay: new THREE.Color(0.3, 0.28, 0.22), glowDusk: new THREE.Color(1.0, 0.46, 0.16), glowNight: new THREE.Color(0.06, 0.08, 0.14),
   cloudDay: new THREE.Color(0xffffff), cloudDusk: new THREE.Color(0xffc49a), cloudNight: new THREE.Color(0x2a3350),
+  mistDay: new THREE.Color(0xdde4e2), mistNight: new THREE.Color(0x1b2230),
   stormDay: new THREE.Color(0xbfc7cf), stormNight: new THREE.Color(0x0c1017), stormCloudDay: new THREE.Color(0xb6bcc4), stormCloudShadeDay: new THREE.Color(0x959ca7), stormCloudNight: new THREE.Color(0x161b26),
   cloudShadeDay: new THREE.Color(0xb9c9e2), cloudShadeDusk: new THREE.Color(0x8a6a8e), cloudShadeNight: new THREE.Color(0x121a30),
   underwater: new THREE.Color(0x0e5a78), torch: new THREE.Color(1.08, 0.82, 0.52),
@@ -186,6 +189,10 @@ const GLOAM_DAWN = Object.freeze({
 /** The sky under a bolt, and how many straight pieces a bolt is made of (its trunk and one fork). */
 const FLASH_SKY = new THREE.Color(0.86, 0.9, 1);
 const BOLT_SEGMENTS = 20;
+
+/** Where a full mist's haze begins and where it closes the view, in blocks. */
+const MIST_NEAR = 2;
+const MIST_FAR = 52;
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
@@ -362,6 +369,9 @@ class Renderer implements CraftlandsRenderer {
   private heightMapAge = 0;
   private overcast = 0;
   private readonly storm = new THREE.Color();
+  private readonly pale = new THREE.Color();
+  /** How thick the morning mist is drawn, eased toward what the game reports so that walking out of the mire does not snap it off. */
+  private mist = 0;
   private readonly cloudMaterial: THREE.ShaderMaterial;
   private readonly sunPosition = new THREE.Vector3(0, 1, 0);
   private readonly highlight: THREE.LineSegments;
@@ -1921,6 +1931,18 @@ class Renderer implements CraftlandsRenderer {
         sky.horizonColor.value.multiplyScalar(1 - 0.25 * overcast);
         light.ambientColor.value.multiplyScalar(1 - 0.2 * overcast);
       }
+      // A morning mist: the air goes pale and close, and the sun is a disc behind it that throws hardly a shadow.
+      this.mist += ((gloam || underwater ? 0 : snapshot.weather.mist * Math.min(1, eyeSky / 10)) - this.mist) * (this.testMode ? 1 : 0.03);
+      const mist = this.mist < 0.003 ? 0 : this.mist;
+      if (mist > 0) {
+        const pale = this.pale.copy(PALETTE.mistNight).lerp(PALETTE.mistDay, day);
+        sky.zenithColor.value.lerp(pale, mist * 0.8);
+        sky.horizonColor.value.lerp(pale, mist * 0.92);
+        sky.glowColor.value.lerp(pale, mist * 0.6);
+        light.sunColor.value.multiplyScalar(1 - 0.45 * mist);
+        light.ambientColor.value.multiplyScalar(1 + 0.18 * mist);
+        this.shadowFade *= 1 - 0.7 * mist;
+      }
       if (this.flash > 0) {
         sky.zenithColor.value.lerp(FLASH_SKY, this.flash * 0.7);
         sky.horizonColor.value.lerp(FLASH_SKY, this.flash * 0.6);
@@ -1952,6 +1974,7 @@ class Renderer implements CraftlandsRenderer {
       const farReach = gloam ? GLOAM_FAR_REACH : FAR_REACH;
       light.fogNear.value = underwater ? 1 : this.longViewLive ? Math.max(reach * (gloam ? 0.4 : 0.62 - 0.4 * overcast), farReach * ((gloam ? 0.16 : 0.3) - 0.2 * overcast)) : reach * (gloam ? 0.4 : 0.62 - 0.4 * overcast);
       light.fogFar.value = underwater ? 18 : this.longViewLive ? Math.max(reach * (1.0 - 0.2 * overcast), farReach * (1.0 - 0.55 * overcast)) : reach * (1.0 - 0.2 * overcast);
+      if (mist > 0 && !underwater) { light.fogNear.value += (Math.min(MIST_NEAR, light.fogNear.value) - light.fogNear.value) * mist; light.fogFar.value += (Math.min(MIST_FAR, light.fogFar.value) - light.fogFar.value) * mist; }
       light.fogDarken.value = caveDark;
       light.time.value = snapshot.time % 1000;
       // Scalar daylight for props and creatures: the luminance a sky-lit upward face receives.
@@ -1962,7 +1985,7 @@ class Renderer implements CraftlandsRenderer {
       (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).lerp(sky.zenithColor.value, overcast);
       // With nothing under the Gloam's isles to hide it, the set sun would show through the mist below.
       if (gloam) (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).multiplyScalar(smoothstep(0.02, 0.12, sunHeight));
-      this.starOpacity = gloam ? 0.95 - 0.83 * dawn : (1 - day) * 0.95 * (1 - overcast);
+      this.starOpacity = gloam ? 0.95 - 0.83 * dawn : (1 - day) * 0.95 * (1 - overcast) * (1 - mist);
       this.skyMaterial.uniforms["starOpacity"]!.value = underwater ? 0 : this.starOpacity;
       // Over the Frostfield, on a clear night, the aurora comes up.
       const frost = gloam || this.world === null ? 0 : FEN_SAMPLES.reduce((sum, [dx, dz]) => sum + (this.world!.biomeAt(Math.floor(eye.x) + dx * 2, Math.floor(eye.z) + dz * 2) === BIOME.snowy ? 1 : 0), 0) / FEN_SAMPLES.length;
@@ -1988,7 +2011,9 @@ class Renderer implements CraftlandsRenderer {
       this.burstGlow = sinceBurst >= 1 ? 0 : (1 - sinceBurst) ** 2;
       light.burst.value.w = this.burstGlow * (0.8 - 0.55 * day);
       // The sheet's shade on the land: none in the Gloam, which has no clouds to throw it, and eased under an overcast that has dimmed the sun already.
-      light.cloudShadow.value.set(this.cloudShadows && !gloam ? 1 - 0.6 * overcast : 0, 1 - (this.cloudMaterial.uniforms["coverage"]!.value as number), CLOUD_HEIGHT);
+      // A mist hides the sheet overhead, and its shade with it.
+      this.cloudMaterial.uniforms["opacity"]!.value = 0.92 * (1 - 0.85 * mist);
+      light.cloudShadow.value.set(this.cloudShadows && !gloam ? (1 - 0.6 * overcast) * (1 - mist) : 0, 1 - (this.cloudMaterial.uniforms["coverage"]!.value as number), CLOUD_HEIGHT);
       this.updatePrecipitation(snapshot.weather.rain, underwater);
       // Rain leaves the air wet for a minute and a half; a sun low enough behind the wayfarer throws a bow on it as the cloud thins.
       if (snapshot.weather.rain > 0.3 && !snapshot.weather.snowing && !snapshot.weather.dry) this.wetAirAt = snapshot.time;
@@ -2245,6 +2270,7 @@ class Renderer implements CraftlandsRenderer {
       wetFaces: [...this.chunks.values()].reduce((sum, entry) => sum + entry.wet, 0),
       leavesShed: this.shed,
       fogFar: this.lightUniforms.fogFar.value,
+      mist: this.mist,
       carriedLight: this.lightUniforms.carried.value.w,
       halos: [...this.chunks.values()].reduce((sum, entry) => sum + entry.haloCount, 0),
       fireflies: this.motes.visible && this.fireflies > 0.02 ? this.fireflies : 0,

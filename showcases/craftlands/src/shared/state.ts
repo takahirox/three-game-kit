@@ -167,7 +167,7 @@ export interface CraftlandsSnapshot {
   readonly guarding: boolean;
   readonly timeOfDay: number;
   /** `rain` eases 0…1 as a shower rolls in; `exposed` is whether the eye is under open sky; frozen biomes snow and dunes stay dry. */
-  readonly weather: Readonly<{ readonly kind: WeatherKind; readonly rain: number; readonly exposed: boolean; readonly snowing: boolean; readonly dry: boolean; /** True while this shower is a storm: darker, with lightning. */ readonly storm: boolean }>;
+  readonly weather: Readonly<{ readonly kind: WeatherKind; readonly rain: number; readonly exposed: boolean; readonly snowing: boolean; readonly dry: boolean; /** True while this shower is a storm: darker, with lightning. */ readonly storm: boolean; /** How thick a morning mist stands about the wayfarer, 0 to 1. */ readonly mist: number }>;
   readonly daylight: number;
   readonly day: number;
   readonly playTimeSeconds: number;
