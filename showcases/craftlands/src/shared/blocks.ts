@@ -146,6 +146,8 @@ export const SKEP = 250;
 export const SKEP_FULL = 251;
 /** A hanging: cloth stretched on a wall, to be painted. Which wall is read from its neighbours, so it wants only the one id. */
 export const HANGING = 252;
+/** A taper: comb wax round a string. A smaller light than a torch, stood or stuck to a wall the same way. */
+export const TAPER = 253;
 /** Chutes: five ids — one that empties straight down, then one for each side it can empty out of. */
 export const CHUTE = 229;
 /** Which way a chute empties, as a step to the next cell; null for anything else. */
@@ -189,7 +191,7 @@ export const TILE = Object.freeze({
   relay: 277, contrary: 285,
   // Track is drawn running north and south, and its bend joining north to east; the mesher turns them to suit.
   trackStraight: 293, trackBend: 294, driveTrack: 295, driveTrackLit: 296, shelfIcon: 298, chuteTop: 299, chuteSide: 300,
-  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324, ribbonweed: 325, peat: 330, floatleaf: 331, glowjarSide: 332, glowjarTop: 333, ribbonweedTip: 339, skepSide: 349, skepTop: 350, skepFullSide: 351, hanging: 354,
+  duskstone: 301, gloamTurfTop: 302, gloamTurfSide: 303, glowboughLog: 304, glowboughLogTop: 305, glowboughLeaves: 306, wellstone: 307, wellstoneTop: 308, stillpool: 309, wispgrass: 310, starbloom: 311, duskBricks: 312, glowboughPlanks: 313, daystar: 323, daystarLit: 324, ribbonweed: 325, peat: 330, floatleaf: 331, glowjarSide: 332, glowjarTop: 333, ribbonweedTip: 339, skepSide: 349, skepTop: 350, skepFullSide: 351, hanging: 354, taper: 355,
   doorUpper: 192, doorLower: 193, doorIcon: 194, ladder: 195, tilledSoil: 196, tilledSoilWet: 197, sungrain0: 198, sungrain1: 199, sungrain2: 200, sungrain3: 201, dewberryBush: 202, dewberryBushRipe: 203, lanternSide: 204, lanternTop: 205, pineLogSide: 206, pineLogTop: 207, pineLeaves: 208, basalt: 209, basaltBricks: 210, amberOre: 211, embercap: 212, whetstoneSide: 213, whetstoneTop: 214, sporekegSide: 215, sporekegTop: 216, rushes: 217, rushStalk: 218, thatch: 219, wakeIdol: 220, wakeIdolTop: 221, dyedWool: 248,
   // Amberwork borrows the free end of the creature rows.
   amberThread: 176, amberThreadLit: 177, lever: 178, leverOn: 179, treadPlate: 180, glowlamp: 181, glowlampLit: 182,
@@ -383,6 +385,7 @@ const DEFINITIONS: readonly BlockDefinition[] = [
   block(CRAFTING_TABLE, "crafting_table", "Workbench", { hardness: 2.5, tool: "axe", top: TILE.craftingTop, side: TILE.craftingSide, bottom: TILE.planks, front: TILE.craftingFront, color: 0x8b6b43, sound: "wood" }),
   block(FURNACE, "furnace", "Furnace", { hardness: 3.5, tool: "pickaxe", tier: 1, top: TILE.furnaceTop, side: TILE.furnaceSide, front: TILE.furnaceFront, color: 0x6e6e6e }),
   block(FURNACE_LIT, "furnace_lit", "Furnace", { hardness: 3.5, tool: "pickaxe", tier: 1, drop: "furnace", light: 13, top: TILE.furnaceTop, side: TILE.furnaceSide, front: TILE.furnaceFrontLit, color: 0x6e6e6e }),
+  block(TAPER, "taper", "Taper", { solid: false, opaque: false, shape: "torch", hardness: 0, light: 11, top: TILE.taper, color: 0xf2e6c2, sound: "wood" }),
   block(TORCH, "torch", "Torch", { solid: false, opaque: false, shape: "torch", hardness: 0, light: 14, top: TILE.torch, color: 0xffd86b, sound: "wood" }),
   block(SNOW, "snow_block", "Snow Block", { hardness: 0.2, tool: "shovel", drop: "snowball", dropCount: [4, 4], top: TILE.snow, color: 0xf4fbfb, sound: "snow" }),
   block(SANDSTONE, "sandstone", "Sandstone", { hardness: 0.8, tool: "pickaxe", tier: 1, top: TILE.sandstoneTop, side: TILE.sandstoneSide, bottom: TILE.sandstoneTop, color: 0xd9cfa0 }),

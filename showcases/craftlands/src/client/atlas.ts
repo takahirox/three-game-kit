@@ -1773,6 +1773,16 @@ const PAINTERS: Readonly<Record<number, Painter>> = Object.freeze({
   [TILE.furnaceFrontLit]: furnaceFront(true),
   [TILE.furnaceTop]: (px, py, noise) => (Math.hypot(px - 7.5, py - 7.5) < 3 ? solid(0x16181e, 1 + noise * 0.3) : Math.hypot(px - 7.5, py - 7.5) < 4.2 ? solid(0x535a68) : dressed(px, py, noise, 0x747d8c)),
   [TILE.torch]: (px, py) => torchTile(px, py),
+  // Taper: a short stub of pale wax, a run down one side, and a small flame on a dark wick.
+  [TILE.taper]: (px, py) => {
+    const core = px === 7 || px === 8;
+    if (py >= 5 && py <= 7) { const reach = py === 5 ? 0.6 : 1.6; if (Math.abs(px - 7.5) > reach) return CLEAR; return core ? (py === 5 ? [255, 246, 190, 255] : [255, 206, 96, 255]) : [255, 140, 52, 255]; }
+    if (py === 8) return core ? [58, 40, 30, 255] : CLEAR;
+    if (py < 9) return CLEAR;
+    if (px === 9 && py >= 9 && py <= 11) return [226, 208, 160, 255];
+    if (!core) return CLEAR;
+    return px === 7 ? [246, 236, 204, 255] : [232, 218, 178, 255];
+  },
   // Bed: a striped amber-and-teal blanket under a cream pillow, on a timber frame.
   [TILE.bedTop]: (px, py, noise) => (py < 5 ? solid(px === 0 || px === 15 || py === 0 ? 0xd9cdb4 : 0xf6efe0, 0.97 + noise * 0.06) : py === 5 ? solid(0x254a4e) : solid(Math.floor((py - 6) / 2) % 2 === 0 ? 0xe8a33a : 0x2f6d70, (px === 0 || px === 15 ? 0.8 : 1) + (noise - 0.5) * 0.05)),
   [TILE.bedSide]: (px, py, noise) => (py >= 9 ? planks(px, py, noise, 0x9a6c3e) : py === 8 ? solid(0x254a4e) : solid(px < 5 ? 0xf6efe0 : Math.floor((px - 5) / 2) % 2 === 0 ? 0xe8a33a : 0x2f6d70, 0.97 + noise * 0.06)),

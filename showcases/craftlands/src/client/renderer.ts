@@ -251,6 +251,7 @@ interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque
 interface HaloSpec { readonly lift: number; readonly reach: number; readonly tint: readonly [number, number, number]; readonly power: number; readonly flicker: number; }
 const HALO_SPECS: Readonly<Record<string, HaloSpec>> = {
   torch: { lift: 0.72, reach: 1.7, tint: [1.0, 0.6, 0.24], power: 0.75, flicker: 0.1 },
+  taper: { lift: 0.6, reach: 1.2, tint: [1.0, 0.7, 0.34], power: 0.6, flicker: 0.12 },
   lantern: { lift: 0.3, reach: 1.9, tint: [1.0, 0.68, 0.3], power: 0.8, flicker: 0.03 },
   glowjar: { lift: 0.3, reach: 1.6, tint: [0.86, 0.95, 0.36], power: 0.65, flicker: 0.05 },
   cookfire: { lift: 0.35, reach: 2.1, tint: [1.0, 0.48, 0.18], power: 0.8, flicker: 0.14 },
@@ -1063,6 +1064,7 @@ class Renderer implements CraftlandsRenderer {
     const skeps: SkepHome[] = [];
     const lamps: Lamp[] = [];
     const lanternId = blockByKey("lantern")!.id;
+    const taperId = blockByKey("taper")!.id;
     const torchId = blockByKey("torch")!.id;
     const cookfireId = blockByKey("cookfire")!.id;
     const furnaceId = blockByKey("furnace_lit")!.id;
@@ -1078,9 +1080,9 @@ class Renderer implements CraftlandsRenderer {
       // A furnace at work smokes from its top, if nothing is set on it.
       if (id === furnaceId) { const fx = cx * CHUNK + lx; const fz = cz * CHUNK + lz; if (this.world.get(fx, y + 1, fz) === 0) fires.push({ x: fx + 0.5, y: y + 1.05, z: fz + 0.5, open: this.world.skyLight(fx, y + 1, fz) >= 15 }); }
       if (spec === undefined) continue;
-      if (id === torchId) torches.push({ x: cx * CHUNK + lx + 0.5, y: y + 0.85, z: cz * CHUNK + lz + 0.5 });
+      if (id === torchId || id === taperId) torches.push({ x: cx * CHUNK + lx + 0.5, y: y + (id === torchId ? 0.85 : 0.6), z: cz * CHUNK + lz + 0.5 });
       // Lampmoths come to a flame they can get at: a torch or a lantern with open air over it.
-      if ((id === torchId || id === lanternId) && this.world.get(cx * CHUNK + lx, y + 1, cz * CHUNK + lz) === 0) lamps.push({ x: cx * CHUNK + lx + 0.5, y: y + (id === torchId ? 0.95 : 0.75), z: cz * CHUNK + lz + 0.5 });
+      if ((id === torchId || id === lanternId || id === taperId) && this.world.get(cx * CHUNK + lx, y + 1, cz * CHUNK + lz) === 0) lamps.push({ x: cx * CHUNK + lx + 0.5, y: y + (id === torchId ? 0.95 : id === taperId ? 0.7 : 0.75), z: cz * CHUNK + lz + 0.5 });
       // A light walled in on every side shows nothing: no card for it.
       const wx = cx * CHUNK + lx; const wz = cz * CHUNK + lz;
       if (id === cookfireId) fires.push({ x: wx + 0.5, y: y + 0.55, z: wz + 0.5, open: this.world.skyLight(wx, y + 1, wz) >= 15 });

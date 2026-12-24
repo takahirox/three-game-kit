@@ -5819,12 +5819,12 @@ test("Craftlands air and water: cloud shadows come and go with the option, the w
   const dryLand = await breathe(4);
   expect(dryLand).toEqual({ breaths: 0, under: false });
   await page.evaluate(() => { game().command("/gamemode creative"); game().command("/tp 40.5 66 -167.5"); game().advance(0.5); });
-  // Lampmoths keep the night watch: three to each torch or lantern with air over it, gone by day and in the rain.
+  // Lampmoths keep the night watch: three to each torch, taper or lantern with air over it, gone by day and in the rain.
   const moths = () => page.evaluate(() => { game().advance(0.1); return new Promise<{ lamps: number; count: number; strength: number }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()!.moths)))); });
   const unlit = (await moths()).lamps;
-  await page.evaluate(() => { game().command("/setblock 38 66 -170 torch"); game().command("/setblock 42 66 -170 lantern"); game().command("/setblock 44 66 -170 lantern"); game().command("/setblock 44 67 -170 stone"); game().command("/time set midnight"); game().advance(0.2); });
+  await page.evaluate(() => { game().command("/setblock 38 66 -170 torch"); game().command("/setblock 40 66 -170 taper"); game().command("/setblock 42 66 -170 lantern"); game().command("/setblock 44 66 -170 lantern"); game().command("/setblock 44 67 -170 stone"); game().command("/time set midnight"); game().advance(0.2); });
   const dark = await moths();
-  expect(dark.lamps).toBe(unlit + 2);
+  expect(dark.lamps).toBe(unlit + 3);
   expect(dark.count).toBe(dark.lamps * 3);
   expect(dark.strength).toBe(1);
   await page.evaluate(() => game().command("/weather rain"));
@@ -5834,7 +5834,7 @@ test("Craftlands air and water: cloud shadows come and go with the option, the w
   for (let i = 0; i < 12; i += 1) await page.evaluate(() => game().advance(1));
   await page.evaluate(() => game().command("/time set noon"));
   expect((await moths()).strength).toBe(0);
-  await page.evaluate(() => { for (const x of [38, 42, 44]) game().command(`/setblock ${x} 66 -170 air`); game().command("/setblock 44 67 -170 air"); game().advance(0.2); });
+  await page.evaluate(() => { for (const x of [38, 40, 42, 44]) game().command(`/setblock ${x} 66 -170 air`); game().command("/setblock 44 67 -170 air"); game().advance(0.2); });
   expect((await moths()).lamps).toBe(unlit);
   expect(pageErrors).toEqual([]);
 });
@@ -6029,9 +6029,11 @@ test("Craftlands skeps: straw hives fill with comb where flowers are in reach; s
     const { itemByKey } = await import("/showcases/craftlands/src/shared/items.ts");
     const { blockByKey } = await import("/showcases/craftlands/src/shared/blocks.ts");
     const count = (key: string): number => RECIPES.filter((entry: { result: { key: string } }) => entry.result.key === key).length;
-    return { skep: count("skep"), sweetloaf: count("sweetloaf"), comb: itemByKey("comb")?.food?.hunger, loaf: itemByKey("sweetloaf")?.food?.hunger, shape: blockByKey("skep")?.shape, fullGives: blockByKey("skep_full")?.item };
+    const taper = RECIPES.find((entry: { result: { key: string; count: number } }) => entry.result.key === "taper");
+    return { skep: count("skep"), sweetloaf: count("sweetloaf"), comb: itemByKey("comb")?.food?.hunger, loaf: itemByKey("sweetloaf")?.food?.hunger, shape: blockByKey("skep")?.shape, fullGives: blockByKey("skep_full")?.item, tapers: taper?.result.count, taperLight: blockByKey("taper")?.light, torchLight: blockByKey("torch")?.light };
   });
-  expect(made).toEqual({ skep: 1, sweetloaf: 1, comb: 3, loaf: 9, shape: "skep", fullGives: "skep" });
+  // Comb is food, goes into a sweetloaf, and with a string makes two tapers: a smaller light than a torch.
+  expect(made).toEqual({ skep: 1, sweetloaf: 1, comb: 3, loaf: 9, shape: "skep", fullGives: "skep", tapers: 2, taperLight: 11, torchLight: 14 });
 
   // A yard of skeps on the basin floor: one row with flowers round it, one row far from any.
   await page.evaluate(() => {

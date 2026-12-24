@@ -1397,8 +1397,18 @@ function boot(): void {
     const digit = easelPaint.toString(16);
     if (easelCells[row * HANGING_SIZE + column] !== digit) { easelCells[row * HANGING_SIZE + column] = digit; drawEasel(); }
   };
-  listen(easelCanvas, "pointerdown", ((event: PointerEvent) => { event.preventDefault(); easelDown = true; easelCanvas.setPointerCapture?.(event.pointerId); easelDab(event); }) as EventListener);
+  listen(easelCanvas, "pointerdown", ((event: PointerEvent) => { if (event.button !== 0) return; event.preventDefault(); easelDown = true; easelCanvas.setPointerCapture?.(event.pointerId); easelDab(event); }) as EventListener);
   listen(easelCanvas, "pointermove", ((event: PointerEvent) => { if (easelDown) easelDab(event); }) as EventListener);
+  // A gamepad's menu cursor presses with plain mouse events: each press lays one pixel.
+  listen(easelCanvas, "mousedown", ((event: MouseEvent) => { if (!event.isTrusted && event.button === 0) easelDab(event as PointerEvent); }) as EventListener);
+  // The other button takes up the paint under the pointer, if it is one that is to hand.
+  listen(easelCanvas, "contextmenu", ((event: MouseEvent) => {
+    event.preventDefault();
+    const box = easelCanvas.getBoundingClientRect();
+    const column = Math.floor((event.clientX - box.left) / box.width * HANGING_SIZE); const row = Math.floor((event.clientY - box.top) / box.height * HANGING_SIZE);
+    const paint = parseInt(easelCells[row * HANGING_SIZE + column] ?? "", 16);
+    if (Number.isInteger(paint) && easelToHand[paint]) { easelPaint = paint; drawEasel(); }
+  }) as EventListener);
   for (const kind of ["pointerup", "pointercancel"]) listen(easelCanvas, kind, (() => { easelDown = false; }) as EventListener);
   listen(requireElement<HTMLButtonElement>("#easel-wash"), "click", (() => { easelCells = [...BLANK_HANGING]; drawEasel(); }) as EventListener);
   listen(requireElement<HTMLFormElement>("#easel-form"), "submit", ((event: Event) => { event.preventDefault(); game?.paintHanging(easelCells.join("")); stepTestFrame(); if (mode === "normal") lockPointer(); }) as EventListener);

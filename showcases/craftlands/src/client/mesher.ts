@@ -6,7 +6,7 @@
  * Vertex layout: position, uv, normal (the shader lights faces from the moving sun), colour (pure
  * biome tint) and light (sky visibility, block light, ambient occlusion).
  */
-import { AIR, BEDROCK, FLOATLEAF, GRASS, RIBBONWEED, TILE, WATER, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
+import { TAPER, AIR, BEDROCK, FLOATLEAF, GRASS, RIBBONWEED, TILE, WATER, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
 import { trackShape } from "../shared/tracks.js";
 import { hash3 } from "../shared/noise.js";
 import { linkMask, renderBoxes, type Box } from "../shared/shapes.js";
@@ -207,18 +207,18 @@ class GeometryBuilder {
   }
 
   /** A slim upright box (torch) using the torch tile column, plus a top cap. */
-  torch(x: number, y: number, z: number, uv: readonly [number, number, number, number], light: readonly [number, number]): void {
+  torch(x: number, y: number, z: number, uv: readonly [number, number, number, number], light: readonly [number, number], tall = 13): void {
     const r = 1 / 16;
     const x0 = x + 0.5 - r;
     const x1 = x + 0.5 + r;
     const z0 = z + 0.5 - r;
     const z1 = z + 0.5 + r;
-    const h = 13 / 16;
+    const h = tall / 16;
     const uw = uv[2] - uv[0];
     const vh = uv[3] - uv[1];
     const su0 = uv[0] + uw * (7 / 16);
     const su1 = uv[0] + uw * (9 / 16);
-    const vTop = uv[1] + vh * (13 / 16);
+    const vTop = uv[1] + vh * (tall / 16);
     const sides: readonly (readonly [number, number, number, number, number, number, number, number])[] = [
       [x0, z0, x1, z0, x1, z0, x0, z0], [x1, z1, x0, z1, x0, z1, x1, z1], [x1, z0, x1, z1, x1, z1, x1, z0], [x0, z1, x0, z0, x0, z0, x0, z1],
     ];
@@ -232,7 +232,7 @@ class GeometryBuilder {
     }
     const base = this.positions.length / 3;
     this.positions.push(x0, y + h, z1, x1, y + h, z1, x1, y + h, z0, x0, y + h, z0);
-    this.uvs.push(su0, uv[1] + vh * (11 / 16), su1, uv[1] + vh * (11 / 16), su1, vTop, su0, vTop);
+    this.uvs.push(su0, uv[1] + vh * ((tall - 2) / 16), su1, uv[1] + vh * ((tall - 2) / 16), su1, vTop, su0, vTop);
     for (let corner = 0; corner < 4; corner += 1) { this.normals.push(0, 1, 0); this.colors.push(1, 1, 1); this.lights.push(light[0], light[1], 1); }
     this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     this.quadCount += 1;
@@ -421,7 +421,8 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
       continue;
     }
     if (definition.shape === "torch") {
-      cutout.torch(x, y, z, tileUv(TILE.torch), [world.skyLight(x, y, z) / 15, 1]);
+      // A taper is a torch cut short: the same column, eleven pixels of its own tile.
+      cutout.torch(x, y, z, tileUv(definition.tiles.top), [world.skyLight(x, y, z) / 15, 1], id === TAPER ? 11 : 13);
       continue;
     }
     if (definition.shape === "crop") {
