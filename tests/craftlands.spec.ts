@@ -7229,11 +7229,14 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
     const unbound = game().snapshot().waymarks.some((mark) => mark.id === id);
     const set = game().setHeading(id); const again = game().setHeading(id); const unknown = game().setHeading("nowhere");
     game().advance(0.5);
-    return { reached, unbound, set, again, unknown, mark: game().snapshot().waymarks.find((mark) => mark.id === id), ringed: document.querySelectorAll("#compass-ribbon i.heading").length };
+    // Looking away from it, the ribbon still says how far it lies.
+    game().setLook(-Math.PI / 2, 0); game().advance(0.2);
+    return { reached, unbound, set, again, unknown, mark: game().snapshot().waymarks.find((mark) => mark.id === id), ringed: document.querySelectorAll("#compass-ribbon i.heading").length, caption: document.querySelector("#compass small")?.textContent ?? "" };
   }, place.id);
   expect(bound.reached).toEqual({ heading: null, events: [place.id], said: true });
   expect(bound).toMatchObject({ unbound: false, set: true, again: false, unknown: false, ringed: 1 });
   expect(bound.mark).toMatchObject({ id: place.id, name: place.name, heading: true });
+  expect(bound.caption).toMatch(new RegExp(`^Making for ${place.name} · (79\\d|80\\d) m$`));
   await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
 
   // What has been walked is kept with the world.

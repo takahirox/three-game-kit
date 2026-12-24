@@ -217,6 +217,9 @@ body.is-pad .lock-hint { display: none; }
 .atlas-mark.sign b { background: #173846dd; }
 .atlas-mark.fall { width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #d9483b; box-shadow: 0 0 0 2px #fff3d6; }
 .atlas.far .atlas-mark b { display: none; }
+.atlas-mark b.crowded { display: none; }
+.atlas-mark:hover { z-index: 2; }
+.atlas-mark:hover b, .atlas.far .atlas-mark:hover b { display: block; }
 .atlas-mark[data-place] { pointer-events: auto; cursor: pointer; }
 .atlas-mark.heading { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 4px #f6bd55) drop-shadow(0 0 2px #f6bd55); }
 .atlas-mark.heading b, .atlas.far .atlas-mark.heading b { display: block; background: #e8a33a; color: #1a1408; }

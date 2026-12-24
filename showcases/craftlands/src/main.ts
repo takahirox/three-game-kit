@@ -382,6 +382,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     for (const bearing of bearings) slide(bearing.element, bearing.yaw, yaw);
     const live = new Set<string>();
     let caption = "";
+    let making = "";
     let nearest = 0.09;
     for (const mark of snapshot.waymarks) {
       live.add(mark.id);
@@ -400,7 +401,10 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       const off = Math.abs(slide(element, Math.atan2(-dx, -dz), yaw));
       // The mark nearest the notch is named below the ribbon with its distance.
       if (off < nearest) { nearest = off; caption = `${mark.name} · ${Math.round(distance)} m`; }
+      if (mark.heading === true) making = `Making for ${mark.name} · ${Math.round(distance)} m`;
     }
+    // With nothing under the notch, the ribbon says how far the heading still lies.
+    if (caption === "") caption = making;
     for (const [id, element] of compassMarks) if (!live.has(id)) { element.remove(); compassMarks.delete(id); }
     if (compassCaption.textContent !== caption) compassCaption.textContent = caption;
   };
@@ -1624,11 +1628,20 @@ function drawAtlas(): void {
     const label = document.createElement("b"); label.textContent = name; mark.append(label);
     box.append(mark);
     atlasMarks.push({ id, name, kind, left: l, top: t });
+    labels.push({ label, rank: snapshot.heading === id ? 0 : kind === "found" ? 1 : kind === "sign" ? 2 : kind === "camp" ? 3 : 4 });
   };
+  const labels: { label: HTMLElement; rank: number }[] = [];
   if (carried) {
     const gloam = snapshot.realm === "gloam";
     for (const place of game.places()) if (place.gloam === gloam) put(place.id, place.rumour ? "rumour" : place.kind === "sign" ? "sign" : "found", place.name, place.icon, place.x, place.z);
     for (const mark of snapshot.waymarks) if (mark.kind === "camp" || mark.kind === "fall") put(mark.id, mark.kind, mark.name, mark.icon, mark.x, mark.z);
+  }
+  // Where names would lie over one another the lesser gives way, and shows when the pointer is on its mark.
+  const lying: DOMRect[] = [];
+  for (const { label } of labels.sort((a, b) => a.rank - b.rank)) {
+    const rect = label.getBoundingClientRect();
+    if (rect.width === 0) continue;
+    if (lying.some((other) => rect.left < other.right && other.left < rect.right && rect.top < other.bottom && other.top < rect.bottom)) label.classList.add("crowded"); else lying.push(rect);
   }
   const you = requireElement<HTMLElement>("#atlas-you");
   const [yl, yt] = spot(snapshot.player.position.x, snapshot.player.position.z);
