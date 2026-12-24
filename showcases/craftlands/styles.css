@@ -335,6 +335,8 @@ body.is-touch .panel-close { display: block; }
 .panel-tidy:hover { opacity: 1; border-color: var(--amber); }
 .panel-tidy[hidden] { display: none; }
 body.is-touch .panel-tidy { right: 46px; top: 10px; }
+.panel-stow { right: 82px; }
+body.is-touch .panel-stow { right: 112px; }
 body.is-touch .panel { padding: 12px; max-width: 100vw; }
 body.is-touch .pack-card { display: none; }
 body.is-touch .grid.recipes { grid-template-columns: repeat(3, 34px); max-height: 200px; }

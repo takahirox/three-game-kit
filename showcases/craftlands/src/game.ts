@@ -157,6 +157,8 @@ export interface CraftlandsGame {
   gatherStack(index: number): boolean;
   /** Puts the pack proper (not the belt), or the open chest, in order: like stacks pressed together, gaps closed. */
   tidy(container: "inventory" | "chest"): boolean;
+  /** Puts away into the open chest everything in the pack proper of a kind the chest already holds. */
+  stowPack(): boolean;
   writeSign(text: string): boolean;
   /** Sets down the picture painted on the open hanging (256 hex digits, row by row) and closes the easel; false if it asks for a paint that is not to hand. */
   paintHanging(picture: string): boolean;
@@ -4878,6 +4880,29 @@ class Game implements CraftlandsGame {
     } else return false;
     this.dirtySinceSave = true;
     this.emit("belt-swap", container, belt);
+    this.publishFrame();
+    return true;
+  }
+
+  stowPack(): boolean {
+    if (this.isDisposed || this.phase !== "playing") return false;
+    const chest = this.currentChest();
+    if (chest === null) return false;
+    const held = new Container(chest.slots.length);
+    chest.slots.forEach((slot, index) => { if (slot !== null) held.set(index, stack(slot.key, slot.count, slot.damage)); });
+    // Only kinds the chest held to begin with: what goes in does not open the door to more.
+    const kinds = new Set(chest.slots.filter((slot) => slot !== null).map((slot) => slot!.key));
+    let moved = 0;
+    for (const slot of MAIN) {
+      const from = this.inventory.get(slot);
+      if (from === null || !kinds.has(from.key)) continue;
+      const left = transferStack(this.inventory, slot, held);
+      moved += from.count - (left?.count ?? 0);
+    }
+    if (moved === 0) return false;
+    chest.slots = held.slots.map((slot) => (slot === null ? null : { key: slot.key, count: slot.count, damage: slot.damage }));
+    this.dirtySinceSave = true;
+    this.emit("stowed", "chest", moved);
     this.publishFrame();
     return true;
   }

@@ -1561,7 +1561,7 @@ test("Craftlands builder's parts: gates and hatches swing by hand and on a signa
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, tooltips name fuel, R tidies, and a right drag lays one in each slot it crosses", async ({ page }) => {
+test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, tooltips name fuel, R tidies, G stows, and a right drag lays one in each slot it crosses", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -1675,14 +1675,27 @@ test("Craftlands pack handling: number keys swap a slot to the belt, a double cl
   expect(kept.pack).toEqual(chest.pack);
   expect(kept.tidied.at(-1)).toBe("chest");
   expect([kept.first, kept.second, kept.fifth]).toEqual(["coal", "", ""]);
+  // Stow (G, or its button, shown only over a chest) puts away what the chest already keeps a kind of — here the rest of the coal in the pack proper — and nothing else.
+  await expect(page.locator("#btn-stow")).toBeVisible();
+  const loose = await page.evaluate(() => { const pack = game().snapshot().inventory; const count = (from: number, to: number, key: string) => pack.slice(from, to).reduce((sum, stack) => sum + (stack?.key === key ? stack.count : 0), 0); return { main: count(9, 36, "coal"), belt: count(0, 9, "coal"), others: pack.slice(9).filter((stack) => stack !== null && stack.key !== "coal").map((stack) => `${stack!.key}x${stack!.count}`) }; });
+  expect(loose.main).toBeGreaterThan(0);
+  await page.keyboard.press("KeyG");
+  const stowed = await page.evaluate(() => { game().advance(0.1); const pack = game().snapshot().inventory; const count = (from: number, to: number, key: string) => pack.slice(from, to).reduce((sum, stack) => sum + (stack?.key === key ? stack.count : 0), 0); return { main: count(9, 36, "coal"), belt: count(0, 9, "coal"), others: pack.slice(9).filter((stack) => stack !== null && stack.key !== "coal").map((stack) => `${stack!.key}x${stack!.count}`), moved: game().events().filter((event) => event.kind === "stowed").map((event) => event.value), again: game().stow() }; });
+  expect(stowed).toEqual({ main: 0, belt: loose.belt, others: loose.others, moved: [loose.main], again: false });
   await page.evaluate(() => { game().press("escape"); game().advance(0.2); game().command("/setblock 40 66 -170 air"); game().command("/gamemode creative"); game().advance(0.1); game().press("inventory"); game().advance(0.2); });
 
+  await expect(page.locator("#btn-stow")).toBeHidden();
   // A trail: with a stack in hand, a right press sets one down, and every slot crossed with the button held takes one too — once each.
   const coalAt = await page.evaluate(() => {
     game().press("inventory"); game().advance(0.1); game().command("/gamemode survival"); game().advance(0.1);
     game().give("stick", 12); game().advance(0.1); game().press("inventory"); game().advance(0.2);
+    // Something of another kind in the pack proper, for the trail to leave alone: the first thing on the belt that is not a stick.
+    const other = game().snapshot().inventory.findIndex((stack, slot) => slot < 9 && stack !== null && stack.key !== "stick");
+    // It goes next to an empty slot of its own row, so the trail from that slot to it crosses nothing else.
+    const beside = game().snapshot().inventory.findIndex((stack, slot, pack) => slot >= 9 && slot < 35 && (slot - 9) % 9 !== 8 && stack === null && pack[slot + 1] === null);
+    game().clickSlot("inventory", other, "left", false); game().clickSlot("inventory", beside + 1, "left", false); game().advance(0.05);
     game().clickSlot("inventory", game().snapshot().inventory.findIndex((stack) => stack?.key === "stick"), "left", false); game().advance(0.05);
-    return game().snapshot().inventory.findIndex((stack, slot) => slot >= 9 && stack?.key === "coal");
+    return game().snapshot().inventory.findIndex((stack, slot) => slot >= 9 && stack !== null && stack.key !== "stick");
   });
   const centre = async (container: string, index: number) => { const box = (await page.locator(`.panel .slot[data-container="${container}"][data-index="${index}"]`).first().boundingBox())!; return [box.x + box.width / 2, box.y + box.height / 2] as const; };
   const sweep = async (stops: readonly (readonly [string, number])[]) => {
@@ -1697,7 +1710,8 @@ test("Craftlands pack handling: number keys swap a slot to the belt, a double cl
   await sweep([["craft", cells[0]!], ["craft", cells[1]!], ["craft", cells[3]!], ["craft", cells[2]!], ["craft", cells[3]!], ["craft", cells[0]!]]);
   expect(await page.evaluate((cells) => ({ grid: cells.map((cell) => { const stack = game().snapshot().craftGrid[cell]; return stack === null || stack === undefined ? null : `${stack.key}x${stack.count}`; }), hand: game().snapshot().cursor?.count }), cells)).toEqual({ grid: ["stickx1", "stickx1", "stickx1", "stickx1"], hand: 8 });
   // It leaves alone a slot that holds something else, and stops with the button.
-  const empty = await page.evaluate(() => game().snapshot().inventory.findIndex((stack, slot) => slot >= 9 && stack === null));
+  const empty = coalAt - 1;
+  expect(await page.evaluate((slot) => game().snapshot().inventory[slot], empty)).toBeNull();
   const coalBefore = await page.evaluate((slot) => game().snapshot().inventory[slot]!.count, coalAt);
   await sweep([["inventory", empty], ["inventory", coalAt]]);
   const [overX, overY] = await centre("craft", cells[1]!);

@@ -50,6 +50,8 @@ export interface CraftlandsHandle {
   trade(index: number, all?: boolean): boolean;
   /** Puts the pack proper, or the open chest, in order. */
   tidy(container?: "inventory" | "chest"): boolean;
+  /** Puts away into the open chest what it already keeps a kind of. */
+  stow(): boolean;
   /** Hands the open peddler's hamlet what it asks for. */
   answerAsk(): boolean;
   command(text: string): void;
@@ -259,7 +261,7 @@ const removers: Array<() => void> = [];
 /** Blocks along each side of the wayfinder's chart. */
 const CHART_SIZE = 96;
 const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-const GAME_KEYS = new Set(["KeyJ", "KeyC", "KeyR", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
+const GAME_KEYS = new Set(["KeyJ", "KeyC", "KeyR", "KeyG", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
 let game: CraftlandsGame | null = null;
 let renderer: CraftlandsRenderer | null = null;
 let icons: IconPainter | null = null;
@@ -476,6 +478,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   let lastSelectedName = "";
   let nameTimer = 0;
   let builtScreen = "";
+  const stowButton = requireElement<HTMLElement>("#btn-stow");
   let panelSlots = new Map<string, HTMLElement>();
   let lastChat = "";
   let lastDebug = "";
@@ -575,7 +578,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
 
   const paintPanel = (snapshot: CraftlandsSnapshot): void => {
     const key = `${snapshot.screen}:${snapshot.mode}:${snapshot.barter?.name ?? ""}:${snapshot.chest?.length ?? 0}`;
-    if (key !== builtScreen) { builtScreen = key; buildPanel(snapshot); }
+    if (key !== builtScreen) { builtScreen = key; buildPanel(snapshot); stowButton.hidden = snapshot.screen !== "chest"; }
     if (snapshot.barter !== null) {
       panelTop.querySelectorAll<HTMLElement>(".offer[data-offer]").forEach((row, index) => row.classList.toggle("ready", (snapshot.barter?.offers[index]?.stock ?? 0) > 0));
       const ask = snapshot.barter.ask; const row = panelTop.querySelector<HTMLElement>(".offer.ask");
@@ -881,6 +884,7 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
     // R with a panel open puts in order whatever the pointer is over — the open chest, or else the pack.
     if (snapshot?.phase === "playing" && snapshot.screen !== "none") tidy(hoverSlot?.isConnected === true && hoverSlot.dataset["container"] === "chest" ? "chest" : "inventory");
   }
+  else if (event.code === "KeyG") { if (snapshot?.phase === "playing" && snapshot.screen === "chest") stow(); }
   else if (event.code.startsWith("Digit")) {
     // A number key over a slot in an open panel swaps that slot with the belt slot of that number.
     const over = snapshot?.phase === "playing" && snapshot.screen !== "none" && hoverSlot?.isConnected === true && hoverSlot.offsetParent !== null ? hoverSlot : null;
@@ -1063,6 +1067,14 @@ function tidy(container: "inventory" | "chest"): boolean {
   stepTestFrame();
   return moved;
 }
+/** Stows into the open chest, with a sound for it. */
+function stow(): boolean {
+  const moved = game?.stowPack() ?? false;
+  playSound(moved ? "pop" : "click", moved ? 0.5 : 0.25, moved ? 0.9 : 0.7);
+  stepTestFrame();
+  return moved;
+}
+listen(requireElement<HTMLElement>("#btn-stow"), "click", (() => { stow(); }) as EventListener);
 // The Tidy button does both at once: the open chest, if there is one, and the pack.
 listen(requireElement<HTMLElement>("#btn-tidy"), "click", (() => { const chest = game?.snapshot().screen === "chest" ? tidy("chest") : false; const pack = tidy("inventory"); void (chest || pack); }) as EventListener);
 
@@ -1852,6 +1864,7 @@ const handle: CraftlandsHandle = Object.freeze({
   paintHanging(cells: string) { const done = game?.paintHanging(cells) ?? false; stepTestFrame(); return done; },
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   tidy(container: "inventory" | "chest" = "inventory") { return game?.tidy(container) ?? false; },
+  stow() { return game?.stowPack() ?? false; },
   answerAsk() { return game?.answerAsk() ?? false; },
   command(text: string) { game?.command(text); },
   give(key: string, count: number, damage?: number) { game?.give(key, count, damage); },
