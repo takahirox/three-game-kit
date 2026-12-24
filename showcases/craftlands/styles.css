@@ -251,6 +251,9 @@ body.is-pad .lock-hint { display: none; }
 .journal li .slot { flex: none; width: 30px; height: 30px; background-size: 26px 26px; background-position: center; background-repeat: no-repeat; image-rendering: pixelated; pointer-events: none; }
 .journal li b { display: block; font-size: 14px; }
 .journal li span { display: block; font-size: 12px; line-height: 1.3; opacity: .78; }
+.journal li.day { align-items: flex-start; }
+.journal li.day .slot { display: grid; place-items: center; font-style: normal; font-size: 13px; font-weight: 800; color: var(--amber); background: #0b1518; border-radius: 8px; }
+.journal li.day span::before { content: "· "; opacity: .6; }
 .journal li.open { opacity: .55; }
 .journal li.open b::after { content: " · not yet"; font-weight: 400; font-size: 11px; opacity: .8; }
 .journal li.unmet { opacity: .4; }

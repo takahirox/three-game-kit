@@ -219,6 +219,9 @@ export interface HamletAsk {
   readonly days: number;
 }
 
+/** A line of the wayfarer's chronicle: something worth telling, and the day it happened. */
+export interface DayNote { readonly day: number; readonly text: string }
+
 export interface Place {
   readonly id: string;
   readonly kind: string;

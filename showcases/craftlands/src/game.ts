@@ -40,7 +40,7 @@ import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./s
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
 import {
   AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, bearingOf, formatClock, xpForLevel,
-  type Action, type CraftlandsEvent, type HamletAsk, type Place, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
+  type Action, type CraftlandsEvent, type DayNote, type HamletAsk, type Place, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
 } from "./shared/state.js";
 import { BIOME, BIOME_NAMES, CHUNK, GLOAM_Z, HEIGHT, SEA_LEVEL, realmAt, stampTree, treeKindFor, type Realm } from "./shared/terrain.js";
 import { SKYLINE_STRIDE, World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
@@ -128,6 +128,9 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "afield", title: "Far Afield", description: "Walk four hundred chunks of country", item: "*afield", icon: "chart" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
+/** The chronicle keeps this many lines, each this long at most. */
+const CHRONICLE_MOST = 240;
+const CHRONICLE_LINE = 80;
 /** How near a heading the wayfarer must come for it to count as reached. */
 const HEADING_REACH = 10;
 /** The order a tidied pack is laid out in: the order of the creative stores. */
@@ -194,6 +197,8 @@ export interface CraftlandsGame {
   nearestLandmark(kind?: StructureKind): Structure | null;
   /** Every landmark found and every one a note has told of: the wayfarer's own realm first, and nearest first within a realm. */
   places(): readonly Place[];
+  /** The chronicle: what is worth telling of the journey, day by day, oldest first. */
+  chronicle(): readonly DayNote[];
   blockAt(x: number, y: number, z: number): string;
   /** What the long view remembers of the four-block cell round a column in a changed chunk that has been let go: null where nothing is remembered. */
   skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string; beacon: number }> | null;
@@ -442,6 +447,7 @@ type SaveShape = Readonly<{
   readonly asks?: SaveValue;
   readonly charted?: SaveValue;
   readonly heading?: SaveValue;
+  readonly chronicle?: SaveValue;
   readonly met?: SaveValue;
   readonly timeTicks: number;
   readonly weather?: SaveValue;
@@ -611,6 +617,8 @@ class Game implements CraftlandsGame {
   /** Hamlets helped, by landmark cell: the span of days whose ask was last met, and how many have been met in all. */
   private readonly asks = new Map<string, { met: number; count: number }>();
   /** Chunks walked near, for the unrolled chart, and the chunk the wayfarer was last seen in. */
+  /** What is worth telling of the journey, oldest first: see `tell`. */
+  private days: DayNote[] = [];
   /** The place the wayfarer is making for, by `Place` id. */
   private heading: string | null = null;
   private readonly walked = new Set<string>();
@@ -789,6 +797,7 @@ class Game implements CraftlandsGame {
       asks: [...this.asks].map(([key, value]) => [key, value.met, value.count]),
       charted: packCharted(this.walked),
       heading: this.heading,
+      chronicle: this.days.map((note) => [note.day, note.text]),
       met: [...this.met],
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
@@ -945,6 +954,7 @@ class Game implements CraftlandsGame {
     this.walked.clear(); this.walkedFrom = "";
     unpackCharted(data.charted, this.walked);
     this.heading = typeof data.heading === "string" && data.heading.length < 64 ? data.heading : null;
+    this.days = (Array.isArray(data.chronicle) ? data.chronicle : []).flatMap((entry) => Array.isArray(entry) && typeof entry[0] === "number" && Number.isSafeInteger(entry[0]) && entry[0] >= 1 && typeof entry[1] === "string" && entry[1].length > 0 && entry[1].length <= CHRONICLE_LINE ? [Object.freeze({ day: entry[0], text: entry[1] })] : []).slice(-CHRONICLE_MOST);
     this.asks.clear();
     if (Array.isArray(data.asks)) for (const entry of data.asks) if (Array.isArray(entry) && typeof entry[0] === "string" && Number.isSafeInteger(entry[1]) && Number.isSafeInteger(entry[2]) && (entry[2] as number) > 0) this.asks.set(entry[0], { met: entry[1] as number, count: entry[2] as number });
     this.met.clear();
@@ -1029,6 +1039,7 @@ class Game implements CraftlandsGame {
     this.asks.clear();
     this.walked.clear(); this.walkedFrom = "";
     this.heading = null;
+    this.days = [];
     this.met.clear();
     this.metList = Object.freeze([]);
     this.lastFall = null;
@@ -1100,6 +1111,7 @@ class Game implements CraftlandsGame {
     this.renderer?.emitDebris(this.player.position, 0xff5b68, 40, this.tick);
     this.epitaph = this.epitaphFor(this.lastHarm);
     this.fellAt = `${Math.floor(this.player.position.x)}, ${Math.floor(this.player.position.y)}, ${Math.floor(this.player.position.z)}`;
+    this.tell(this.epitaph);
     this.transition("dead", cause);
     this.emit("player-died", cause, this.stats.deaths);
   }
@@ -1280,7 +1292,7 @@ class Game implements CraftlandsGame {
     this.explosions = [];
     for (const text of this.pendingCommands.splice(0)) this.runCommand(text);
     if (this.phase === "title") {
-      if (this.pressed.has("start")) { this.newWorld(); this.beginPlay("new-world"); }
+      if (this.pressed.has("start")) { this.newWorld(); this.beginPlay("new-world"); this.tell("Set out"); }
       else if (this.pressed.has("continue") && this.hasSave) this.beginPlay("continue");
     } else if (this.phase === "dead") {
       if (this.pressed.has("respawn")) this.respawn();
@@ -2684,6 +2696,7 @@ class Game implements CraftlandsGame {
       this.renderer?.emitDebris(vec3(mob.position.x, mob.position.y + 1.1, mob.position.z), 0xffc24a, 16, tick);
       this.pendingObtained.add("*befriended");
       this.chat("The snuffler has taken to you");
+      this.tell("A snuffler took to you");
       this.emit("mob-befriended", mob.kind, mob.id);
     }
     // A driftling pays for a starbloom with a skein of its silk.
@@ -3820,6 +3833,7 @@ class Game implements CraftlandsGame {
           this.renderer?.emitDebris(vec3(star.x + 0.5, star.y + 0.9, star.z + 0.5), 0xfff3c0, 48, tick);
           this.pendingObtained.add("*daybreak");
           this.chat("Morning comes to the Gloam");
+          this.tell("Brought the Gloam its morning");
           this.emit("daybreak", `${star.x},${star.y},${star.z}`);
         } else {
           if (tick % 8 === 0) this.renderer?.emitDebris(vec3(star.x + 0.5, star.y + 1, star.z + 0.5), tick % 16 === 0 ? 0xffd66a : 0xfff3c0, 2, tick);
@@ -4055,6 +4069,7 @@ class Game implements CraftlandsGame {
       if (!done) continue;
       this.unlocked.add(milestone.id);
       this.toastQueue.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.icon ?? milestone.item, label: "Milestone" }));
+      this.tell(`Reached ${milestone.title}`);
       this.emit("milestone", milestone.id);
     }
     if (scan) { this.stepDiscovery(); this.stepCharted(); }
@@ -4151,6 +4166,7 @@ class Game implements CraftlandsGame {
     const bearing = bearingOf(best.x + 0.5 - position.x, best.z + 0.5 - position.z);
     const paces = Math.max(10, Math.round(bestDistance / 10) * 10);
     this.chat(`The note tells of ${LANDMARK_RUMOUR[best.kind]}, some ${paces} paces to the ${bearing}`);
+    this.tell(`Read a note that told of ${LANDMARK_RUMOUR[best.kind]}`);
     this.emit("note-read", best.kind, paces);
   }
 
@@ -4170,6 +4186,18 @@ class Game implements CraftlandsGame {
   }
 
   charted(): ReadonlySet<string> { return this.walked; }
+
+  chronicle(): readonly DayNote[] { return this.days; }
+
+  /** Sets a line down in the chronicle under today; a thing already told today is not told twice, and the oldest lines give way. */
+  private tell(text: string): void {
+    const day = this.day();
+    const line = text.length > CHRONICLE_LINE ? `${text.slice(0, CHRONICLE_LINE - 1)}…` : text;
+    if (this.days.some((note) => note.day === day && note.text === line)) return;
+    this.days.push(Object.freeze({ day, text: line }));
+    if (this.days.length > CHRONICLE_MOST) this.days.splice(0, this.days.length - CHRONICLE_MOST);
+    this.dirtySinceSave = true;
+  }
 
   /** The place the heading names, as it stands now: a place told of keeps the heading once it is found. */
   private headingPlace(): Place | null {
@@ -4224,6 +4252,7 @@ class Game implements CraftlandsGame {
       }
       this.pendingObtained.add("*hamlet");
     }
+    this.tell(`Came upon ${structure.name}`);
     this.emit("discovered", structure.kind);
   }
 
@@ -4595,6 +4624,7 @@ class Game implements CraftlandsGame {
     for (const mob of this.mobs) if (mob.friend && !mob.staying && mob.deadTicks === 0 && Math.hypot(mob.position.x - at.x, mob.position.z - at.z) < 16) { mob.position = vec3(pool.x + sx + 0.5, pool.y + 1, pool.z + sz + 0.5); mob.velocity = vec3(0, 0, 0); mob.fallStart = mob.position.y; mob.scent = null; }
     this.pendingObtained.add("*crossed");
     this.chat(to === "gloam" ? "Still water closes over you, and opens on the Gloam" : "The water lets you up into the waking world");
+    this.tell(to === "gloam" ? "Crossed into the Gloam" : "Came back to the waking world");
     this.emit("crossed", to);
   }
 
@@ -4873,6 +4903,7 @@ class Game implements CraftlandsGame {
     this.pendingObtained.add("*ask");
     this.chat(`${hamlet.name} thanks you for the ${(itemByKey(asked.want.key)?.name ?? asked.want.key).toLowerCase()}`);
     this.dirtySinceSave = true;
+    this.tell(`Did ${hamlet.name} a good turn`);
     this.emit("ask-met", key, count);
     return true;
   }

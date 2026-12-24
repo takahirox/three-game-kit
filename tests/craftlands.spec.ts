@@ -5859,6 +5859,8 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
+  // The chronicle opens with the setting out.
+  expect(await page.evaluate(() => { game().advance(0.1); return game().inspectChronicle(); })).toEqual([{ day: 1, text: "Set out" }]);
 
   // Nothing is met until it is near: a creature a dozen blocks off is noted, once, by its kind.
   const met = await page.evaluate(() => {
@@ -5878,6 +5880,12 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   const journal = page.locator("#journal");
   await expect(journal).toBeVisible();
   await expect(page.locator("#journal-creature-count")).toHaveText("2 of 15");
+  // The days: what was worth telling is set down under its day.
+  expect(await page.evaluate(() => game().inspectChronicle())).toEqual([{ day: 1, text: "Set out" }, { day: 1, text: "Reached First Timber" }]);
+  await expect(page.locator("#journal-days li.day")).toHaveCount(1);
+  await expect(page.locator("#journal-days li.day b")).toHaveText("Day 1 · today");
+  await expect(page.locator("#journal-days li.day span")).toHaveText(["Set out", "Reached First Timber"]);
+  await expect(page.locator("#journal-day-count")).toHaveText("1 told");
   await expect(page.locator("#journal-milestone-count")).toHaveText(/^1 of \d+$/);
   await expect(page.locator("#journal-creatures li")).toHaveCount(15);
   await expect(page.locator("#journal-creatures li.unmet")).toHaveCount(13);
@@ -5916,13 +5924,30 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
   await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
 
-  // What has been met is kept with the world.
+  // A later day's doings stand above the earlier, each line once however often it happens in a day.
+  const told = await page.evaluate(() => {
+    game().press("continue"); game().advance(0.1);
+    game().command("/time add 24000"); game().advance(0.2);
+    game().give("crafting_table", 1); game().advance(1.2);
+    game().command("/kill"); game().advance(0.3); game().press("respawn"); game().advance(0.3);
+    game().command("/kill"); game().advance(0.3); game().press("respawn"); game().advance(0.3);
+    return game().inspectChronicle();
+  });
+  expect(told).toEqual([{ day: 1, text: "Set out" }, { day: 1, text: "Reached First Timber" }, { day: 2, text: "Reached A Place to Work" }, { day: 2, text: "By your own word" }]);
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal-days li.day b")).toHaveText(["Day 2 · today", "Day 1"]);
+  await expect(page.locator("#journal-days li.day").first().locator("span")).toHaveText(["Reached A Place to Work", "By your own word"]);
+  await expect(page.locator("#journal-day-count")).toHaveText("2 told");
+  await page.keyboard.press("Escape");
+
+  // What has been met and told is kept with the world.
   await page.evaluate(() => { game().press("continue"); game().advance(0.2); game().press("save"); game().advance(0.2); });
   await expect.poll(() => page.evaluate(() => { game().advance(0.1); return game().inspectSave().lastSave; })).toBe("saved");
   await page.evaluate(() => { game().press("escape"); game().advance(0.1); game().press("quit"); game().advance(0.2); });
   await page.click('.title [data-hud-action="continue"]');
   await expect.poll(() => page.evaluate(() => { game().advance(0.1); return game().snapshot().phase; })).toBe("playing");
   expect(await page.evaluate(() => [...game().snapshot().met].sort())).toEqual(["mossback", "thornback"]);
+  expect(await page.evaluate(() => game().inspectChronicle())).toEqual(told);
   expect(pageErrors).toEqual([]);
 });
 
