@@ -7258,6 +7258,36 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
   expect(bound).toMatchObject({ unbound: false, set: true, again: false, unknown: false, ringed: 1 });
   expect(bound.mark).toMatchObject({ id: place.id, name: place.name, heading: true });
   expect(bound.caption).toMatch(new RegExp(`^Making for ${place.name} · (79\\d|80\\d) m$`));
+  // What is built stands on the sheet too: a block of bricks high over the next chunk shows in its cell, goes when it is broken, and is still there once the country is let go.
+  const site = await page.evaluate(() => { const at = game().snapshot().player.position; return { x: Math.floor(at.x / 16) * 16 + 16, z: Math.floor(at.z / 16) * 16 }; });
+  const bricks = (key: string) => page.evaluate(({ site, key }) => { for (let dz = 0; dz < 4; dz += 1) for (let dx = 0; dx < 4; dx += 1) for (const y of [118, 119]) game().command(`/setblock ${site.x + dx} ${y} ${site.z + dz} ${key}`); game().advance(0.1); return game().blockAt(site.x + 1, 119, site.z + 1); }, { site, key });
+  const cell = async () => {
+    await page.keyboard.press("KeyM");
+    const tone = await page.evaluate((site) => {
+      document.querySelector<HTMLButtonElement>("#atlas-in")!.click(); document.querySelector<HTMLButtonElement>("#atlas-in")!.click();
+      const chart = game().inspectChart();
+      const px = Math.floor((site.x + 1 - Math.floor(chart.centre[0]! - 160 * chart.scale)) / chart.scale); const py = Math.floor((site.z + 1 - Math.floor(chart.centre[1]! - 120 * chart.scale)) / chart.scale);
+      return { scale: chart.scale, rgb: [...document.querySelector<HTMLCanvasElement>("#atlas-canvas")!.getContext("2d")!.getImageData(px, py, 1, 1).data].slice(0, 3) };
+    }, site);
+    await page.keyboard.press("KeyM");
+    // (M from play opens the sheet over the pause menu, and closing it leaves the menu up.)
+    expect(await page.evaluate(() => { const was = game().snapshot().phase; game().press("continue"); game().advance(0.05); return [was, game().snapshot().phase]; })).toEqual(["paused", "playing"]);
+    expect(tone.scale).toBe(2);
+    return tone.rgb as number[];
+  };
+  const bare = await cell();
+  expect(await bricks("bricks")).toBe("bricks");
+  const built = await cell();
+  expect(built).not.toEqual(bare);
+  // The brick's own colour (0x976654), lighter or darker as the slope has it.
+  expect(Math.abs(built[0]! / built[1]! - 0x97 / 0x66)).toBeLessThan(0.06);
+  expect(Math.abs(built[1]! / built[2]! - 0x66 / 0x54)).toBeLessThan(0.06);
+  expect(await bricks("air")).toBe("air");
+  expect(await cell()).toEqual(bare);
+  expect(await bricks("bricks")).toBe("bricks");
+  const kept = await page.evaluate((site) => { const at = game().snapshot().player.position; game().command(`/tp ${at.x + 220} 110 ${at.z}`); for (let i = 0; i < 5; i += 1) game().advance(1); return game().skylineAt(site.x + 1, site.z + 1); }, site);
+  expect(kept).toMatchObject({ top: 119, topKey: "bricks" });
+  expect(await cell()).toEqual(built);
   await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
 
   // What has been walked is kept with the world.

@@ -103,6 +103,8 @@ export class World {
   private readonly journal = new Map<string, Map<number, number>>();
   /** What a changed chunk looked like from afar when it was last let go: see `skylineOf`. */
   private readonly skylines = new Map<string, Uint8Array>();
+  /** How many times each chunk has been changed this sitting: see `skylineStamp`. */
+  private readonly revisions = new Map<string, number>();
   /** Changed chunks whose skyline has not been taken yet, because the changes came out of a save. */
   private readonly staleSkylines = new Map<string, readonly [number, number]>();
   readonly blockEntities = new Map<string, BlockEntityState>();
@@ -194,6 +196,20 @@ export class World {
 
   /** The skyline a changed chunk left behind, if it has been taken: sixteen cells of [ground height, ground id, top height, top id, beacon height]. */
   skyline(cx: number, cz: number): Uint8Array | undefined { return this.skylines.get(chunkKey(cx, cz)); }
+
+  /** A changed chunk's skyline as it stands this moment: taken afresh from a loaded chunk, otherwise the one it left behind. */
+  skylineNow(cx: number, cz: number): Uint8Array | undefined {
+    const key = chunkKey(cx, cz);
+    if ((this.journal.get(key)?.size ?? 0) === 0) return undefined;
+    const chunk = this.chunks.get(key);
+    return chunk !== undefined ? skylineOf(chunk) : this.skylines.get(key);
+  }
+
+  /** A number that differs whenever a chunk's skyline may: 0 for a chunk never changed. For those who keep a drawing of it. */
+  skylineStamp(key: string): number {
+    if (!this.journal.has(key)) return 0;
+    return 1 + (this.revisions.get(key) ?? 0) * 4 + (this.chunks.has(key) ? 2 : 0) + (this.skylines.has(key) ? 1 : 0);
+  }
 
   /**
    * Takes the skyline of one changed, unloaded chunk within `radius` chunks that has none yet, by generating it to one
@@ -367,6 +383,7 @@ export class World {
     let edits = this.journal.get(key);
     if (edits === undefined) { edits = new Map(); this.journal.set(key, edits); }
     edits.set(index, id);
+    this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
     const column = (z & 15) * CHUNK + (x & 15);
     if (id !== AIR && y > (chunk.heights[column] ?? -1)) chunk.heights[column] = y;
     else if (id === AIR && y === chunk.heights[column]) { let top = y - 1; while (top >= 0 && chunk.blocks[chunkIndex(x & 15, top, z & 15)] === AIR) top -= 1; chunk.heights[column] = top; }
