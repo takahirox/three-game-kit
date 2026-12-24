@@ -69,7 +69,8 @@
             <b>Controls</b>
             W A S D move · Mouse look · Space jump · Shift sneak · Ctrl / double-tap W sprint<br />
             Left click dig / strike · Right click place / use / eat · Q drop · E pack · 1–9 / wheel belt<br />
-            Esc menu · T chat &amp; /commands · F3 readout · F5 camera · F1 hide HUD · F save<br />
+            Esc menu · T chat &amp; /commands · J journal · C squint · F3 readout · F5 camera · F1 hide HUD · F save<br />
+            Hold right click to draw a thornbow or raise a buckler.<br />
             Creative: double-tap Space to fly, Space up / Shift down.<br />
             <b>Gamepad</b>
             Left stick move (click to sprint) · Right stick look · A jump · B sneak · X drop · Y pack<br />
@@ -90,7 +91,8 @@
 
         <section class="screen dead" data-hud-screen="dead" hidden>
           <h2>The wilds claimed you</h2>
-          <p>Journey score <b data-hud-bind="extra:score">0</b></p>
+          <p class="epitaph" data-hud-bind="extra:epitaph"></p>
+          <p>Journey score <b data-hud-bind="extra:score">0</b> · your pack lies at <b data-hud-bind="extra:fellAt"></b></p>
           <div class="menu">
             <button type="button" class="btn primary" data-hud-action="respawn">Wake at Camp</button>
             <button type="button" class="btn" data-hud-action="quit">Leave World</button>

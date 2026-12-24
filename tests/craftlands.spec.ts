@@ -291,6 +291,9 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   await page.evaluate(() => { game().command("/kill"); game().advance(0.2); });
   expect((await page.evaluate(() => game().snapshot())).phase).toBe("dead");
   await expect(page.locator('[data-hud-screen="dead"]')).toBeVisible();
+  // The screen says what did it, and where the pack was left.
+  await expect(page.locator(".dead .epitaph")).toHaveText("By your own word");
+  await expect(page.locator('[data-hud-bind="extra:fellAt"]')).toHaveText(/^-?\d+, \d+, -?\d+$/);
   await page.screenshot({ path: testInfo.outputPath("craftlands-dead.png") });
   await page.click('[data-hud-action="respawn"]');
   await page.evaluate(() => game().advance(0.5));
@@ -5693,7 +5696,7 @@ test("Craftlands long memory: what was built stands in the long view once its ch
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands air and water: cloud shadows come and go with the option, the weather and the realm; skeins of birds keep to fair days; cookfires and furnaces smoke; leaves let go; wet faces are marked for caustics; water splashes and the ground is kicked up", async ({ page }) => {
+test("Craftlands air and water: cloud shadows come and go with the option, the weather and the realm; skeins of birds keep to fair days and lampmoths to dry nights; cookfires and furnaces smoke; leaves let go; wet faces are marked for caustics; water splashes and the ground is kicked up", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -5739,6 +5742,7 @@ test("Craftlands air and water: cloud shadows come and go with the option, the w
   expect((await skeins()).strength).toBe(0);
   await page.evaluate(() => { game().loadScenario("basin"); game().advance(0.3); });
   expect(await shade()).toBe(1);
+
   await page.evaluate(() => game().setOption("clouds", 0));
   expect(await shade()).toBe(0);
 
@@ -5814,6 +5818,24 @@ test("Craftlands air and water: cloud shadows come and go with the option, the w
   await page.evaluate(() => { game().command("/tp 40.5 66 -167.5"); game().advance(0.5); });
   const dryLand = await breathe(4);
   expect(dryLand).toEqual({ breaths: 0, under: false });
+  await page.evaluate(() => { game().command("/gamemode creative"); game().command("/tp 40.5 66 -167.5"); game().advance(0.5); });
+  // Lampmoths keep the night watch: three to each torch or lantern with air over it, gone by day and in the rain.
+  const moths = () => page.evaluate(() => { game().advance(0.1); return new Promise<{ lamps: number; count: number; strength: number }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(game().inspectRenderer()!.moths)))); });
+  const unlit = (await moths()).lamps;
+  await page.evaluate(() => { game().command("/setblock 38 66 -170 torch"); game().command("/setblock 42 66 -170 lantern"); game().command("/setblock 44 66 -170 lantern"); game().command("/setblock 44 67 -170 stone"); game().command("/time set midnight"); game().advance(0.2); });
+  const dark = await moths();
+  expect(dark.lamps).toBe(unlit + 2);
+  expect(dark.count).toBe(dark.lamps * 3);
+  expect(dark.strength).toBe(1);
+  await page.evaluate(() => game().command("/weather rain"));
+  for (let i = 0; i < 12; i += 1) await page.evaluate(() => game().advance(1));
+  expect((await moths()).strength).toBe(0);
+  await page.evaluate(() => { game().command("/weather clear"); game().command("/time set noon"); });
+  for (let i = 0; i < 12; i += 1) await page.evaluate(() => game().advance(1));
+  await page.evaluate(() => game().command("/time set noon"));
+  expect((await moths()).strength).toBe(0);
+  await page.evaluate(() => { for (const x of [38, 42, 44]) game().command(`/setblock ${x} 66 -170 air`); game().command("/setblock 44 67 -170 air"); game().advance(0.2); });
+  expect((await moths()).lamps).toBe(unlit);
   expect(pageErrors).toEqual([]);
 });
 
@@ -5973,6 +5995,23 @@ test("Craftlands buckler: boards round an iron boss; held up it slows its holder
   expect(met.back.hurt).toBe(1);
   expect(met.back.health).toBeLessThan(met.before);
   expect(met.down).toBe(false);
+
+  // Left to it, the gloomkin finishes the work, and is named for it; a long drop is named too.
+  const ends = await page.evaluate(() => {
+    // By night, so that the sun does not see it off first.
+    game().command("/time set midnight"); game().setLook(0, 0); game().advance(0.1); game().command("/spawn gloomkin");
+    for (let step = 0; step < 600 && game().snapshot().phase === "playing"; step += 1) game().advance(0.1);
+    const slain = { phase: game().snapshot().phase, epitaph: game().snapshot().epitaph };
+    game().press("respawn"); game().advance(0.3);
+    const risen = game().snapshot().epitaph;
+    game().command("/peace on"); game().command("/tp 40.5 110 -167.5"); for (let step = 0; step < 60 && game().snapshot().phase === "playing"; step += 1) game().advance(0.1);
+    return { slain, risen, fallen: { phase: game().snapshot().phase, epitaph: game().snapshot().epitaph } };
+  });
+  expect(ends.slain.phase).toBe("dead");
+  // The gloomkin, or whatever else the dark sent along with it.
+  expect(ends.slain.epitaph).toMatch(/^A gloomkin got the better of you$|thornback|blast/);
+  expect(ends.risen).toBe("");
+  expect(ends.fallen).toEqual({ phase: "dead", epitaph: "The ground came up too fast" });
   expect(pageErrors).toEqual([]);
 });
 

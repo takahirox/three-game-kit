@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { createParticleEmitter, type ParticleEmitter } from "@three-game-kit/client/particles";
 import { createSkeins, type Skeins } from "./skeins.js";
 import { createHummers, type Hummers, type SkepHome } from "./hummers.js";
+import { createMoths, type Lamp, type Moths } from "./moths.js";
 import type { RenderingFeatureAdapter } from "@three-game-kit/client/rendering";
 import { SKEP, SKEP_FULL, AIR, GRASS, SNOW_LAYER, TILE, blockById, blockByKey, type BlockDefinition } from "../shared/blocks.js";
 import { armorOf, itemByKey } from "../shared/items.js";
@@ -72,6 +73,8 @@ export interface CraftlandsRendererInspection {
   readonly smoking: number;
   /** Glowing sparks let go since the renderer was made (skyflare trails and bursts). */
   readonly sparks: number;
+  /** Lampmoths: torches and lanterns in the drawn set, the moths round them, and how plainly they show (0 by day, in rain, in the Gloam). */
+  readonly moths: Readonly<{ readonly lamps: number; readonly count: number; readonly strength: number }>;
   /** The hummers about the skeps near the eye: skeps in the drawn set, hummers round them, how plainly they show (0 when indoors), and the nearest skep. */
   readonly hummers: Readonly<{ readonly skeps: number; readonly count: number; readonly strength: number; readonly nearest: Vec3 | null }>;
   /** Breaths the wayfarer has let go under water since the renderer was made (each a few bubbles, outside test mode). */
@@ -239,7 +242,7 @@ function puffTexture(): THREE.DataTexture {
   texture.needsUpdate = true;
   return texture;
 }
-interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly fires: readonly Fire[]; readonly skeps: readonly SkepHome[]; readonly wet: number; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
+interface ChunkEntry { readonly cx: number; readonly cz: number; readonly opaque: THREE.Mesh; readonly cutout: THREE.Mesh; readonly water: THREE.Mesh; readonly torches: readonly Vec3[]; readonly fires: readonly Fire[]; readonly skeps: readonly SkepHome[]; readonly lamps: readonly Lamp[]; readonly wet: number; readonly halos: THREE.Mesh | null; readonly haloCount: number; }
 
 /** A small light's glow: how high in its cell it sits, how wide the glow reaches (blocks), its colour, how strong, and how much it wavers. */
 interface HaloSpec { readonly lift: number; readonly reach: number; readonly tint: readonly [number, number, number]; readonly power: number; readonly flicker: number; }
@@ -313,6 +316,7 @@ class Renderer implements CraftlandsRenderer {
   private skeins: Skeins | null = null;
   private hummers: Hummers | null = null;
   private hummersDirty = true;
+  private moths: Moths | null = null;
   private hummersAt = { x: Number.NaN, z: Number.NaN };
   private nearestSkep: Vec3 | null = null;
   private smoking = 0;
@@ -883,6 +887,8 @@ class Renderer implements CraftlandsRenderer {
     this.skeins = createSkeins(this.scene, this.lightUniforms.time, world.seed);
     this.hummers?.dispose();
     this.hummers = createHummers(this.scene, this.lightUniforms.time);
+    this.moths?.dispose();
+    this.moths = createMoths(this.scene, this.lightUniforms.time);
     this.hummersDirty = true;
     this.unsubscribe = world.subscribeChunks((cx, cz, kind) => {
       const key = chunkKey(cx, cz);
@@ -1007,7 +1013,7 @@ class Renderer implements CraftlandsRenderer {
 
   private dropChunk(entry: ChunkEntry): void {
     this.coverDirty = true;
-    if (entry.skeps.length > 0) this.hummersDirty = true;
+    if (entry.skeps.length > 0 || entry.lamps.length > 0) this.hummersDirty = true;
     this.scene.remove(entry.opaque, entry.cutout, entry.water);
     if (entry.halos !== null) { this.scene.remove(entry.halos); entry.halos.geometry.dispose(); }
     entry.opaque.geometry.dispose();
@@ -1049,6 +1055,8 @@ class Renderer implements CraftlandsRenderer {
     const torches: Vec3[] = [];
     const fires: Fire[] = [];
     const skeps: SkepHome[] = [];
+    const lamps: Lamp[] = [];
+    const lanternId = blockByKey("lantern")!.id;
     const torchId = blockByKey("torch")!.id;
     const cookfireId = blockByKey("cookfire")!.id;
     const furnaceId = blockByKey("furnace_lit")!.id;
@@ -1065,6 +1073,8 @@ class Renderer implements CraftlandsRenderer {
       if (id === furnaceId) { const fx = cx * CHUNK + lx; const fz = cz * CHUNK + lz; if (this.world.get(fx, y + 1, fz) === 0) fires.push({ x: fx + 0.5, y: y + 1.05, z: fz + 0.5, open: this.world.skyLight(fx, y + 1, fz) >= 15 }); }
       if (spec === undefined) continue;
       if (id === torchId) torches.push({ x: cx * CHUNK + lx + 0.5, y: y + 0.85, z: cz * CHUNK + lz + 0.5 });
+      // Lampmoths come to a flame they can get at: a torch or a lantern with open air over it.
+      if ((id === torchId || id === lanternId) && this.world.get(cx * CHUNK + lx, y + 1, cz * CHUNK + lz) === 0) lamps.push({ x: cx * CHUNK + lx + 0.5, y: y + (id === torchId ? 0.95 : 0.75), z: cz * CHUNK + lz + 0.5 });
       // A light walled in on every side shows nothing: no card for it.
       const wx = cx * CHUNK + lx; const wz = cz * CHUNK + lz;
       if (id === cookfireId) fires.push({ x: wx + 0.5, y: y + 0.55, z: wz + 0.5, open: this.world.skyLight(wx, y + 1, wz) >= 15 });
@@ -1102,8 +1112,8 @@ class Renderer implements CraftlandsRenderer {
       halos.renderOrder = 11;
       this.scene.add(halos);
     }
-    if (skeps.length > 0) this.hummersDirty = true;
-    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, fires, skeps, halos, haloCount, wet });
+    if (skeps.length > 0 || lamps.length > 0) this.hummersDirty = true;
+    this.chunks.set(key, { cx, cz, opaque, cutout, water, torches, fires, skeps, lamps, halos, haloCount, wet });
     this.coverDirty = true;
     this.chunkRebuilds += 1;
   }
@@ -1945,11 +1955,20 @@ class Renderer implements CraftlandsRenderer {
         if (this.hummersDirty || Math.abs(eye.x - this.hummersAt.x) > 6 || Math.abs(eye.z - this.hummersAt.z) > 6) {
           this.hummersDirty = false; this.hummersAt = { x: eye.x, z: eye.z };
           const homes: SkepHome[] = [];
-          for (const entry of this.chunks.values()) for (const skep of entry.skeps) if (Math.abs(skep.x - eye.x) < HUMMER_REACH && Math.abs(skep.z - eye.z) < HUMMER_REACH) homes.push(skep);
-          homes.sort((a, b) => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z));
+          const lamps: Lamp[] = [];
+          for (const entry of this.chunks.values()) {
+            for (const skep of entry.skeps) if (Math.abs(skep.x - eye.x) < HUMMER_REACH && Math.abs(skep.z - eye.z) < HUMMER_REACH) homes.push(skep);
+            for (const lamp of entry.lamps) if (Math.abs(lamp.x - eye.x) < HUMMER_REACH && Math.abs(lamp.z - eye.z) < HUMMER_REACH) lamps.push(lamp);
+          }
+          const near = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z);
+          homes.sort(near);
+          lamps.sort(near);
+          this.moths?.set(lamps);
           this.hummers.set(homes);
           this.nearestSkep = homes.length > 0 ? { x: homes[0]!.x, y: homes[0]!.y, z: homes[0]!.z } : null;
         }
+        // Lampmoths keep the other watch: out in the dark while it is dry, gone by day. The Gloam has motes of its own.
+        this.moths?.update(gloam || underwater ? 0 : (1 - smoothstep(0.15, 0.5, day)) * (1 - smoothstep(0.1, 0.5, snapshot.weather.rain)), this.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360)));
         this.hummers.update(snapshot.hummersOut && !underwater ? 1 : 0, this.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360)), Math.min(1, 0.35 + 0.75 * day));
       }
       this.motes.visible = (gloam || this.fireflies > 0.02) && !underwater;
@@ -2164,6 +2183,7 @@ class Renderer implements CraftlandsRenderer {
       smoking: this.smoking,
       sparks: this.sparksEmitted,
       breaths: this.breaths,
+      moths: Object.freeze({ lamps: this.moths?.lamps ?? 0, count: this.moths?.count ?? 0, strength: this.moths?.strength ?? 0 }),
       hummers: Object.freeze({ skeps: this.hummers?.skeps ?? 0, count: this.hummers?.count ?? 0, strength: this.hummers?.strength ?? 0, nearest: this.nearestSkep }),
       burstGlow: this.burstGlow,
       skeins: Object.freeze({ flocks: this.skeins?.flocks ?? 0, birds: this.skeins?.birds ?? 0, strength: this.skeins?.strength ?? 0 }),
@@ -2207,6 +2227,8 @@ class Renderer implements CraftlandsRenderer {
     this.skeins = null;
     this.hummers?.dispose();
     this.hummers = null;
+    this.moths?.dispose();
+    this.moths = null;
     this.coverTexture.dispose();
     this.puff.dispose();
     this.speck.dispose();

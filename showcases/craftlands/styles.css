@@ -207,6 +207,8 @@ body.is-pad .lock-hint { display: none; }
 .dead { background: radial-gradient(circle, #2a1a2ecc, #0b1518f2); }
 .dead p { margin: 0 0 14px; font-size: 15px; color: var(--muted); }
 .dead p b { color: var(--amber); }
+.dead p.epitaph { margin: -4px 0 12px; font-size: 19px; color: var(--cream); font-style: italic; }
+.dead p.epitaph:empty { display: none; }
 
 .title { overflow: hidden; }
 .title-veil { position: absolute; inset: 0; background: linear-gradient(#0b151800, #0b151855 60%, #0b1518b0); }

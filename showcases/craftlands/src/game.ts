@@ -261,6 +261,21 @@ const GLOAM_DAYLIGHT = 0.5;
 const LEAF_REACH = 5;
 /** What shears lift whole instead of shredding: leaves and the small plants that otherwise leave nothing behind. */
 const SHEARABLE: ReadonlySet<number> = new Set([...FOLIAGE, ...["short_grass", "dead_bush"].map((key) => blockByKey(key)?.id ?? -1).filter((id) => id >= 0)]);
+/** What is said over a wayfarer by the harm that ended them (creatures are named where they are met). */
+const EPITAPHS: Readonly<Record<string, string>> = Object.freeze({
+  fall: "The ground came up too fast",
+  drowning: "The water kept you",
+  starvation: "An empty belly, too long",
+  lava: "The molten rock took you",
+  fire: "The fire had you",
+  lightning: "The storm singled you out",
+  void: "You fell out of the world",
+  quill: "A thornback's quill found you",
+  boulder: "A hurled boulder found you",
+  explosion: "Too near the blast",
+  sting: "The hummers had the last word",
+  command: "By your own word",
+});
 /** The flowers hummers work. */
 const FLOWERS: ReadonlySet<number> = new Set([blockByKey("dandelion")!.id, blockByKey("poppy")!.id, blockByKey("starbloom")!.id]);
 /** The chance a sampled skep fills, for each flower in reach up to the most that count; how light it must be for hummers to fly; what a sting costs. */
@@ -455,6 +470,10 @@ class Game implements CraftlandsGame {
   private readonly armor = new Container(4);
   /** Set when a blow armour can meet is requested, so the pieces wear only if it lands. */
   private armorStruck = false;
+  /** What last did the wayfarer harm, and — while they lie fallen — what is said of it and where it happened. */
+  private lastHarm = "";
+  private epitaph = "";
+  private fellAt = "";
   private cursor: SlotValue = null;
   private readonly craft = new Container(9);
   private craftSize = 2;
@@ -986,11 +1005,24 @@ class Game implements CraftlandsGame {
       this.player.level = 0;
     }
     this.renderer?.emitDebris(this.player.position, 0xff5b68, 40, this.tick);
+    this.epitaph = this.epitaphFor(this.lastHarm);
+    this.fellAt = `${Math.floor(this.player.position.x)}, ${Math.floor(this.player.position.y)}, ${Math.floor(this.player.position.z)}`;
     this.transition("dead", cause);
     this.emit("player-died", cause, this.stats.deaths);
   }
 
+  /** What is said over a fallen wayfarer, by what it was that did for them. */
+  private epitaphFor(source: string): string {
+    if (source.startsWith("mob:")) {
+      const mob = this.mobs.find((entry) => `mob:${entry.id}` === source);
+      if (mob === undefined) return "Something in the dark got the better of you";
+      return mob.kind === "stonewake" ? "The stonewake brought its fists down" : mob.kind === "squall" ? "A squall struck you out of the air" : `A ${MOB_DEFINITIONS[mob.kind].name.toLowerCase()} got the better of you`;
+    }
+    return EPITAPHS[source] ?? "The wilds claimed you";
+  }
+
   private respawn(): void {
+    this.epitaph = ""; this.fellAt = ""; this.lastHarm = "";
     this.loadChunksAround(this.spawn, this.simulationDistance, Number.POSITIVE_INFINITY);
     const top = this.world.topSolid(Math.floor(this.spawn.x), Math.floor(this.spawn.z));
     const spawn = vec3(this.spawn.x, Math.max(this.spawn.y, top + 1), this.spawn.z);
@@ -1024,6 +1056,7 @@ class Game implements CraftlandsGame {
 
   private hurt(amount: number, source: string, invulnerabilityTicks = 30): void {
     if (this.mode === "creative" || amount <= 0) return;
+    this.lastHarm = source;
     // Armour meets blows, quills, blasts and thorns; it is no help against falls, hunger, drowning or lava.
     const met = !UNARMOURED_SOURCES.has(source);
     const defence = met ? this.defence() : 0;
@@ -4705,7 +4738,7 @@ class Game implements CraftlandsGame {
       case "xp": { const levels = Math.max(0, Math.min(100, Math.floor(Number(args[0] ?? 1)) || 0)); this.player.level += levels; this.chat(`Gave ${levels} level${levels === 1 ? "" : "s"}`); break; }
       case "gamemode": { const mode = args[0] === "creative" || args[0] === "1" || args[0] === "c" ? "creative" : "survival"; this.setMode(mode); this.chat(`Set own game mode to ${mode}`); break; }
       case "give": { const key = args[0] ?? ""; const count = Math.max(1, Math.min(64, Number(args[1] ?? 1) || 1)); if (itemByKey(key) === undefined) { this.chat(`Unknown item: ${key}`); break; } this.give(key, count); this.chat(`Gave ${count} [${itemByKey(key)!.name}] to ${PLAYER_ID}`); break; }
-      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.mounted = null; this.aboard = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${x}, ${y}, ${z}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
+      case "tp": { const x = Number(args[0]); const y = Number(args[1]); const z = Number(args[2]); if ([x, y, z].every(Number.isFinite)) { this.riding = null; this.mounted = null; this.aboard = null; this.player.position = vec3(x, y, z); this.player.velocity = vec3(0, 0, 0); this.player.fallStart = y; this.loadChunksAround(this.player.position, this.simulationDistance, Number.POSITIVE_INFINITY); this.chat(`Teleported to ${[x, y, z].map((value) => Math.round(value * 10) / 10).join(", ")}`); } else this.chat("Usage: /tp <x> <y> <z>"); break; }
       case "weather": {
         const kind = args[0] === "rain" || args[0] === "storm" ? "rain" : args[0] === "clear" ? "clear" : null;
         if (kind === null) { this.chat("Usage: /weather <clear|rain|storm>"); break; }
@@ -4801,6 +4834,8 @@ class Game implements CraftlandsGame {
       seed: this.world.seed,
       edits: this.world.editCount,
       deaths: this.stats.deaths,
+      epitaph: this.epitaph,
+      fellAt: this.fellAt,
       score: this.player.level * 10 + this.stats.mined + this.stats.kills * 5,
       craftSize: this.craftSize,
       debug: this.debugOverlay,
@@ -4902,6 +4937,7 @@ class Game implements CraftlandsGame {
       timeOfDay: this.timeTicks / DAY_TICKS,
       bowDraw: Math.min(1, this.drawTicks / TUNING.bowDrawTicks),
       guarding: this.guarding,
+      epitaph: this.epitaph,
       hummersOut: this.hummersOut(),
       weather: this.weatherSnapshot(),
       daylight: this.daylight(),
