@@ -128,6 +128,8 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "afield", title: "Far Afield", description: "Walk four hundred chunks of country", item: "*afield", icon: "chart" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
+/** How near a heading the wayfarer must come for it to count as reached. */
+const HEADING_REACH = 10;
 /** The order a tidied pack is laid out in: the order of the creative stores. */
 const TIDY_RANK: ReadonlyMap<string, number> = new Map(CREATIVE_ITEMS.map((key, index) => [key, index] as const));
 /** Harm that armour cannot meet. */
@@ -159,6 +161,8 @@ export interface CraftlandsGame {
   gatherStack(index: number): boolean;
   /** Puts the pack proper (not the belt), or the open chest, in order: like stacks pressed together, gaps closed. */
   tidy(container: "inventory" | "chest"): boolean;
+  /** Makes a place (by its `Place` id) the wayfarer's heading, or with null gives the heading up; false if nothing changed. */
+  setHeading(id: string | null): boolean;
   /** The chunks the wayfarer has walked near ("cx,cz"): what the unrolled chart shows. A live view; do not change it. */
   charted(): ReadonlySet<string>;
   /** Puts away into the open chest everything in the pack proper of a kind the chest already holds. */
@@ -437,6 +441,7 @@ type SaveShape = Readonly<{
   readonly rumoured?: SaveValue;
   readonly asks?: SaveValue;
   readonly charted?: SaveValue;
+  readonly heading?: SaveValue;
   readonly met?: SaveValue;
   readonly timeTicks: number;
   readonly weather?: SaveValue;
@@ -606,6 +611,8 @@ class Game implements CraftlandsGame {
   /** Hamlets helped, by landmark cell: the span of days whose ask was last met, and how many have been met in all. */
   private readonly asks = new Map<string, { met: number; count: number }>();
   /** Chunks walked near, for the unrolled chart, and the chunk the wayfarer was last seen in. */
+  /** The place the wayfarer is making for, by `Place` id. */
+  private heading: string | null = null;
   private readonly walked = new Set<string>();
   private walkedFrom = "";
   /** Kinds of creature met so far: the journal keeps a note on each. */
@@ -781,6 +788,7 @@ class Game implements CraftlandsGame {
       rumoured: [...this.rumoured],
       asks: [...this.asks].map(([key, value]) => [key, value.met, value.count]),
       charted: packCharted(this.walked),
+      heading: this.heading,
       met: [...this.met],
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
@@ -936,6 +944,7 @@ class Game implements CraftlandsGame {
     if (Array.isArray(data.rumoured)) for (const id of data.rumoured) if (typeof id === "string" && !this.discovered.has(id)) this.rumoured.add(id);
     this.walked.clear(); this.walkedFrom = "";
     unpackCharted(data.charted, this.walked);
+    this.heading = typeof data.heading === "string" && data.heading.length < 64 ? data.heading : null;
     this.asks.clear();
     if (Array.isArray(data.asks)) for (const entry of data.asks) if (Array.isArray(entry) && typeof entry[0] === "string" && Number.isSafeInteger(entry[1]) && Number.isSafeInteger(entry[2]) && (entry[2] as number) > 0) this.asks.set(entry[0], { met: entry[1] as number, count: entry[2] as number });
     this.met.clear();
@@ -1019,6 +1028,7 @@ class Game implements CraftlandsGame {
     this.rumoured.clear();
     this.asks.clear();
     this.walked.clear(); this.walkedFrom = "";
+    this.heading = null;
     this.met.clear();
     this.metList = Object.freeze([]);
     this.lastFall = null;
@@ -4093,6 +4103,20 @@ class Game implements CraftlandsGame {
     }
     own.sort((a, b) => a.distance - b.distance);
     for (const entry of own.slice(0, SIGN_MARKS)) marks.push(entry.mark);
+    // The heading is ringed, and carried on the ribbon however far off it lies; coming up to it lets it go.
+    const bound = this.headingPlace();
+    if (bound !== null && bound.gloam === gloam) {
+      if (this.phase === "playing" && Math.hypot(bound.x - position.x, bound.z - position.z) < HEADING_REACH) {
+        this.chat(bound.rumour ? "You have come to the place the note told of" : `You have come to ${bound.name}`);
+        this.emit("heading-reached", bound.id, 0);
+        this.heading = null;
+        this.dirtySinceSave = true;
+      } else {
+        const at = marks.findIndex((mark) => mark.id === bound.id);
+        if (at >= 0) marks[at] = { ...marks[at]!, heading: true };
+        else marks.push({ id: bound.id, kind: bound.rumour ? "rumour" : bound.kind, name: bound.name, icon: bound.icon, x: bound.x, z: bound.z, heading: true });
+      }
+    }
     this.waymarks = Object.freeze(marks.map((mark) => Object.freeze(mark)));
     return this.waymarks;
   }
@@ -4146,6 +4170,31 @@ class Game implements CraftlandsGame {
   }
 
   charted(): ReadonlySet<string> { return this.walked; }
+
+  /** The place the heading names, as it stands now: a place told of keeps the heading once it is found. */
+  private headingPlace(): Place | null {
+    if (this.heading === null) return null;
+    const places = this.places();
+    let place = places.find((entry) => entry.id === this.heading);
+    if (place === undefined && this.heading.startsWith("rumour:")) {
+      const found = this.heading.slice("rumour:".length);
+      place = places.find((entry) => entry.id === found);
+      if (place !== undefined) this.heading = found;
+    }
+    if (place === undefined) { this.heading = null; return null; }
+    return place;
+  }
+
+  setHeading(id: string | null): boolean {
+    if (this.isDisposed || id === this.heading) return false;
+    if (id !== null && !this.places().some((place) => place.id === id)) return false;
+    this.heading = id;
+    this.waymarkTick = -1;
+    this.dirtySinceSave = true;
+    this.emit(id === null ? "heading-dropped" : "heading-set", id ?? "", 0);
+    this.publishFrame();
+    return true;
+  }
 
   private stepDiscovery(): void {
     const position = this.player.position;
@@ -5374,6 +5423,7 @@ class Game implements CraftlandsGame {
       toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item, label: this.toast.label }),
       discovered: this.discovered.size,
       waymarks: this.currentWaymarks(),
+      heading: this.heading,
     });
   }
 
