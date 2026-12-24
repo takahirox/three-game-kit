@@ -7,6 +7,8 @@ It is not a game, a general-purpose engine, or a framework that owns a consuming
 
 Every browser showcase is published with GitHub Pages at <https://takahirox.github.io/three-game-kit/> (built by `.github/workflows/pages.yml` from `main` via `pnpm run build:pages`; `pnpm run preview:pages` serves the same build locally on port 4175).
 
+The landing page is a static, media-first game gallery. See [gallery maintenance and cover provenance](gallery/README.md) for the capture workflow and development/Pages checks.
+
 ## Repository status
 
 Milestones 0 through 4 are complete. Milestone 0 froze the executable product contract, including the
@@ -56,6 +58,9 @@ Client/Server authority wrappers.
 
 ## Documentation
 
+- [Development flow and language policy](./docs/development-flow.md)
+- [Review guidelines](./docs/review-guidelines.md)
+- [Test and CI performance principles](./docs/development-flow.md#test-and-ci-performance-principles)
 - [Milestone 0 traceability](./docs/m0-traceability.md)
 - [Milestone 1 verification](./docs/m1-verification.md)
 - [Milestone 2 verification](./docs/m2-verification.md)
@@ -74,6 +79,7 @@ Client/Server authority wrappers.
 - [Deepfield voxel sandbox showcase](./showcases/deepfield/README.md)
 - [Gravetide survivor-run showcase](./showcases/gravetide/README.md)
 - [Craftlands voxel wilderness showcase](./showcases/craftlands/README.md)
+- [Lantern Court walkable Web3D showcase](./showcases/metaverse/README.md)
 - [Afterglow neon survival sprint showcase](./showcases/afterglow/README.md)
 - [Interaction contract](./docs/features/interaction.md)
 - [Client-only Feature authoring](./docs/authoring/client-only-feature.md)
