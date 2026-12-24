@@ -43,7 +43,7 @@ import {
 import { BIOME, BIOME_NAMES, CHUNK, GLOAM_Z, HEIGHT, SEA_LEVEL, realmAt, stampTree, treeKindFor, type Realm } from "./shared/terrain.js";
 import { SKYLINE_STRIDE, World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
 import type { Structure, StructureKind } from "./shared/structures.js";
-import { HAMLET_SIGN } from "./shared/structures.js";
+import { HAMLET_SIGN, STRUCTURE_CELL } from "./shared/structures.js";
 
 const MAX_STEPS = 1_200;
 const ACTIONS: readonly Action[] = Object.freeze([
@@ -61,6 +61,12 @@ const EMPTY = defineFeatureConfiguration<Readonly<Record<string, never>>>({
 });
 const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
+/** How a note that never saw the place speaks of it. */
+const LANDMARK_RUMOUR: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "a watchtower", camp: "a wayfarer's camp", shrine: "a shrine in the sand", hut: "a hut", stones: "a ring of standing stones", plot: "a tended plot", hamlet: "a hamlet", delving: "an old delving", court: "a quiet court", spire: "a spire", barge: "a sunken barge" });
+const BEARINGS = Object.freeze(["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]);
+/** One pull in so many brings up a bottle with a note in it, and how many cells of country round the reader a note can speak of. */
+const NOTE_CHANCE = 0.08;
+const NOTE_REACH = 6;
 const LANDMARK_ICON: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "stone_bricks", camp: "bed", shrine: "sandstone", hut: "oak_door", stones: "glowstone", plot: "sungrain", hamlet: "thatch", delving: "track", court: "wellstone", spire: "dusk_bricks", barge: "planks" });
 
 const MOB_KIND_COUNT = Object.keys(MOB_DEFINITIONS).length;
@@ -410,6 +416,7 @@ type SaveShape = Readonly<{
   readonly stats: Readonly<{ mined: number; placed: number; crafted: number; kills: number; deaths: number; eaten?: number; minedByKey: Readonly<Record<string, number>> }>;
   readonly unlocked?: SaveValue;
   readonly discovered?: SaveValue;
+  readonly rumoured?: SaveValue;
   readonly met?: SaveValue;
   readonly timeTicks: number;
   readonly weather?: SaveValue;
@@ -574,6 +581,8 @@ class Game implements CraftlandsGame {
   private toast: Readonly<{ title: string; description: string; item: string; label: string; until: number }> | null = null;
   /** Structure cells whose landmark the wayfarer has already come across. */
   private readonly discovered = new Set<string>();
+  /** Landmarks a bottled note has told of and the wayfarer has not yet seen, by cell. */
+  private readonly rumoured = new Set<string>();
   /** Kinds of creature met so far: the journal keeps a note on each. */
   private readonly met = new Set<MobKind>();
   private metList: readonly string[] = Object.freeze([]);
@@ -744,6 +753,7 @@ class Game implements CraftlandsGame {
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
+      rumoured: [...this.rumoured],
       met: [...this.met],
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
@@ -895,6 +905,8 @@ class Game implements CraftlandsGame {
     if (Array.isArray(data.unlocked)) for (const id of data.unlocked) if (typeof id === "string") this.unlocked.add(id);
     this.discovered.clear();
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
+    this.rumoured.clear();
+    if (Array.isArray(data.rumoured)) for (const id of data.rumoured) if (typeof id === "string" && !this.discovered.has(id)) this.rumoured.add(id);
     this.met.clear();
     if (Array.isArray(data.met)) for (const kind of data.met) if (typeof kind === "string" && MOB_DEFINITIONS[kind as MobKind] !== undefined) this.met.add(kind as MobKind);
     this.metList = Object.freeze([...this.met]);
@@ -973,6 +985,7 @@ class Game implements CraftlandsGame {
     this.stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} };
     this.unlocked.clear();
     this.discovered.clear();
+    this.rumoured.clear();
     this.met.clear();
     this.metList = Object.freeze([]);
     this.lastFall = null;
@@ -2687,6 +2700,7 @@ class Game implements CraftlandsGame {
     if (armorOf(item?.key) !== null && !this.targetAnswersUse() && this.don()) return;
     if (item?.key === "bucket" && this.scoop()) return;
     if (item?.key === "hearthstone" && !this.targetAnswersUse()) { this.hearthReturn(tick); return; }
+    if (item?.key === "bottled_note" && !this.targetAnswersUse()) { this.readNote(); return; }
     if (item !== undefined && SKYFLARE_COLOURS.has(item.key) && !this.targetAnswersUse()) { this.sendSkyflare(item.key, tick); return; }
     const target = this.target;
     if (target !== null) {
@@ -3604,7 +3618,9 @@ class Game implements CraftlandsGame {
     this.swing = 1;
     if (bobber.state !== "floating" || bobber.bite === 0) { this.emit("rod-reeled", bobber.state); return; }
     const roll = hash3(tick, this.stats.crafted + this.stats.mined, 21, this.world.seed);
-    const [, key, min, max] = CATCHES.find(([bound]) => roll < bound) ?? CATCHES[0]!;
+    // Now and then what comes up is a bottle somebody stopped with a note in it.
+    const bottle = hash3(tick, this.stats.crafted + this.stats.mined, 23, this.world.seed) < NOTE_CHANCE;
+    const [, key, min, max] = bottle ? [0, "bottled_note", 1, 1] as const : CATCHES.find(([bound]) => roll < bound) ?? CATCHES[0]!;
     const count = min + Math.floor(hash3(tick, 22, 0, this.world.seed) * (max - min + 1));
     // The catch arcs from the float to the wayfarer's hands.
     const player = this.player.position;
@@ -4023,8 +4039,51 @@ class Game implements CraftlandsGame {
     }
     found.sort((a, b) => a.distance - b.distance);
     for (const entry of found.slice(0, 5)) marks.push(entry.mark);
+    // And the three nearest places a note has told of, under the note's own mark and no name but what it said.
+    const told: { mark: Waymark; distance: number }[] = [];
+    for (const key of this.rumoured) {
+      const [cellX, cellZ] = key.split(",").map(Number);
+      const structure = Number.isSafeInteger(cellX) && Number.isSafeInteger(cellZ) ? this.world.generator.structureInCell(cellX!, cellZ!) : null;
+      if (structure === null || (realmAt(structure.z) === "gloam") !== gloam) continue;
+      const said = LANDMARK_RUMOUR[structure.kind];
+      told.push({ mark: { id: `rumour:${key}`, kind: "rumour", name: `Told of: ${said}`, icon: "bottled_note", x: structure.x + 0.5, z: structure.z + 0.5 }, distance: Math.hypot(structure.x + 0.5 - position.x, structure.z + 0.5 - position.z) });
+    }
+    told.sort((a, b) => a.distance - b.distance);
+    for (const entry of told.slice(0, 3)) marks.push(entry.mark);
     this.waymarks = Object.freeze(marks.map((mark) => Object.freeze(mark)));
     return this.waymarks;
+  }
+
+  /**
+   * Reading a bottled note: it tells of the nearest landmark of this realm the wayfarer has neither seen nor been
+   * told of — what it is, how far and which way — and that place is marked on the compass ribbon until it is found.
+   * A note with nothing new to tell is kept.
+   */
+  private readNote(): void {
+    const position = this.player.position;
+    const gloam = realmAt(position.z) === "gloam";
+    const cellX = Math.floor(position.x / STRUCTURE_CELL);
+    const cellZ = Math.floor(position.z / STRUCTURE_CELL);
+    let best: Structure | null = null;
+    let bestDistance = Infinity;
+    for (let dz = -NOTE_REACH; dz <= NOTE_REACH; dz += 1) for (let dx = -NOTE_REACH; dx <= NOTE_REACH; dx += 1) {
+      const structure = this.world.generator.structureInCell(cellX + dx, cellZ + dz);
+      if (structure === null || (realmAt(structure.z) === "gloam") !== gloam) continue;
+      const key = `${structure.cellX},${structure.cellZ}`;
+      if (this.discovered.has(key) || this.rumoured.has(key)) continue;
+      const distance = Math.hypot(structure.x + 0.5 - position.x, structure.z + 0.5 - position.z);
+      if (distance < bestDistance) { best = structure; bestDistance = distance; }
+    }
+    this.swing = 1;
+    if (best === null) { this.emit("note-read", "", 0); this.chat("The note tells of nowhere you have not been or heard of"); return; }
+    this.rumoured.add(`${best.cellX},${best.cellZ}`);
+    this.waymarkTick = -1;
+    this.dirtySinceSave = true;
+    if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
+    const bearing = BEARINGS[Math.round(Math.atan2(best.x + 0.5 - position.x, -(best.z + 0.5 - position.z)) / (Math.PI / 4) + 8) % 8]!;
+    const paces = Math.max(10, Math.round(bestDistance / 10) * 10);
+    this.chat(`The note tells of ${LANDMARK_RUMOUR[best.kind]}, some ${paces} paces to the ${bearing}`);
+    this.emit("note-read", best.kind, paces);
   }
 
   private stepDiscovery(): void {
@@ -4037,6 +4096,7 @@ class Game implements CraftlandsGame {
     // What lies on the sea bed is made out from a skiff overhead.
     if (Math.abs(position.x - structure.x - 0.5) > reach || Math.abs(position.z - structure.z - 0.5) > reach || Math.abs(position.y - structure.y) > (structure.kind === "barge" ? 28 : 12)) return;
     this.discovered.add(key);
+    this.rumoured.delete(key);
     this.waymarkTick = -1;
     this.dirtySinceSave = true;
     this.toastQueue.push(Object.freeze({ title: structure.name, description: "", item: LANDMARK_ICON[structure.kind], label: "Discovered" }));

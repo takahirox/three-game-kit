@@ -425,7 +425,7 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
     for (const mark of snapshot.waymarks) {
       const i = Math.floor(mark.x) - ox; const j = Math.floor(mark.z) - oz;
       if (i < 1 || j < 1 || i >= CHART_SIZE - 1 || j >= CHART_SIZE - 1) continue;
-      const tone = mark.kind === "camp" ? [0xf6, 0xbd, 0x55] : mark.kind === "fall" ? [0xd9, 0x48, 0x3b] : [0x1a, 0x14, 0x08];
+      const tone = mark.kind === "camp" ? [0xf6, 0xbd, 0x55] : mark.kind === "fall" ? [0xd9, 0x48, 0x3b] : mark.kind === "rumour" ? [0xcf, 0xe6, 0xda] : [0x1a, 0x14, 0x08];
       for (let dj = -1; dj <= 1; dj += 1) for (let di = -1; di <= 1; di += 1) { const at = ((j + dj) * CHART_SIZE + i + di) * 4; data[at] = tone[0]!; data[at + 1] = tone[1]!; data[at + 2] = tone[2]!; }
     }
     chartContext.putImageData(chartImage, 0, 0);
