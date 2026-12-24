@@ -5,13 +5,13 @@ import { createBrowserStorageSaveAdapter } from "@three-game-kit/client/genre";
 import type { HudState } from "@three-game-kit/shared/gameplay";
 import { createInMemorySaveAdapter, type SaveAdapter } from "@three-game-kit/shared/genre";
 import { createIconPainter, type IconPainter } from "./client/icons.js";
-import { synthesiseGloamMusic, synthesiseMusic, synthesiseSoundBank } from "./client/sounds.js";
+import { synthesiseDeepMusic, synthesiseGloamMusic, synthesiseMusic, synthesiseNightMusic, synthesiseSoundBank } from "./client/sounds.js";
 import { type GamepadControls, installGamepadControls } from "./client/gamepad.js";
 import { EFFECTS, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { SIGN_LINES, SIGN_LINE_LENGTH } from "./shared/signs.js";
 import { BLANK_HANGING, HANGING_PAINTS, HANGING_SIZE } from "./shared/hangings.js";
 import { GLOAM_Z } from "./shared/terrain.js";
-import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, ambienceMix } from "./client/ambience.js";
+import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, type MusicPiece, ambienceMix, musicFor } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
 import { MOB_DEFINITIONS, MOB_NOTES, type MobKind } from "./shared/mobs.js";
@@ -71,6 +71,8 @@ export interface CraftlandsHandle {
   inspectSave(): CraftlandsSaveInspection | null;
   /** The ambient mix wanted for where the wayfarer stands: a level from 0 to 1 for each looping bed. */
   inspectAmbience(): AmbienceMix | null;
+  /** The piece of music the moment calls for. */
+  inspectMusic(): MusicPiece | null;
   inspectGamepad(): ReturnType<GamepadControls["inspect"]> | null;
   inspectInventory(): Readonly<Record<string, number>> | null;
   inspectLeaks(): Readonly<{ hostListeners: number; rafActive: boolean; pointerLocked: boolean; hostDisposed: boolean; game: CraftlandsLeakInspection | null }>;
@@ -883,7 +885,10 @@ function createAudio(): AudioRuntime {
     const bank = synthesiseSoundBank(audioContext);
     for (const [id, buffer] of bank.buffers) runtime.registerClip(id, buffer);
     runtime.registerClip("music.calm", synthesiseMusic(audioContext));
-    runtime.registerClip("music.gloam", synthesiseGloamMusic(audioContext));
+    // The title screen plays the day's piece; the others are each made in a moment of their own after boot.
+    const context = audioContext;
+    const later: readonly (readonly [MusicPiece, (context: AudioContext) => AudioBuffer])[] = [["music.night", synthesiseNightMusic], ["music.deep", synthesiseDeepMusic], ["music.gloam", synthesiseGloamMusic]];
+    later.forEach(([id, make], index) => setTimeout(() => { if (!disposed && audioContext === context) runtime.registerClip(id, make(context)); }, 600 + index * 400));
     clipCount = bank.buffers.size;
     return runtime;
   } catch {
@@ -894,9 +899,9 @@ function createAudio(): AudioRuntime {
 
 let musicVoice: { stop(): void; setVolume(volume: number): void; readonly stopped: boolean } | null = null;
 
-/** The piece that is playing, the one the wayfarer's realm calls for, and how far the playing one is faded up (0 to 1). */
-let musicPlaying = "music.calm";
-let musicWanted = "music.calm";
+/** The piece that is playing, the one the moment calls for, and how far the playing one is faded up (0 to 1). */
+let musicPlaying: MusicPiece = "music.calm";
+let musicWanted: MusicPiece = "music.calm";
 let musicFade = 1;
 /** The music's own level, under the master sound level. */
 let musicVolume = 1;
@@ -908,10 +913,18 @@ function startMusic(): void {
   musicVoice = outcome.ok ? outcome.value : null;
 }
 
-/** Each realm has its own music: crossing fades the one out over a second and a half, then brings the other in. */
-function updateMusic(realm: string, seconds: number): void {
-  musicWanted = realm === "gloam" ? "music.gloam" : "music.calm";
-  if (musicVoice !== null && musicVoice.stopped) startMusic();
+/** The piece for where and when the wayfarer is: the day's, the night's, deep stone's or the Gloam's. */
+function chooseMusic(snapshot: CraftlandsSnapshot): MusicPiece {
+  const depth = snapshot.weather.exposed ? 0 : Math.max(0, Math.min(1, (surfaceOver(snapshot) - snapshot.player.position.y - 4) / 10));
+  musicWanted = musicFor({ title: snapshot.phase === "title", realm: snapshot.realm, daylight: snapshot.daylight, depth }, musicWanted);
+  return musicWanted;
+}
+
+/** A change of piece fades the one out over a second and a half, then brings the other in. */
+function updateMusic(snapshot: CraftlandsSnapshot, seconds: number): void {
+  chooseMusic(snapshot);
+  // Also when nothing is playing because the piece asked for was not made yet.
+  if (musicVoice === null || musicVoice.stopped) startMusic();
   if (musicVoice !== null && musicPlaying !== musicWanted) {
     musicFade = Math.max(0, musicFade - seconds / 1.5);
     if (musicFade === 0) { musicVoice.stop(); musicVoice = null; startMusic(); }
@@ -965,10 +978,16 @@ function senseWater(snapshot: CraftlandsSnapshot): number {
   return nearWater;
 }
 
-function ambienceOf(snapshot: CraftlandsSnapshot): AmbienceMix {
+/** The height of the ground in the wayfarer's column (their own height where it is not loaded). */
+function surfaceOver(snapshot: CraftlandsSnapshot): number {
   const p = snapshot.player.position;
   const world = game?.world;
-  const surface = world === undefined || !world.isLoaded(Math.floor(p.x), Math.floor(p.z)) ? p.y : world.heightAt(Math.floor(p.x), Math.floor(p.z));
+  return world === undefined || !world.isLoaded(Math.floor(p.x), Math.floor(p.z)) ? p.y : world.heightAt(Math.floor(p.x), Math.floor(p.z));
+}
+
+function ambienceOf(snapshot: CraftlandsSnapshot): AmbienceMix {
+  const p = snapshot.player.position;
+  const surface = surfaceOver(snapshot);
   return ambienceMix({ playing: snapshot.phase === "playing", exposed: snapshot.weather.exposed, eyeInWater: snapshot.player.eyeInWater, daylight: snapshot.daylight, biome: snapshot.biome, y: p.y, surface, nearWater: senseWater(snapshot), rain: snapshot.weather.dry ? 0 : snapshot.weather.rain });
 }
 
@@ -1512,7 +1531,7 @@ function boot(): void {
     game.present(time);
     const snapshot = game.snapshot();
     updateListener(snapshot);
-    updateMusic(snapshot.realm, seconds);
+    updateMusic(snapshot, seconds);
     updateRain(snapshot);
     updateAmbience(snapshot);
     statusElement.textContent = statusLine(snapshot);
@@ -1574,6 +1593,7 @@ const handle: CraftlandsHandle = Object.freeze({
   skylineAt(x: number, z: number) { return game?.skylineAt(x, z) ?? null; },
   inspectSave() { return game?.inspectSave() ?? null; },
   inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
+  inspectMusic() { return game === null ? null : chooseMusic(game.snapshot()); },
   inspectGamepad() { return padControls?.inspect() ?? null; },
   inspectInventory() { return game?.inspectInventory() ?? null; },
   inspectTouch() { return touchControls === null ? Object.freeze({ enabled: touchMode, moveTouch: false, lookTouch: false, holding: null, sneaking: false, squinting: false }) : Object.freeze({ enabled: true, ...touchControls.inspect() }); },
