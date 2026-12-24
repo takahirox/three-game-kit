@@ -2290,6 +2290,22 @@ test.describe("touch", () => {
     await page.evaluate(() => game().advance(0.1));
     expect(await page.evaluate(() => game().snapshot().guarding)).toBe(false);
     await shoot(page, testInfo.outputPath("craftlands-touch-play.png"));
+    // The small chart keeps clear of every button, and a tap on it unrolls the wide one; Done goes back to play.
+    const clear = await page.evaluate(() => {
+      game().give("chart", 1); game().advance(0.3);
+      const chart = document.querySelector<HTMLElement>("#chart")!.getBoundingClientRect();
+      const under = [...document.querySelectorAll<HTMLElement>(".touch-button")].filter((button) => { const box = button.getBoundingClientRect(); return box.width > 0 && box.left < chart.right && chart.left < box.right && box.top < chart.bottom && chart.top < box.bottom; }).map((button) => button.dataset["touch"] ?? "");
+      return { shown: chart.width > 0, left: chart.left, under };
+    });
+    expect(clear.shown).toBe(true);
+    expect(clear.left).toBeLessThan(40);
+    expect(clear.under).toEqual([]);
+    await page.tap("#chart");
+    await expect(page.locator("#atlas")).toBeVisible();
+    expect(await page.evaluate(() => ({ open: game().inspectChart().open, phase: game().snapshot().phase }))).toEqual({ open: true, phase: "paused" });
+    await page.tap('[data-atlas="close"]');
+    await expect(page.locator("#atlas")).toBeHidden();
+    expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
     await page.tap('[data-touch="pause"]');
     await page.evaluate(() => game().advance(0.1));
     expect((await page.evaluate(() => game().snapshot())).phase).toBe("paused");

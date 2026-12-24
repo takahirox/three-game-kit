@@ -1751,6 +1751,16 @@ function wireAtlas(): void {
   listen(requireElement<HTMLElement>("#atlas-in"), "click", (() => foldAtlas(-1)) as EventListener);
   listen(requireElement<HTMLElement>("#atlas-out"), "click", (() => foldAtlas(1)) as EventListener);
   listen(requireElement<HTMLElement>("#atlas-home"), "click", (() => { const at = game?.snapshot().player.position; if (at === undefined) return; atlasView.x = at.x; atlasView.z = at.z; playSound("click", 0.4, 1); drawAtlas(); }) as EventListener);
+  // Where there is no key to hand, a tap on the small chart unrolls the wide one, and Done goes back to play.
+  listen(requireElement<HTMLElement>("#chart"), "click", (() => {
+    const snapshot = game?.snapshot();
+    if (!touchMode || snapshot === undefined || snapshot.phase !== "playing" || snapshot.screen !== "none") return;
+    unlockAudio(); playSound("click", 0.6, 1);
+    game?.press("escape");
+    overPlay = true;
+    stepTestFrame();
+    openAtlas();
+  }) as EventListener);
   // The sheet is dragged about under the hand, and the wheel folds it. A press on a place makes it the heading, or gives it up.
   const sheetBox = requireElement<HTMLElement>("#atlas-sheet");
   listen(requireElement<HTMLElement>("#atlas-marks"), "mousedown", ((event: MouseEvent) => {

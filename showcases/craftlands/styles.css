@@ -374,6 +374,9 @@ body[data-mode="normal"] #status { display: none; }
 .touch-button.drop { left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); margin-left: -276px; width: 44px; height: 44px; font-size: 18px; }
 body.is-touch .lock-hint, body.is-touch .help, body.is-touch .corner.right { display: none; }
 body.is-touch .bottom { bottom: calc(8px + env(safe-area-inset-bottom)); }
+/* The small chart keeps clear of the buttons on the right: it sits under the hint on the left, and a tap unrolls the wide one. */
+body.is-touch .chart { right: auto; left: calc(12px + env(safe-area-inset-left)); top: 66px; width: 104px; height: 104px; padding: 4px; pointer-events: auto; }
+body.is-touch #hud:has(> .chart:not([hidden])) > .effects { left: calc(126px + env(safe-area-inset-left)); top: 66px; }
 body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(> .chat-form:not([hidden])) .touch, body.is-touch #hud:has(> .sign-form:not([hidden])) .touch, body.is-touch #hud:has(> .easel-form:not([hidden])) .touch { display: none; }
 body.is-touch #hud:has(> .panel-screen:not([hidden])) .touch > :not(.inventory):not(.pause) { display: none; }
 .panel-close { display: none; position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; background: var(--ink-soft); color: var(--cream); font: 700 13px/1 inherit; pointer-events: auto; }
