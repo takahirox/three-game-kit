@@ -22,7 +22,7 @@ import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { ARMOR_SLOT_NAMES, CREATIVE_ITEMS, armorOf, itemByKey } from "./shared/items.js";
 import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
-import { DAY_TICKS, SAVE_SLOT, SAVE_VERSION, TUNING, formatClock, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
+import { DAY_TICKS, SAVE_SLOT, SAVE_VERSION, TUNING, bearingOf, formatClock, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Place, type Scenario } from "./shared/state.js";
 
 type HostMode = "normal" | "test";
 interface HostError { readonly source: string; readonly message: string; }
@@ -73,6 +73,8 @@ export interface CraftlandsHandle {
   inspectAmbience(): AmbienceMix | null;
   /** The piece of music the moment calls for. */
   inspectMusic(): MusicPiece | null;
+  /** The journal's places: landmarks found and those a note has told of. */
+  inspectPlaces(): readonly Place[];
   /** The postcard F2 would keep, described: its file name, its caption, its size and how many bytes of PNG it is. */
   postcard(): Promise<Readonly<{ name: string; caption: string; width: number; height: number; bytes: number }> | null>;
   /** The open world's save as the text of the file "Keep a Copy" writes; null where nothing is saved. */
@@ -1436,6 +1438,21 @@ function openJournal(): void {
     entry(creatures, icons?.tile(MOB_TILE[`${kind}Face` as keyof typeof MOB_TILE]) ?? "", definition.name, MOB_NOTES[kind] + treat, "");
   }
   requireElement<HTMLElement>("#journal-creature-count").textContent = `${met} of ${kinds.length}`;
+  // Places: every landmark found, then those a note has told of, each with the way to it from here.
+  const places = requireElement<HTMLElement>("#journal-places");
+  places.replaceChildren();
+  const listed = game?.places() ?? [];
+  const here = snapshot.realm === "gloam";
+  const feet = snapshot.player.position;
+  for (const place of listed) {
+    const away = Math.hypot(place.x - feet.x, place.z - feet.z);
+    const way = place.gloam !== here ? (place.gloam ? "In the Gloam" : "In the waking world") : away < 12 ? "Here" : `${Math.max(10, Math.round(away / 10) * 10)} paces to the ${bearingOf(place.x - feet.x, place.z - feet.z)}`;
+    entry(places, icons?.icon(place.icon) ?? "", place.name, way, place.rumour ? "rumour" : "");
+  }
+  if (listed.length === 0) entry(places, "", "Nowhere yet", "Landmarks you come upon, or read of in a bottled note, are written here", "nowhere");
+  const foundCount = listed.filter((place) => !place.rumour).length;
+  const toldCount = listed.length - foundCount;
+  requireElement<HTMLElement>("#journal-place-count").textContent = toldCount === 0 ? `${foundCount} found` : `${foundCount} found · ${toldCount} told of`;
   const stats = requireElement<HTMLElement>("#journal-stats");
   stats.replaceChildren();
   const figures: readonly (readonly [string, number | string])[] = [
@@ -1778,6 +1795,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectSave() { return game?.inspectSave() ?? null; },
   inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
   inspectMusic() { return game === null ? null : chooseMusic(game.snapshot()); },
+  inspectPlaces() { return game?.places() ?? []; },
   async postcard() { const card = await postcard(); return card === null ? null : Object.freeze({ name: card.name, caption: card.caption, width: card.width, height: card.height, bytes: card.blob.size }); },
   exportWorld() { return worldCopy(); },
   importWorld(text: string, replace = false) { return bringIn(String(text), replace === true); },

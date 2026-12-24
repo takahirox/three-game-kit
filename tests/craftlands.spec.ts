@@ -4741,6 +4741,15 @@ test("Craftlands bottled notes: the water gives up a note now and then; read, it
   expect(read.second).toHaveLength(2);
   expect(new Set(read.second.map((mark) => mark.id)).size).toBe(2);
   expect(read.afterSecond).toEqual({ notes: 1, said: 2, ribbon: 3 });
+  // The journal lists them as places told of, each with the way to it.
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal")).toBeVisible();
+  await expect(page.locator("#journal-place-count")).toHaveText("0 found · 2 told of");
+  await expect(page.locator("#journal-places li.rumour b")).toHaveText(read.second.map((mark) => mark.name));
+  await expect(page.locator("#journal-places li.rumour span").first()).toHaveText(`${paces} paces to the ${bearing}`);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#journal")).toBeHidden();
+  expect(await page.evaluate(() => { game().press("continue"); game().advance(0.05); return game().snapshot().phase; })).toBe("playing");
 
   // Rumours are kept with the world.
   await page.evaluate(() => { game().press("save"); game().advance(0.1); });
@@ -4761,6 +4770,14 @@ test("Craftlands bottled notes: the water gives up a note now and then; read, it
   expect(found.rumours).toEqual(read.second.map((mark) => mark.id).filter((id) => id !== `rumour:${place.cellX},${place.cellZ}`));
   expect(found.named).toBe(place.name);
   expect(found.discovered).toBe(true);
+  // In the journal the place stands under its own name, first, and the other is still only told of.
+  expect(await page.evaluate(() => game().inspectPlaces().map((entry) => [entry.name, entry.rumour]))).toEqual([[place.name, false], [read.second.find((mark) => mark.id !== `rumour:${place.cellX},${place.cellZ}`)!.name, true]]);
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal-place-count")).toHaveText("1 found · 1 told of");
+  await expect(page.locator("#journal-places li b").first()).toHaveText(place.name);
+  await expect(page.locator("#journal-places li span").first()).toHaveText("Here");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { game().press("continue"); game().advance(0.05); });
 
   // And the water gives one up now and then: thirty catches, most of them fish (creative, so the rod does not wear out).
   const angled = await page.evaluate(() => {
@@ -5663,6 +5680,8 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   await expect(page.locator("#journal-creatures li:not(.unmet) span").first()).toContainText("Its treat: sungrain.");
   await expect(page.locator("#journal-milestones li:not(.open) b")).toHaveText(["First Timber"]);
   await expect(page.locator("#journal-stats dd").first()).toHaveText("1");
+  await expect(page.locator("#journal-place-count")).toHaveText("0 found");
+  await expect(page.locator("#journal-places li.nowhere b")).toHaveText(["Nowhere yet"]);
   await page.keyboard.press("Escape");
   await expect(journal).toBeHidden();
   expect(await page.evaluate(() => { game().advance(0.1); return game().snapshot().phase; })).toBe("paused");

@@ -199,6 +199,23 @@ export interface CraftlandsSnapshot {
   readonly waymarks: readonly Waymark[];
 }
 
+/** The eight bearings, clockwise from north, and the one a step of (dx east, dz south) lies along. */
+export const BEARINGS: readonly string[] = Object.freeze(["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]);
+export function bearingOf(dx: number, dz: number): string { return BEARINGS[Math.round(Math.atan2(dx, -dz) / (Math.PI / 4) + 8) % 8]!; }
+
+/** A place in the journal: a landmark found, or one a bottled note has told of. */
+export interface Place {
+  readonly id: string;
+  readonly kind: string;
+  /** Its own name once found; what the note called it until then. */
+  readonly name: string;
+  readonly icon: string;
+  readonly x: number;
+  readonly z: number;
+  readonly rumour: boolean;
+  readonly gloam: boolean;
+}
+
 export interface Waymark {
   readonly id: string;
   /** "camp", "fall", or a landmark kind. */

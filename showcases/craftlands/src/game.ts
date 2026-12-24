@@ -37,8 +37,8 @@ import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision
 import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./shared/recipes.js";
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
 import {
-  AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, formatClock, xpForLevel,
-  type Action, type CraftlandsEvent, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
+  AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, bearingOf, formatClock, xpForLevel,
+  type Action, type CraftlandsEvent, type Place, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
 } from "./shared/state.js";
 import { BIOME, BIOME_NAMES, CHUNK, GLOAM_Z, HEIGHT, SEA_LEVEL, realmAt, stampTree, treeKindFor, type Realm } from "./shared/terrain.js";
 import { SKYLINE_STRIDE, World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
@@ -63,7 +63,6 @@ const HOTBAR = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 /** Milestones: id, title, description, and the item that unlocks it when first obtained. */
 /** How a note that never saw the place speaks of it. */
 const LANDMARK_RUMOUR: Readonly<Record<StructureKind, string>> = Object.freeze({ tower: "a watchtower", camp: "a wayfarer's camp", shrine: "a shrine in the sand", hut: "a hut", stones: "a ring of standing stones", plot: "a tended plot", hamlet: "a hamlet", delving: "an old delving", court: "a quiet court", spire: "a spire", barge: "a sunken barge" });
-const BEARINGS = Object.freeze(["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]);
 /** One pull in so many brings up a bottle with a note in it, and how many cells of country round the reader a note can speak of. */
 const NOTE_CHANCE = 0.08;
 const NOTE_REACH = 6;
@@ -172,6 +171,8 @@ export interface CraftlandsGame {
   inspectRenderer(): CraftlandsRendererInspection | null;
   inspectWorld(): CraftlandsWorldInspection;
   nearestLandmark(kind?: StructureKind): Structure | null;
+  /** Every landmark found and every one a note has told of: the wayfarer's own realm first, and nearest first within a realm. */
+  places(): readonly Place[];
   blockAt(x: number, y: number, z: number): string;
   /** What the long view remembers of the four-block cell round a column in a changed chunk that has been let go: null where nothing is remembered. */
   skylineAt(x: number, z: number): Readonly<{ ground: number; groundKey: string; top: number; topKey: string; beacon: number }> | null;
@@ -4080,7 +4081,7 @@ class Game implements CraftlandsGame {
     this.waymarkTick = -1;
     this.dirtySinceSave = true;
     if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
-    const bearing = BEARINGS[Math.round(Math.atan2(best.x + 0.5 - position.x, -(best.z + 0.5 - position.z)) / (Math.PI / 4) + 8) % 8]!;
+    const bearing = bearingOf(best.x + 0.5 - position.x, best.z + 0.5 - position.z);
     const paces = Math.max(10, Math.round(bestDistance / 10) * 10);
     this.chat(`The note tells of ${LANDMARK_RUMOUR[best.kind]}, some ${paces} paces to the ${bearing}`);
     this.emit("note-read", best.kind, paces);
@@ -5455,6 +5456,21 @@ class Game implements CraftlandsGame {
     if (skyline === undefined) return null;
     const at = ((((bz % CHUNK) + CHUNK) % CHUNK >> 2) * 4 + (((bx % CHUNK) + CHUNK) % CHUNK >> 2)) * SKYLINE_STRIDE;
     return Object.freeze({ ground: skyline[at]!, groundKey: blockById(skyline[at + 1]!).key, top: skyline[at + 2]!, topKey: blockById(skyline[at + 3]!).key, beacon: skyline[at + 4]! });
+  }
+  places(): readonly Place[] {
+    const position = this.player.position;
+    const here = realmAt(position.z) === "gloam";
+    const listed: { place: Place; distance: number }[] = [];
+    const list = (key: string, rumour: boolean): void => {
+      const [cellX, cellZ] = key.split(",").map(Number);
+      const structure = Number.isSafeInteger(cellX) && Number.isSafeInteger(cellZ) ? this.world.generator.structureInCell(cellX!, cellZ!) : null;
+      if (structure === null) return;
+      listed.push({ place: Object.freeze({ id: rumour ? `rumour:${key}` : key, kind: structure.kind, name: rumour ? `Told of: ${LANDMARK_RUMOUR[structure.kind]}` : structure.name, icon: rumour ? "bottled_note" : LANDMARK_ICON[structure.kind], x: structure.x + 0.5, z: structure.z + 0.5, rumour, gloam: realmAt(structure.z) === "gloam" }), distance: Math.hypot(structure.x + 0.5 - position.x, structure.z + 0.5 - position.z) });
+    };
+    for (const key of this.discovered) list(key, false);
+    for (const key of this.rumoured) list(key, true);
+    listed.sort((a, b) => Number(a.place.gloam !== here) - Number(b.place.gloam !== here) || a.distance - b.distance);
+    return Object.freeze(listed.map((entry) => entry.place));
   }
   nearestLandmark(kind?: StructureKind): Structure | null { return this.world.nearestStructure(this.player.position.x, this.player.position.z, kind === undefined ? 3 : 8, kind); }
   inspectWorld(): CraftlandsWorldInspection { return Object.freeze({ seed: this.world.seed, loadedChunks: this.world.loadedChunkCount, editCount: this.world.editCount, spawn: this.spawn, blockEntities: this.world.blockEntities.size, simulationDistance: this.simulationDistance }); }
