@@ -18,6 +18,8 @@ test.afterEach(async ({ page }) => {
 type Handle = NonNullable<Window["__CRAFTLANDS__"]>;
 declare global {
   function game(): Handle;
+  // The hamlet test's helper: opens a peddler's wares and returns the hamlet's ask.
+  function wares(which: number): NonNullable<NonNullable<ReturnType<Handle["snapshot"]>["barter"]>["ask"]> | null;
   // The daybreak test's daystar: where it stands.
   var star: [number, number, number];
   // The sea-bed test's stand of ribbonweed: its root and its height.
@@ -1559,7 +1561,7 @@ test("Craftlands builder's parts: gates and hatches swing by hand and on a signa
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, tooltips name fuel, and a right drag lays one in each slot it crosses", async ({ page }) => {
+test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, tooltips name fuel, R tidies, and a right drag lays one in each slot it crosses", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -1620,6 +1622,60 @@ test("Craftlands pack handling: number keys swap a slot to the belt, a double cl
   await page.locator('.palette .slot[data-key="glowlamp"]').hover();
   await page.keyboard.press("Digit8");
   expect(await page.evaluate(() => game().snapshot().inventory[7])).toMatchObject({ key: "glowlamp", count: 64 });
+
+  // Tidy: the pack proper is pressed together and laid out in the stores' order, gaps closed; the belt is left as it is.
+  const tidied = await page.evaluate(() => {
+    game().press("inventory"); game().advance(0.1); game().command("/gamemode survival"); game().advance(0.1); game().press("inventory"); game().advance(0.2);
+    // First a mess: a stack of coal in the pack proper split twice into slots left empty further on.
+    for (let round = 0; round < 2; round += 1) {
+      const pack = game().snapshot().inventory;
+      const from = pack.findIndex((stack, slot) => slot >= 9 && stack?.key === "coal" && stack.count > 3);
+      const free = pack.map((stack, slot) => (slot >= 9 && stack === null ? slot : -1)).filter((slot) => slot >= 0);
+      game().clickSlot("inventory", from, "right", false); game().clickSlot("inventory", free[free.length - 1 - round * 2]!, "left", false); game().advance(0.05);
+    }
+    const belt = game().snapshot().inventory.slice(0, 9).map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`));
+    const total = (key: string) => game().snapshot().inventory.slice(9).reduce((sum, stack) => sum + (stack?.key === key ? stack.count : 0), 0);
+    const before = { coal: total("coal"), stacks: game().snapshot().inventory.slice(9).filter((stack) => stack?.key === "coal").length };
+    return { belt, before };
+  });
+  expect(tidied.before.stacks).toBeGreaterThan(Math.ceil(tidied.before.coal / 64));
+  await page.locator('.panel .slot[data-container="inventory"][data-index="20"]').hover();
+  await page.keyboard.press("KeyR");
+  const order = await page.evaluate(() => { game().advance(0.1); const main = game().snapshot().inventory.slice(9); return { belt: game().snapshot().inventory.slice(0, 9).map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)), main: main.map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)), event: game().events().filter((event) => event.kind === "tidied").map((event) => event.subject) }; });
+  expect(order.belt).toEqual(tidied.belt);
+  const held = order.main.filter((entry) => entry !== null);
+  // No gaps: everything stands at the front.
+  expect(order.main.slice(0, held.length)).toEqual(held);
+  const coals = held.filter((entry) => entry!.startsWith("coalx"));
+  expect(coals).toHaveLength(Math.ceil(tidied.before.coal / 64));
+  expect(coals.reduce((sum, entry) => sum + Number(entry!.split("x")[1]), 0)).toBe(tidied.before.coal);
+  expect(coals.slice(0, -1).every((entry) => entry === "coalx64")).toBe(true);
+  expect(order.event).toEqual(["inventory"]);
+  // A second tidy finds nothing to do; the button does the same work as the key.
+  expect(await page.evaluate(() => game().tidy())).toBe(false);
+  await page.evaluate(() => { game().clickSlot("inventory", 9, "left", false); game().clickSlot("inventory", 33, "left", false); game().advance(0.1); });
+  expect(await page.evaluate(() => game().snapshot().inventory[9])).toBeNull();
+  await page.locator("#btn-tidy").click();
+  expect(await page.evaluate(() => { game().advance(0.1); return game().snapshot().inventory.slice(9).map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)); })).toEqual(order.main);
+  // Over an open chest, R tidies the chest and leaves the pack be.
+  const chest = await page.evaluate(() => {
+    game().press("inventory"); game().advance(0.1);
+    game().command("/setblock 40 66 -170 chest"); game().command("/tp 40.5 66 -167.5"); game().advance(0.3);
+    game().setLook(0, -0.35); game().advance(0.2);
+    game().setHeld({ use: true }); game().advance(0.1); game().setHeld({ use: false }); game().advance(0.2);
+    const coal = game().snapshot().inventory.map((stack, slot) => (slot >= 9 && stack?.key === "coal" ? slot : -1)).filter((slot) => slot >= 0);
+    [[coal[0]!, 11], [coal[1]!, 5]].forEach(([from, to]) => { game().clickSlot("inventory", from!, "right", false); game().clickSlot("chest", to!, "left", false); });
+    game().advance(0.1);
+    return { screen: game().snapshot().screen, pack: game().snapshot().inventory.map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)) };
+  });
+  expect(chest.screen).toBe("chest");
+  await page.locator('.panel .slot[data-container="chest"][data-index="20"]').hover();
+  await page.keyboard.press("KeyR");
+  const kept = await page.evaluate(() => { game().advance(0.1); return { pack: game().snapshot().inventory.map((stack) => (stack === null ? null : `${stack.key}x${stack.count}`)), tidied: game().events().filter((event) => event.kind === "tidied").map((event) => event.subject), first: document.querySelector<HTMLElement>('.panel .slot[data-container="chest"][data-index="0"]')?.dataset["key"], second: document.querySelector<HTMLElement>('.panel .slot[data-container="chest"][data-index="1"]')?.dataset["key"], fifth: document.querySelector<HTMLElement>('.panel .slot[data-container="chest"][data-index="5"]')?.dataset["key"] }; });
+  expect(kept.pack).toEqual(chest.pack);
+  expect(kept.tidied.at(-1)).toBe("chest");
+  expect([kept.first, kept.second, kept.fifth]).toEqual(["coal", "", ""]);
+  await page.evaluate(() => { game().press("escape"); game().advance(0.2); game().command("/setblock 40 66 -170 air"); game().command("/gamemode creative"); game().advance(0.1); game().press("inventory"); game().advance(0.2); });
 
   // A trail: with a stack in hand, a right press sets one down, and every slot crossed with the button held takes one too — once each.
   const coalAt = await page.evaluate(() => {
@@ -2587,7 +2643,7 @@ test("Craftlands hamlets: a named hamlet keeps a well, three thatched cottages, 
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3&store=local");
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
@@ -2643,6 +2699,71 @@ test("Craftlands hamlets: a named hamlet keeps a well, three thatched cottages, 
   expect(met.target).toBe("chest");
   expect(met.screen).toBe("chest");
   expect(met.cache).toEqual(["hamlet"]);
+
+  // A hamlet's peddlers carry its ask as well as their own wares: what the hamlet is short of, and what it gives in thanks.
+  await page.evaluate(() => {
+    Object.assign(window, {
+      wares: (which: number) => {
+        const peddler = game().snapshot().mobs.filter((mob) => mob.kind === "peddler").sort((a, b) => a.id - b.id)[which]!;
+        if (game().snapshot().screen !== "none") { game().press("escape"); game().advance(0.2); }
+        game().command(`/tp ${peddler.position.x + 1.6} ${peddler.position.y + 0.1} ${peddler.position.z + 0.2}`); game().advance(0.4);
+        const here = game().snapshot().player.position; const dx = peddler.position.x - here.x; const dz = peddler.position.z - here.z;
+        game().setLook(Math.atan2(-dx, -dz), Math.atan2(peddler.position.y + 1 - (here.y + 1.62), Math.hypot(dx, dz))); game().advance(1 / 60);
+        game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.2);
+        return game().snapshot().barter?.ask ?? null;
+      },
+    });
+  });
+  const asked = await page.evaluate(() => ({ ask: wares(0)!, screen: game().snapshot().screen, day: game().snapshot().day }));
+  expect(asked).toMatchObject({ screen: "barter", day: 1, ask: { hamlet: "Stoneby", covered: false, met: false, days: 3 } });
+  expect(asked.ask.want.count).toBeGreaterThan(0);
+  await expect(page.locator(".offer[data-offer]")).toHaveCount(4);
+  const row = page.locator(".offer.ask");
+  await expect(row).toHaveCount(1);
+  await expect(row).not.toHaveClass(/ready/);
+  await expect(row).toContainText("Stoneby asks for");
+  // Empty-handed, nothing passes.
+  await row.click();
+  expect(await page.evaluate(() => ({ met: game().snapshot().barter!.ask!.met, refused: game().events().some((event) => event.kind === "trade-refused") }))).toEqual({ met: false, refused: true });
+  // With what is asked in the pack the row lights; a click hands it over, the thanks come back, and the hamlet asks no more for now.
+  await page.evaluate((want) => { game().give(want.key, want.count + 1); game().advance(0.1); }, asked.ask.want);
+  await expect(row).toHaveClass(/ready/);
+  const thanksBefore = await page.evaluate((key) => game().inspectInventory()[key] ?? 0, asked.ask.thanks.key);
+  await row.click();
+  const turn = await page.evaluate(([want, thanks]) => {
+    game().advance(0.3);
+    return { left: game().inspectInventory()[want!] ?? 0, got: game().inspectInventory()[thanks!] ?? 0, ask: game().snapshot().barter!.ask!, done: game().events().filter((event) => event.kind === "ask-met").map((event) => [event.subject, event.value]), milestone: game().snapshot().milestones.includes("ask"), said: [...document.querySelectorAll("#chat-log div, #chat div")].some((line) => line.textContent?.startsWith("Stoneby thanks you for the")) };
+  }, [asked.ask.want.key, asked.ask.thanks.key]);
+  expect(turn.left).toBe(1);
+  expect(turn.got).toBe(thanksBefore + asked.ask.thanks.count);
+  expect(turn.ask).toMatchObject({ met: true, covered: false });
+  expect(turn.done).toEqual([["-5,-1", 1]]);
+  expect(turn.milestone).toBe(true);
+  expect(turn.said).toBe(true);
+  await expect(row).toHaveClass(/met/);
+  await expect(row).toContainText("Stoneby has what it asked for, and will think of something else in 3 days");
+  // A second click hands over nothing more, and the hamlet's other peddler knows it too.
+  await row.click();
+  expect(await page.evaluate((want) => { game().advance(0.1); return game().inspectInventory()[want] ?? 0; }, asked.ask.want.key)).toBe(1);
+  expect(await page.evaluate(() => wares(1))).toMatchObject({ hamlet: "Stoneby", met: true, want: asked.ask.want });
+  // Three days on the hamlet has thought of something else; the turn done is written by its name in the journal.
+  const later = await page.evaluate(() => { game().command("/time add 72000"); game().advance(0.2); return { ask: wares(0)!, day: game().snapshot().day, places: game().inspectPlaces().map((place) => [place.name, place.asksMet]) }; });
+  expect(later.day).toBe(4);
+  expect(later.ask).toMatchObject({ hamlet: "Stoneby", met: false, days: 3 });
+  expect(later.ask.want.key).not.toBe(asked.ask.want.key);
+  expect(later.places).toContainEqual(["Stoneby", 1]);
+  await page.evaluate(() => { game().press("escape"); game().advance(0.2); });
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal-places li span").first()).toContainText("a good turn done");
+  // Good turns are kept with the world.
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { game().press("continue"); game().advance(0.05); game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3&store=local");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('.title [data-hud-action="continue"]');
+  expect(await page.evaluate(() => { game().advance(0.5); return game().inspectPlaces().map((place) => [place.name, place.asksMet]); })).toContainEqual(["Stoneby", 1]);
   expect(pageErrors).toEqual([]);
 });
 

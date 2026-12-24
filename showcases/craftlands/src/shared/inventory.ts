@@ -16,6 +16,29 @@ export function sameItem(a: SlotValue, b: SlotValue): boolean {
   return a !== null && b !== null && a.key === b.key && a.damage === b.damage;
 }
 
+/**
+ * A run of slots put in order: like stacks are pressed together into as few as will hold them, then everything is
+ * laid out by rank with the gaps closed — full stacks before the odd one, the less worn tool before the more.
+ */
+export function tidySlots(slots: readonly SlotValue[], rank: (key: string) => number): SlotValue[] {
+  const kinds = new Map<string, { key: string; damage: number; count: number }>();
+  for (const slot of slots) {
+    if (slot === null) continue;
+    const id = `${slot.key}#${slot.damage}`;
+    const kind = kinds.get(id);
+    if (kind === undefined) kinds.set(id, { key: slot.key, damage: slot.damage, count: slot.count }); else kind.count += slot.count;
+  }
+  const ordered = [...kinds.values()].sort((a, b) => rank(a.key) - rank(b.key) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) || a.damage - b.damage);
+  const tidy: SlotValue[] = [];
+  for (const kind of ordered) {
+    const most = maxStack(kind.key);
+    for (let left = kind.count; left > 0; left -= most) tidy.push(stack(kind.key, Math.min(most, left), kind.damage));
+  }
+  // Pressing stacks together never needs more slots than there were; the rest stand empty.
+  while (tidy.length < slots.length) tidy.push(null);
+  return tidy;
+}
+
 export class Container {
   readonly slots: SlotValue[];
 

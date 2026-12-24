@@ -28,17 +28,18 @@ import { BLANK_HANGING, HANGING_CELLS, HANGING_PAINTS, HANGING_VIEW_RANGE, hangi
 import { DEEPBREATH_PACE, EFFECTS, EFFECT_KINDS, FLEET_PACE, MENDING_INTERVAL_TICKS, STONESKIN_SHARE, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { DYES, GLASS, ICE, SAND, SNOW_LAYER } from "./shared/blocks.js";
 import { AIR, AMBER_ORE, BED, BEDROCK, CACTUS, CHEST, COAL_ORE, COBBLESTONE, SKEP, SKEP_FULL, CRAFTING_TABLE, DEWBERRY_BUSH, DEWBERRY_BUSH_RIPE, DIAMOND_ORE, GOLD_ORE, DIRT, FACING_OFFSET, FURNACE, FURNACE_LIT, GRASS, IRON_ORE, LADDER, LANTERN, LOG, OAK_DOOR, OAK_FENCE, OAK_SLAB, OAK_STAIRS, OBSIDIAN, PLANKS, STONE, SUNGRAIN, TILLED_SOIL, TILLED_SOIL_WET, RUSHES, RUSH_STALK, SPOREKEG, TORCH, WATER, WHETSTONE, blockById, blockByKey, canHarvest, fluidHeight, isFullCube, miningSeconds, type BlockDefinition, type ToolType } from "./shared/blocks.js";
-import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
+import { Container, GRADE_NAMES, MAX_GRADE, clickSlot, gradeOf, honingCost, sameItem, stack, tidySlots, transferStack, wearOf, wearTool, withGrade, type SlotValue } from "./shared/inventory.js";
 import { CREATIVE_ITEMS, armorOf, armorReduction, itemByKey, itemForBlock } from "./shared/items.js";
 import { MOB_DEFINITIONS, SQUALL_PASSES, createMob, createMobRng, damageMob, deserializeMobs, feedMob, serializeMobs, spawnMobs, stepMobs, type Mob, type MobKind } from "./shared/mobs.js";
 import { hash3 } from "./shared/noise.js";
 import { peddlerName, peddlerOffers } from "./shared/barter.js";
+import { askDaysLeft, askPeriod, hamletAsk } from "./shared/asks.js";
 import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
 import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./shared/recipes.js";
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
 import {
   AUTOSAVE_TICKS, DAY_TICKS, DEFAULT_SEED, DT, NEUTRAL_HELD, NEUTRAL_MOVE, PLAYER_ID, SAVE_SLOT, SAVE_VERSION, START_TIME, TUNING, bearingOf, formatClock, xpForLevel,
-  type Action, type CraftlandsEvent, type Place, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
+  type Action, type CraftlandsEvent, type HamletAsk, type Place, type CraftlandsSnapshot, type FurnaceSnapshot, type GameMode, type HeldInput, type ItemEntitySnapshot, type MobSnapshot, type MoveInput, type Phase, type Scenario, type Screen, type TargetSnapshot, type Waymark, type WeatherKind,
 } from "./shared/state.js";
 import { BIOME, BIOME_NAMES, CHUNK, GLOAM_Z, HEIGHT, SEA_LEVEL, realmAt, stampTree, treeKindFor, type Realm } from "./shared/terrain.js";
 import { SKYLINE_STRIDE, World, isChestState, type ChestState, type FurnaceState, type Vec3 } from "./shared/world.js";
@@ -122,8 +123,11 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "buckler", title: "Turned Aside", description: "Meet a blow with a raised buckler", item: "*turned", icon: "buckler" },
   { id: "note", title: "Word from the Water", description: "Read a note the water gave up", item: "*note", icon: "bottled_note" },
   { id: "told", title: "As the Note Said", description: "Find a place a note told of", item: "*told", icon: "chart" },
+  { id: "ask", title: "A Good Turn", description: "Bring a hamlet what it asks for", item: "*ask", icon: "bread" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
+/** The order a tidied pack is laid out in: the order of the creative stores. */
+const TIDY_RANK: ReadonlyMap<string, number> = new Map(CREATIVE_ITEMS.map((key, index) => [key, index] as const));
 /** Harm that armour cannot meet. */
 const UNARMOURED_SOURCES: ReadonlySet<string> = new Set(["fall", "void", "drowning", "starvation", "lava", "command", "restore"]);
 
@@ -151,11 +155,15 @@ export interface CraftlandsGame {
   beltSwap(container: SlotContainer, index: number, belt: number): boolean;
   /** Gathers matching stacks from the rest of the pack into a pack slot, up to a full stack (a double click). */
   gatherStack(index: number): boolean;
+  /** Puts the pack proper (not the belt), or the open chest, in order: like stacks pressed together, gaps closed. */
+  tidy(container: "inventory" | "chest"): boolean;
   writeSign(text: string): boolean;
   /** Sets down the picture painted on the open hanging (256 hex digits, row by row) and closes the easel; false if it asks for a paint that is not to hand. */
   paintHanging(picture: string): boolean;
   /** Makes one of the open peddler's swaps (as many times as the pack covers with `all`); false if it cannot be made. */
   trade(index: number, all?: boolean): boolean;
+  /** Hands the hamlet whose peddler is open what it asks for, if the pack holds it and it has not been brought already. */
+  answerAsk(): boolean;
   command(text: string): void;
   /** Puts things in the pack; `damage` is a tool's packed wear and edge, for setting up worn or honed ones. */
   give(key: string, count: number, damage?: number): void;
@@ -420,6 +428,7 @@ type SaveShape = Readonly<{
   readonly unlocked?: SaveValue;
   readonly discovered?: SaveValue;
   readonly rumoured?: SaveValue;
+  readonly asks?: SaveValue;
   readonly met?: SaveValue;
   readonly timeTicks: number;
   readonly weather?: SaveValue;
@@ -586,6 +595,8 @@ class Game implements CraftlandsGame {
   private readonly discovered = new Set<string>();
   /** Landmarks a bottled note has told of and the wayfarer has not yet seen, by cell. */
   private readonly rumoured = new Set<string>();
+  /** Hamlets helped, by landmark cell: the span of days whose ask was last met, and how many have been met in all. */
+  private readonly asks = new Map<string, { met: number; count: number }>();
   /** Kinds of creature met so far: the journal keeps a note on each. */
   private readonly met = new Set<MobKind>();
   private metList: readonly string[] = Object.freeze([]);
@@ -757,6 +768,7 @@ class Game implements CraftlandsGame {
       unlocked: [...this.unlocked],
       discovered: [...this.discovered],
       rumoured: [...this.rumoured],
+      asks: [...this.asks].map(([key, value]) => [key, value.met, value.count]),
       met: [...this.met],
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
@@ -910,6 +922,8 @@ class Game implements CraftlandsGame {
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
     this.rumoured.clear();
     if (Array.isArray(data.rumoured)) for (const id of data.rumoured) if (typeof id === "string" && !this.discovered.has(id)) this.rumoured.add(id);
+    this.asks.clear();
+    if (Array.isArray(data.asks)) for (const entry of data.asks) if (Array.isArray(entry) && typeof entry[0] === "string" && Number.isSafeInteger(entry[1]) && Number.isSafeInteger(entry[2]) && (entry[2] as number) > 0) this.asks.set(entry[0], { met: entry[1] as number, count: entry[2] as number });
     this.met.clear();
     if (Array.isArray(data.met)) for (const kind of data.met) if (typeof kind === "string" && MOB_DEFINITIONS[kind as MobKind] !== undefined) this.met.add(kind as MobKind);
     this.metList = Object.freeze([...this.met]);
@@ -989,6 +1003,7 @@ class Game implements CraftlandsGame {
     this.unlocked.clear();
     this.discovered.clear();
     this.rumoured.clear();
+    this.asks.clear();
     this.met.clear();
     this.metList = Object.freeze([]);
     this.lastFall = null;
@@ -4729,6 +4744,48 @@ class Game implements CraftlandsGame {
     return { mob, x: mob.home?.x ?? mob.position.x, z: mob.home?.z ?? mob.position.z };
   }
 
+  /** The hamlet a post belongs to, if it stands in one. */
+  private hamletAt(x: number, z: number): Structure | null {
+    const cellX = Math.floor(x / STRUCTURE_CELL); const cellZ = Math.floor(z / STRUCTURE_CELL);
+    for (let dz = -1; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) {
+      const structure = this.world.generator.structureInCell(cellX + dx, cellZ + dz);
+      if (structure !== null && structure.kind === "hamlet" && Math.hypot(structure.x + 0.5 - x, structure.z + 0.5 - z) <= structure.radius + 8) return structure;
+    }
+    return null;
+  }
+
+  /** What the hamlet of the open peddler asks for just now. */
+  private openAsk(): HamletAsk | null {
+    const post = this.barterPost();
+    const hamlet = post === null ? null : this.hamletAt(post.x, post.z);
+    if (hamlet === null) return null;
+    const day = Math.floor(this.playTicks / DAY_TICKS) + 1;
+    const asked = hamletAsk(hamlet.cellX, hamlet.cellZ, askPeriod(day), this.world.seed);
+    return Object.freeze({ hamlet: hamlet.name, want: asked.want, thanks: asked.thanks, covered: this.inventory.count(asked.want.key) >= asked.want.count, met: this.asks.get(`${hamlet.cellX},${hamlet.cellZ}`)?.met === askPeriod(day), days: askDaysLeft(day) });
+  }
+
+  answerAsk(): boolean {
+    if (this.isDisposed || this.phase !== "playing") return false;
+    const post = this.barterPost();
+    const hamlet = post === null ? null : this.hamletAt(post.x, post.z);
+    const asked = this.openAsk();
+    if (hamlet === null || asked === null) return false;
+    if (asked.met || !asked.covered) { this.emit("trade-refused", asked.thanks.key); return false; }
+    this.inventory.remove(asked.want.key, asked.want.count);
+    const leftover = this.inventory.add(asked.thanks.key, asked.thanks.count, HOTBAR);
+    if (leftover > 0) this.spawnItem(asked.thanks.key, leftover, 0, this.eyePosition(), this.player.yaw, 2);
+    const key = `${hamlet.cellX},${hamlet.cellZ}`;
+    const count = (this.asks.get(key)?.count ?? 0) + 1;
+    this.asks.set(key, { met: askPeriod(Math.floor(this.playTicks / DAY_TICKS) + 1), count });
+    if (this.mode === "survival") this.addXp(10);
+    this.pendingObtained.add(asked.thanks.key);
+    this.pendingObtained.add("*ask");
+    this.chat(`${hamlet.name} thanks you for the ${(itemByKey(asked.want.key)?.name ?? asked.want.key).toLowerCase()}`);
+    this.dirtySinceSave = true;
+    this.emit("ask-met", key, count);
+    return true;
+  }
+
   trade(index: number, all = false): boolean {
     if (this.isDisposed || this.phase !== "playing") return false;
     const post = this.barterPost();
@@ -4821,6 +4878,32 @@ class Game implements CraftlandsGame {
     } else return false;
     this.dirtySinceSave = true;
     this.emit("belt-swap", container, belt);
+    this.publishFrame();
+    return true;
+  }
+
+  tidy(container: "inventory" | "chest"): boolean {
+    if (this.isDisposed || this.phase !== "playing" || this.screen === "none" || this.screen === "chat" || this.screen === "sign" || this.screen === "easel") return false;
+    const rank = (key: string): number => TIDY_RANK.get(key) ?? TIDY_RANK.size;
+    const changed = (before: readonly SlotValue[], after: readonly SlotValue[]): boolean => before.some((slot, index) => { const other = after[index] ?? null; return slot === null ? other !== null : other === null || slot.key !== other.key || slot.count !== other.count || slot.damage !== other.damage; });
+    let stacks = 0;
+    if (container === "chest") {
+      const chest = this.currentChest();
+      if (chest === null) return false;
+      const before = chest.slots.map((slot) => (slot === null ? null : stack(slot.key, slot.count, slot.damage)));
+      const after = tidySlots(before, rank);
+      if (!changed(before, after)) return false;
+      chest.slots = after.map((slot) => (slot === null ? null : { key: slot.key, count: slot.count, damage: slot.damage }));
+      stacks = after.filter((slot) => slot !== null).length;
+    } else {
+      const before = MAIN.map((slot) => this.inventory.get(slot));
+      const after = tidySlots(before, rank);
+      if (!changed(before, after)) return false;
+      MAIN.forEach((slot, index) => this.inventory.set(slot, after[index] ?? null));
+      stacks = after.filter((slot) => slot !== null).length;
+    }
+    this.dirtySinceSave = true;
+    this.emit("tidied", container, stacks);
     this.publishFrame();
     return true;
   }
@@ -5187,7 +5270,7 @@ class Game implements CraftlandsGame {
       barter: (() => {
         const post = this.barterPost();
         if (post === null) return null;
-        return Object.freeze({ name: peddlerName(post.x, post.z, this.world.seed), offers: Object.freeze(peddlerOffers(post.x, post.z, this.world.seed).map((offer) => Object.freeze({ give: offer.give, get: offer.get, stock: Math.floor(this.inventory.count(offer.give.key) / offer.give.count) }))) });
+        return Object.freeze({ name: peddlerName(post.x, post.z, this.world.seed), offers: Object.freeze(peddlerOffers(post.x, post.z, this.world.seed).map((offer) => Object.freeze({ give: offer.give, get: offer.get, stock: Math.floor(this.inventory.count(offer.give.key) / offer.give.count) }))), ask: this.openAsk() });
       })(),
       bobber: this.bobber === null ? null : Object.freeze({ position: this.bobber.position, state: this.bobber.state, biting: this.bobber.bite > 0 }),
       quills: Object.freeze(this.quills.map((quill) => Object.freeze({ id: quill.id, position: quill.position, velocity: quill.velocity, stuck: quill.stuck }))),
@@ -5468,7 +5551,7 @@ class Game implements CraftlandsGame {
       const [cellX, cellZ] = key.split(",").map(Number);
       const structure = Number.isSafeInteger(cellX) && Number.isSafeInteger(cellZ) ? this.world.generator.structureInCell(cellX!, cellZ!) : null;
       if (structure === null) return;
-      listed.push({ place: Object.freeze({ id: rumour ? `rumour:${key}` : key, kind: structure.kind, name: rumour ? `Told of: ${LANDMARK_RUMOUR[structure.kind]}` : structure.name, icon: rumour ? "bottled_note" : LANDMARK_ICON[structure.kind], x: structure.x + 0.5, z: structure.z + 0.5, rumour, gloam: realmAt(structure.z) === "gloam" }), distance: Math.hypot(structure.x + 0.5 - position.x, structure.z + 0.5 - position.z) });
+      listed.push({ place: Object.freeze({ id: rumour ? `rumour:${key}` : key, kind: structure.kind, name: rumour ? `Told of: ${LANDMARK_RUMOUR[structure.kind]}` : structure.name, icon: rumour ? "bottled_note" : LANDMARK_ICON[structure.kind], x: structure.x + 0.5, z: structure.z + 0.5, rumour, gloam: realmAt(structure.z) === "gloam", asksMet: rumour ? 0 : this.asks.get(key)?.count ?? 0 }), distance: Math.hypot(structure.x + 0.5 - position.x, structure.z + 0.5 - position.z) });
     };
     for (const key of this.discovered) list(key, false);
     for (const key of this.rumoured) list(key, true);

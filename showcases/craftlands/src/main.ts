@@ -48,6 +48,10 @@ export interface CraftlandsHandle {
   /** Sets down a picture (256 hex digits, row by row) on the hanging the easel has open; false if it is refused. */
   paintHanging(cells: string): boolean;
   trade(index: number, all?: boolean): boolean;
+  /** Puts the pack proper, or the open chest, in order. */
+  tidy(container?: "inventory" | "chest"): boolean;
+  /** Hands the open peddler's hamlet what it asks for. */
+  answerAsk(): boolean;
   command(text: string): void;
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
@@ -255,7 +259,7 @@ const removers: Array<() => void> = [];
 /** Blocks along each side of the wayfinder's chart. */
 const CHART_SIZE = 96;
 const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-const GAME_KEYS = new Set(["KeyJ", "KeyC", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
+const GAME_KEYS = new Set(["KeyJ", "KeyC", "KeyR", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
 let game: CraftlandsGame | null = null;
 let renderer: CraftlandsRenderer | null = null;
 let icons: IconPainter | null = null;
@@ -527,6 +531,16 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
         row.append(give, arrow(), get, label);
         list.append(row);
       });
+      // A hamlet's peddler also carries the hamlet's ask: what it is short of, and what it gives in thanks.
+      const ask = snapshot.barter?.ask ?? null;
+      if (ask !== null) {
+        const row = document.createElement("button"); row.type = "button"; row.className = "offer ask"; row.dataset["ask"] = "1";
+        const want = document.createElement("div"); want.className = "slot"; paintSlot(want, { key: ask.want.key, count: ask.want.count, damage: 0 });
+        const thanks = document.createElement("div"); thanks.className = "slot"; paintSlot(thanks, { key: ask.thanks.key, count: ask.thanks.count, damage: 0 });
+        const label = document.createElement("span"); label.className = "ask-label";
+        row.append(want, arrow(), thanks, label);
+        list.append(row);
+      }
       panelTop.append(list);
     } else if (snapshot.screen === "furnace") {
       panelTitle.textContent = "Furnace";
@@ -562,7 +576,18 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const paintPanel = (snapshot: CraftlandsSnapshot): void => {
     const key = `${snapshot.screen}:${snapshot.mode}:${snapshot.barter?.name ?? ""}:${snapshot.chest?.length ?? 0}`;
     if (key !== builtScreen) { builtScreen = key; buildPanel(snapshot); }
-    if (snapshot.barter !== null) panelTop.querySelectorAll<HTMLElement>(".offer").forEach((row, index) => row.classList.toggle("ready", (snapshot.barter?.offers[index]?.stock ?? 0) > 0));
+    if (snapshot.barter !== null) {
+      panelTop.querySelectorAll<HTMLElement>(".offer[data-offer]").forEach((row, index) => row.classList.toggle("ready", (snapshot.barter?.offers[index]?.stock ?? 0) > 0));
+      const ask = snapshot.barter.ask; const row = panelTop.querySelector<HTMLElement>(".offer.ask");
+      if (ask !== null && row !== null) {
+        row.classList.toggle("ready", ask.covered && !ask.met);
+        row.classList.toggle("met", ask.met);
+        const later = ask.days === 1 ? "tomorrow" : `in ${ask.days} days`;
+        const text = ask.met ? `${ask.hamlet} has what it asked for, and will think of something else ${later}` : `${ask.hamlet} asks for ${(itemByKey(ask.want.key)?.name ?? ask.want.key).toLowerCase()}, and gives ${(itemByKey(ask.thanks.key)?.name ?? ask.thanks.key).toLowerCase()} in thanks`;
+        const label = row.querySelector<HTMLElement>(".ask-label");
+        if (label !== null && label.textContent !== text) label.textContent = text;
+      }
+    }
     snapshot.inventory.forEach((value, index) => { const element = panelSlots.get(`inventory:${index}`); if (element !== undefined) paintSlot(element, value); });
     snapshot.craftGrid.forEach((value, index) => { const element = panelSlots.get(`craft:${index}`); if (element !== undefined) paintSlot(element, value); });
     snapshot.armor.forEach((value, index) => { const element = panelSlots.get(`armor:${index}`); if (element !== undefined) paintSlot(element, value); });
@@ -852,6 +877,10 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "Space") game?.press("jump");
   else if (event.code === "ShiftLeft" || event.code === "ShiftRight") game?.press("sneak-start");
   else if (event.code === "ControlLeft" || event.code === "ControlRight") game?.press("sprint-start");
+  else if (event.code === "KeyR") {
+    // R with a panel open puts in order whatever the pointer is over — the open chest, or else the pack.
+    if (snapshot?.phase === "playing" && snapshot.screen !== "none") tidy(hoverSlot?.isConnected === true && hoverSlot.dataset["container"] === "chest" ? "chest" : "inventory");
+  }
   else if (event.code.startsWith("Digit")) {
     // A number key over a slot in an open panel swaps that slot with the belt slot of that number.
     const over = snapshot?.phase === "playing" && snapshot.screen !== "none" && hoverSlot?.isConnected === true && hoverSlot.offsetParent !== null ? hoverSlot : null;
@@ -961,6 +990,13 @@ listen(document, "mousemove", ((event: MouseEvent) => {
 }) as EventListener);
 listen(document, "mousedown", ((event: MouseEvent) => {
   unlockAudio();
+  const askRow = (event.target as HTMLElement | null)?.closest<HTMLElement>(".offer[data-ask]") ?? null;
+  if (askRow !== null && game !== null) {
+    event.preventDefault();
+    game.answerAsk();
+    stepTestFrame();
+    return;
+  }
   const offerRow = (event.target as HTMLElement | null)?.closest<HTMLElement>(".offer[data-offer]") ?? null;
   if (offerRow !== null && game !== null) {
     event.preventDefault();
@@ -1020,6 +1056,16 @@ listen(document, "touchend", ((event: TouchEvent) => {
   const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>(".panel .slot[data-container]") ?? null;
   if (slot !== null && slot.dataset["longPressed"] === "1") { delete slot.dataset["longPressed"]; event.preventDefault(); }
 }) as EventListener, { passive: false });
+/** Tidies a container and says so with a sound: a rustle when things moved, a dull click when all was in order already. */
+function tidy(container: "inventory" | "chest"): boolean {
+  const moved = game?.tidy(container) ?? false;
+  playSound("click", moved ? 0.5 : 0.25, moved ? 1.3 : 0.7);
+  stepTestFrame();
+  return moved;
+}
+// The Tidy button does both at once: the open chest, if there is one, and the pack.
+listen(requireElement<HTMLElement>("#btn-tidy"), "click", (() => { const chest = game?.snapshot().screen === "chest" ? tidy("chest") : false; const pack = tidy("inventory"); void (chest || pack); }) as EventListener);
+
 listen(document, "mouseup", ((event: MouseEvent) => {
   if (event.button === 2) trail = null;
   if (event.button === 0) game?.press("attack-end");
@@ -1303,6 +1349,7 @@ function wireSounds(target: CraftlandsGame): void {
       case "barter-opened": playSound("mob.peddler", 0.7, 1); break;
       case "traded": playSound("pop", 0.6, 1.2); playSound("orb", 0.4, 0.9); break;
       case "trade-refused": playSound("click", 0.3, 0.7); break;
+      case "ask-met": playSound("pop", 0.6, 1.0); playSound("orb", 0.5, 1.2); break;
       case "skiff-launched": playSound(event.subject === "water" ? "splash" : "hit.wood", 0.6, 0.9); break;
       case "skiff-boarded": playSound("hit.wood", 0.5, 0.8); break;
       case "skiff-left": playSound("hit.wood", 0.4, 1.1); break;
@@ -1477,7 +1524,7 @@ function openJournal(): void {
   for (const place of listed) {
     const away = Math.hypot(place.x - feet.x, place.z - feet.z);
     const way = place.gloam !== here ? (place.gloam ? "In the Gloam" : "In the waking world") : away < 12 ? "Here" : `${Math.max(10, Math.round(away / 10) * 10)} paces to the ${bearingOf(place.x - feet.x, place.z - feet.z)}`;
-    entry(places, icons?.icon(place.icon) ?? "", place.name, way, place.rumour ? "rumour" : "");
+    entry(places, icons?.icon(place.icon) ?? "", place.name, place.asksMet === 0 ? way : `${way} · ${place.asksMet === 1 ? "a good turn done" : `${place.asksMet} good turns done`}`, place.rumour ? "rumour" : "");
   }
   if (listed.length === 0) entry(places, "", "Nowhere yet", "Landmarks you come upon, or read of in a bottled note, are written here", "nowhere");
   const foundCount = listed.filter((place) => !place.rumour).length;
@@ -1804,6 +1851,8 @@ const handle: CraftlandsHandle = Object.freeze({
   writeSign(text: string) { const done = game?.writeSign(text) ?? false; stepTestFrame(); return done; },
   paintHanging(cells: string) { const done = game?.paintHanging(cells) ?? false; stepTestFrame(); return done; },
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
+  tidy(container: "inventory" | "chest" = "inventory") { return game?.tidy(container) ?? false; },
+  answerAsk() { return game?.answerAsk() ?? false; },
   command(text: string) { game?.command(text); },
   give(key: string, count: number, damage?: number) { game?.give(key, count, damage); },
   setMode(next: GameMode) { game?.setMode(next); },
