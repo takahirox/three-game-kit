@@ -64,7 +64,7 @@ export interface CraftlandsHandle {
   command(text: string): void;
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
-  setOption(key: "distance" | "fov" | "sensitivity" | "volume" | "shadows" | "music" | "invert" | "bob" | "far" | "clouds", value: number): void;
+  setOption(key: "distance" | "fov" | "sensitivity" | "volume" | "shadows" | "music" | "invert" | "bob" | "far" | "clouds" | "hop", value: number): void;
   /** What the options stand at, and the level the music is being played at (0 to 1). */
   inspectOptions(): Readonly<Record<string, number>>;
   /** Holds or lets go the squint (the C key), for tests. */
@@ -1487,10 +1487,10 @@ function updateListener(snapshot: CraftlandsSnapshot): void {
 
 // --- Options (persisted per browser) -------------------------------------------------------
 
-interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; music: number; invert: number; bob: number; far: number; clouds: number; }
-const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "music", "invert", "bob", "far", "clouds"] as const;
+interface Options { distance: number; fov: number; sensitivity: number; volume: number; shadows: number; music: number; invert: number; bob: number; far: number; clouds: number; hop: number; }
+const OPTION_KEYS = ["distance", "fov", "sensitivity", "volume", "shadows", "music", "invert", "bob", "far", "clouds", "hop"] as const;
 /** Settings that are a switch, not an amount, and what each position is called. */
-const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"], far: ["off", "on"], clouds: ["off", "on"] };
+const SWITCHES: Readonly<Partial<Record<keyof Options, readonly [string, string]>>> = { shadows: ["off", "on"], invert: ["as it moves", "inverted"], bob: ["still", "on"], far: ["off", "on"], clouds: ["off", "on"], hop: ["left to you", "hopped for you"] };
 const OPTIONS_KEY = "craftlands:options";
 let forcedSquint = false;
 let padSquint = false;
@@ -1802,7 +1802,7 @@ function closeJournal(): boolean {
 }
 
 // The long view is on for play and off under test, where frames are counted and the land beyond the chunks is not the subject.
-const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1, music: 100, invert: 0, bob: 1, far: mode === "test" ? 0 : 1, clouds: mode === "test" ? 0 : 1 };
+const options: Options = { distance: 6, fov: 70, sensitivity: 100, volume: 100, shadows: 1, music: 100, invert: 0, bob: 1, far: mode === "test" ? 0 : 1, clouds: mode === "test" ? 0 : 1, hop: touchMode && mode !== "test" ? 1 : 0 };
 
 function loadOptions(): void {
   if (mode === "test") return;
@@ -1831,6 +1831,7 @@ function applyOptions(): void {
   renderer?.setLongView(options.far >= 1);
   renderer?.setCloudShadows(options.clouds >= 1);
   renderer?.setShadows(options.shadows >= 1);
+  game?.setAutoHop(options.hop >= 1);
   if (game !== null && game.inspectWorld().simulationDistance !== options.distance) game.setSimulationDistance(options.distance);
   for (const input of document.querySelectorAll<HTMLInputElement>("input[data-option]")) {
     const key = input.dataset["option"] as keyof Options;

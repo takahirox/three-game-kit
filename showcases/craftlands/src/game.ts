@@ -183,6 +183,8 @@ export interface CraftlandsGame {
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
   setSimulationDistance(chunks: number): void;
+  /** Whether a block-high step met while walking is hopped without the jump being asked for. */
+  setAutoHop(on: boolean): void;
   loadScenario(id: Scenario): void;
   setTimeOfDay(fraction: number): void;
   snapshot(): CraftlandsSnapshot;
@@ -617,6 +619,9 @@ class Game implements CraftlandsGame {
   /** Hamlets helped, by landmark cell: the span of days whose ask was last met, and how many have been met in all. */
   private readonly asks = new Map<string, { met: number; count: number }>();
   /** Chunks walked near, for the unrolled chart, and the chunk the wayfarer was last seen in. */
+  /** The hop: on, a block-high step in the way is jumped without asking; `bumped` is whether last tick's walking was stopped sideways. */
+  private autoHop = false;
+  private bumped = false;
   /** What is worth telling of the journey, oldest first: see `tell`. */
   private days: DayNote[] = [];
   /** The place the wayfarer is making for, by `Place` id. */
@@ -1961,6 +1966,9 @@ class Game implements CraftlandsGame {
     if (jump) player.lastSpaceTick = tick;
     // Holding jump keeps rising while flying and keeps swimming up.
     const holdingJump = this.held.jump && !uiOpen;
+    // With the hop on, a step that stopped the wayfarer last tick is taken as if the jump had been asked for.
+    const hop = this.autoHop && this.bumped && !jump && player.grounded && !player.flying && !inWater && !player.inLava && !onLadder && !sneaking && !uiOpen && this.stepInTheWay(wishX, wishZ);
+    if (hop) { vy = TUNING.jumpSpeed; player.grounded = false; player.lastJumpTick = tick; this.addExhaustion(player.sprinting ? 0.2 : 0.05); this.emit("jumped", PLAYER_ID, 1); }
     if (player.flying) {
       const rise = jump || holdingJump ? 1 : 0;
       const sink = this.held.sneak ? 1 : 0;
@@ -2001,6 +2009,7 @@ class Game implements CraftlandsGame {
     const height = sneaking ? TUNING.sneakHeight : TUNING.height;
     const resolved = moveWithCollision(this.world, player.position, TUNING.halfWidth, height, vx * DT, vy * DT, vz * DT, sneaking && player.grounded, player.flying ? 0 : TUNING.stepHeight);
     this.pushingWall = onLadder && (resolved.hitX || resolved.hitZ) && (Math.abs(wishX) > 0.1 || Math.abs(wishZ) > 0.1);
+    this.bumped = resolved.hitX || resolved.hitZ;
     this.stepLift = resolved.stepped > 0 ? Math.min(0.7, this.stepLift + resolved.stepped) : this.stepLift < 0.004 ? 0 : this.stepLift * 0.82;
     const moved = Math.hypot(resolved.position.x - player.position.x, resolved.position.z - player.position.z);
     player.walkPhase += moved * 4;
@@ -5267,6 +5276,30 @@ class Game implements CraftlandsGame {
     if (leftover > 0) this.spawnItem(key, leftover, 0, this.eyePosition(), this.player.yaw, 1);
     this.dirtySinceSave = true;
     this.emit("gave", key, count - leftover);
+  }
+
+  setAutoHop(on: boolean): void { this.autoHop = on; }
+
+  /**
+   * Whether a step stands in the way of where the wayfarer is trying to go that a hop would clear: a block-high
+   * rise (more than a stride takes) with room for the body on top of it, and room overhead to leave the ground.
+   */
+  private stepInTheWay(wishX: number, wishZ: number): boolean {
+    const length = Math.hypot(wishX, wishZ);
+    if (length < 0.2) return false;
+    const at = this.player.position;
+    const reach = TUNING.halfWidth + 0.3;
+    const px = Math.floor(at.x); const pz = Math.floor(at.z); const y = Math.floor(at.y + 0.05);
+    if (this.world.definition(px, y + 2, pz).solid) return false;
+    const sx = Math.abs(wishX) / length > 0.3 ? Math.floor(at.x + Math.sign(wishX) * reach) : px;
+    const sz = Math.abs(wishZ) / length > 0.3 ? Math.floor(at.z + Math.sign(wishZ) * reach) : pz;
+    const rises = (x: number, z: number): boolean => {
+      if (x === px && z === pz) return false;
+      const step = this.world.definition(x, y, z);
+      if (!step.solid || step.shape === "fence" || step.shape === "gate" || step.key === "cactus" || y + 1 - at.y <= TUNING.stepHeight) return false;
+      return !this.world.definition(x, y + 1, z).solid && !this.world.definition(x, y + 2, z).solid;
+    };
+    return rises(sx, sz) || rises(sx, pz) || rises(px, sz);
   }
 
   setSimulationDistance(chunks: number): void {

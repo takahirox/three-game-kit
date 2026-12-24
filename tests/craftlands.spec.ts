@@ -405,6 +405,34 @@ test("Craftlands homesteads: shaped blocks, doors, ladders and farming", async (
   expect(laidOut.result).toMatchObject({ key: "stick", count: 4 });
   expect(laidOut.events).toContain("recipe-filled:stick");
   expect(await page.evaluate(() => game().fillRecipe(9_999))).toBe(false);
+  // --- The hop: off, a block-high step stops the wayfarer; on, it is jumped without asking, but a wall twice as high is not ---
+  const hop = await page.evaluate((base) => {
+    const bx = Math.floor(base.x); const by = Math.floor(base.y) + 20; const bz = Math.floor(base.z);
+    game().setMove(0, 0);
+    if (game().snapshot().screen !== "none") { game().press("escape"); game().advance(0.1); }
+    for (let dz = -9; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) game().command(`/setblock ${bx + dx} ${by} ${bz + dz} stone`);
+    game().command(`/setblock ${bx} ${by + 1} ${bz - 3} stone`);
+    for (let dx = -1; dx <= 1; dx += 1) { game().command(`/setblock ${bx + dx} ${by + 1} ${bz - 8} stone`); game().command(`/setblock ${bx + dx} ${by + 2} ${bz - 8} stone`); }
+    const hops = () => game().events().filter((event) => event.kind === "jumped" && event.value === 1).length;
+    const walk = (seconds: number) => { let top = 0; game().setMove(0, -1); for (let i = 0; i < seconds * 20; i += 1) { game().advance(0.05); top = Math.max(top, game().snapshot().player.position.y); } game().setMove(0, 0); game().advance(0.3); const at = game().snapshot().player.position; return { top: top - by, y: at.y - by, z: at.z - bz, hops: hops() }; };
+    const start = () => { game().command(`/tp ${bx + 0.5} ${by + 1} ${bz + 0.5}`); game().setLook(0, 0); game().advance(0.2); };
+    const before = hops();
+    start();
+    const stopped = walk(1.5);
+    game().setOption("hop", 1);
+    start();
+    const over = walk(3);
+    game().setOption("hop", 0);
+    return { before, stopped, over };
+  }, base);
+  expect(hop.stopped.hops).toBe(hop.before);
+  expect(hop.stopped.y).toBeCloseTo(1, 2);
+  expect(hop.stopped.z).toBeCloseTo(-1.7, 1);
+  // One hop takes the step; the wayfarer comes down the far side and is stopped by the wall, on the ground.
+  expect(hop.over.hops).toBe(hop.before + 1);
+  expect(hop.over.top).toBeGreaterThan(2);
+  expect(hop.over.y).toBeCloseTo(1, 2);
+  expect(hop.over.z).toBeCloseTo(-6.7, 1);
   expect(pageErrors).toEqual([]);
 });
 
