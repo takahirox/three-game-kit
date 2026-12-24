@@ -168,6 +168,7 @@ body.is-pad .lock-hint { display: none; }
 .shutter { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .shutter.blink { animation: shutter-blink .32s ease-out; }
 @keyframes shutter-blink { from { opacity: .7; } to { opacity: 0; } }
+.saved.failed { background: #5a1f1ad9; color: #ffd9d2; font-weight: 700; box-shadow: inset 0 0 0 1px var(--coral); }
 .saved { position: absolute; right: 14px; bottom: 14px; padding: 4px 10px; border-radius: 10px; background: #12252ab8; font-size: 12px; color: var(--muted); }
 .toast { position: absolute; right: 14px; top: 14px; display: flex; align-items: center; gap: 10px; width: 300px; padding: 10px 14px; border-radius: 14px; background: #12252aee; border-left: 5px solid var(--amber); box-shadow: 0 6px 20px #0006; animation: toast-in .45s cubic-bezier(.2, .9, .3, 1.2); }
 .toast[hidden] { display: none; }

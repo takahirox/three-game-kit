@@ -16,6 +16,7 @@ import { SHEET_HEIGHT, SHEET_WIDTH, createSheet, type Sheet, type SheetLand } fr
 import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, type MusicPiece, ambienceMix, musicFor } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
+import { SKYLINE_CELLS, SKYLINE_STRIDE } from "./shared/world.js";
 import { MOB_DEFINITIONS, MOB_NOTES, type MobKind } from "./shared/mobs.js";
 import { MOB_TILE } from "./shared/mob-tiles.js";
 import { createCraftlandsRenderer, type CraftlandsRenderer, type CraftlandsRendererInspection } from "./client/renderer.js";
@@ -660,7 +661,10 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
       root.classList.toggle("is-scorched", snapshot.player.inLava && snapshot.mode !== "creative");
       root.classList.toggle("is-low-health", snapshot.mode !== "creative" && snapshot.player.health <= 4);
       root.classList.toggle("hud-hidden", snapshot.hudHidden);
-      saved.hidden = !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
+      // A save the browser would not keep is said plainly, and for longer, so it is not mistaken for one that was.
+      const unkept = saveFailedTick !== null && snapshot.tick - saveFailedTick < 600;
+      saved.hidden = !unkept && !(snapshot.lastSaveTick !== null && snapshot.tick - snapshot.lastSaveTick < 90);
+      if (saved.classList.contains("failed") !== unkept) { saved.classList.toggle("failed", unkept); saved.textContent = unkept ? "Not saved: the browser would not keep it" : "World saved"; }
       // The veil closes as a stillpool draws the wayfarer under, and lifts again over a moment on the far side.
       veilLevel = snapshot.phase !== "playing" ? 0 : mode === "test" ? Math.min(1, snapshot.sinking * 1.15) : Math.max(Math.min(1, snapshot.sinking * 1.15), veilLevel - 0.04);
       veil.hidden = veilLevel <= 0.01;
@@ -1372,6 +1376,8 @@ function wireSounds(target: CraftlandsGame): void {
       case "keg-lit": playSound("swell", 0.7, 1.3); break;
       case "barter-opened": playSound("mob.peddler", 0.7, 1); break;
       case "traded": playSound("pop", 0.6, 1.2); playSound("orb", 0.4, 0.9); break;
+      case "world-save-failed": saveFailedTick = event.tick; playSound("click", 0.5, 0.5); break;
+      case "world-saved": saveFailedTick = null; break;
       case "trade-refused": playSound("click", 0.3, 0.7); break;
       case "ask-met": playSound("pop", 0.6, 1.0); playSound("orb", 0.5, 1.2); break;
       case "skiff-launched": playSound(event.subject === "water" ? "splash" : "hit.wood", 0.6, 0.9); break;
@@ -1570,11 +1576,36 @@ function openJournal(): void {
 /** Puts the journal away. Returns whether it was open. */
 // --- The chart unrolled: a wide sheet of everywhere walked, opened over the pause menu as the journal is -------
 
+/** What the country is made of where nobody has built: anything else standing in a cell is drawn on the sheet as the wayfarer's work. */
+const WILD = new Set(["air", "stone", "grass_block", "dirt", "sand", "gravel", "snow_block", "snow", "sandstone", "short_grass", "dandelion", "poppy", "cactus", "dead_bush", "basalt", "rushes", "rush_stalk", "duskstone", "gloam_turf", "wispgrass", "starbloom", "peat", "floatleaf", "ribbonweed", "embercap", "ice", "clay", "sapling", "dewberry_bush", "dewberry_bush_ripe", "bedrock", "obsidian"]);
+const wild = (block: ReturnType<typeof blockById>): boolean => block.liquid || block.fluid !== null || WILD.has(block.key) || block.key.endsWith("_ore") || block.key.endsWith("_log") || block.key.endsWith("_leaves");
+/** The skyline last asked after, so a chunk's sixteen cells cost one taking. */
+let heldSkyline: { key: string; cells: Uint8Array | undefined } = { key: "", cells: undefined };
+/** What has been built in a cell, as a tone and the height it stands to; null where the country is as it was made. */
+function builtTone(x: number, z: number): readonly [number, number, number, number] | null {
+  const world = game?.world;
+  if (world === undefined) return null;
+  const cx = Math.floor(x / 16); const cz = Math.floor(z / 16);
+  const key = `${cx},${cz}`;
+  if (heldSkyline.key !== key) heldSkyline = { key, cells: world.skylineNow(cx, cz) };
+  const cells = heldSkyline.cells;
+  if (cells === undefined) return null;
+  const at = ((((Math.floor(z) % 16) + 16) % 16 >> 2) * SKYLINE_CELLS + (((Math.floor(x) % 16) + 16) % 16 >> 2)) * SKYLINE_STRIDE;
+  const ground = cells[at]!; const top = cells[at + 2]!;
+  const standing = top > ground ? blockById(cells[at + 3]!) : null;
+  const made = standing !== null && !wild(standing) ? standing : !wild(blockById(cells[at + 1]!)) ? blockById(cells[at + 1]!) : null;
+  if (made === null) return null;
+  return [(made.color >> 16) & 255, (made.color >> 8) & 255, made.color & 255, made === standing ? top : ground];
+}
+
 /** What the land looks like on the sheet at a column: a tone, and the height it is shaded by (-1 for none). */
 const sheetLand: SheetLand = {
+  stamp(key) { return game?.world.skylineStamp(key) ?? 0; },
   tone(x, z) {
     const generator = game?.world.generator;
     if (generator === undefined) return [0xd6, 0xc3, 0x93, -1];
+    const built = builtTone(x, z);
+    if (built !== null) return built;
     if (realmAt(z) === "gloam") {
       const upper = generator.surveyIsle(x, z, 1);
       const isle = upper >= 0 ? upper : generator.surveyIsle(x, z, 0);
@@ -1603,6 +1634,8 @@ const atlasView = { x: 0, z: 0, fold: 1 };
 let atlasMarks: { id: string; name: string; kind: string; left: number; top: number }[] = [];
 let atlasDrawn = 0;
 const NO_CHUNKS: ReadonlySet<string> = new Set();
+/** The tick of the last save the browser refused, until one is kept. */
+let saveFailedTick: number | null = null;
 
 function drawAtlas(): void {
   const snapshot = game?.snapshot();
@@ -1612,6 +1645,7 @@ function drawAtlas(): void {
   if (sheet === null || sheetSeed !== snapshot.seed) { sheet = createSheet(canvas, sheetLand); sheetSeed = snapshot.seed; }
   const carried = snapshot.inventory.some((slot) => slot?.key === "chart");
   const scale = CHART_SCALES[atlasView.fold] ?? 4;
+  heldSkyline = { key: "", cells: undefined };
   atlasDrawn = sheet.draw({ centreX: atlasView.x, centreZ: atlasView.z, scale }, carried ? game.charted() : NO_CHUNKS);
   requireElement<HTMLElement>("#atlas-none").hidden = carried;
   screen.classList.toggle("far", scale > 4);

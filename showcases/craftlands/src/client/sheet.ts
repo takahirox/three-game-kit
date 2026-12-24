@@ -15,6 +15,8 @@ const MOST_KEPT = 24_000;
 export interface SheetLand {
   /** The colour of the land at a column, and the height it is shaded by. */
   tone(x: number, z: number): readonly [number, number, number, number];
+  /** A number that differs whenever what stands in a chunk may have changed (its key is "cx,cz"); 0 for land as it was made. */
+  stamp?(key: string): number;
 }
 
 export interface SheetView { readonly centreX: number; readonly centreZ: number; readonly scale: number }
@@ -34,11 +36,14 @@ function grain(i: number, j: number): number {
 export function createSheet(canvas: HTMLCanvasElement, land: SheetLand): Sheet {
   const context = canvas.getContext("2d");
   const image = context?.createImageData(SHEET_WIDTH, SHEET_HEIGHT) ?? null;
-  // Sixteen cells of colour to a chunk, worked out once: the land does not change under the chart.
+  // Sixteen cells of colour to a chunk, worked out once and again only when something there has been built or broken.
   const kept = new Map<string, Uint8Array>();
+  const stamps = new Map<string, number>();
   const cells = (cx: number, cz: number, key: string): Uint8Array => {
     let tones = kept.get(key);
-    if (tones !== undefined) return tones;
+    const stamp = land.stamp?.(key) ?? 0;
+    if (tones !== undefined && (stamps.get(key) ?? 0) === stamp) return tones;
+    if (stamp === 0) stamps.delete(key); else stamps.set(key, stamp);
     tones = new Uint8Array(CELLS * CELLS * 3);
     for (let b = 0; b < CELLS; b += 1) for (let a = 0; a < CELLS; a += 1) {
       const x = cx * CHUNK + a * CELL + CELL / 2; const z = cz * CHUNK + b * CELL + CELL / 2;
@@ -49,7 +54,7 @@ export function createSheet(canvas: HTMLCanvasElement, land: SheetLand): Sheet {
       const at = (b * CELLS + a) * 3;
       tones[at] = Math.max(0, Math.min(255, r * shade)); tones[at + 1] = Math.max(0, Math.min(255, g * shade)); tones[at + 2] = Math.max(0, Math.min(255, bl * shade));
     }
-    if (kept.size >= MOST_KEPT) kept.clear();
+    if (kept.size >= MOST_KEPT) { kept.clear(); stamps.clear(); if (stamp !== 0) stamps.set(key, stamp); }
     kept.set(key, tones);
     return tones;
   };
@@ -88,6 +93,6 @@ export function createSheet(canvas: HTMLCanvasElement, land: SheetLand): Sheet {
       context.putImageData(image, 0, 0);
       return drawn;
     },
-    clear() { kept.clear(); },
+    clear() { kept.clear(); stamps.clear(); },
   };
 }
