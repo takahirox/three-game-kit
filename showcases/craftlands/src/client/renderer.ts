@@ -125,6 +125,8 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   readonly atlasCanvas: HTMLCanvasElement;
   /** Draws the frame last presented, if it is still owed. Only a page under test owes one: see the end of `render`. */
   flush(): void;
+  /** The view as a PNG, drawn afresh without the hand or the outline of the block looked at; null once disposed. */
+  capture(): Promise<Blob | null>;
   attachWorld(world: World): void;
   setCamera(eye: Vec3, yaw: number, pitch: number): void;
   emitDebris(position: Vec3, color: number, count: number, seed: number): void;
@@ -1214,6 +1216,21 @@ class Renderer implements CraftlandsRenderer {
   get screenshotReady(): boolean { return this.ready && !this.isDisposed; }
 
   flush(): void { if (this.drawOwed && !this.isDisposed) this.draw(); }
+
+  capture(): Promise<Blob | null> {
+    if (this.isDisposed) return Promise.resolve(null);
+    const hand = this.handVisible;
+    const outline = this.highlight.visible;
+    this.handVisible = false;
+    this.highlight.visible = false;
+    this.draw();
+    // The canvas hands over its picture as it stands at this call; only the packing of it into a file waits.
+    const taken = new Promise<Blob | null>((resolve) => this.renderer.domElement.toBlob(resolve, "image/png"));
+    this.handVisible = hand;
+    this.highlight.visible = outline;
+    this.drawOwed = true;
+    return taken;
+  }
 
   setCamera(eye: Vec3, yaw: number, pitch: number): void {
     if (this.isDisposed) return;

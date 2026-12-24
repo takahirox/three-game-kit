@@ -22,7 +22,7 @@ import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { ARMOR_SLOT_NAMES, CREATIVE_ITEMS, armorOf, itemByKey } from "./shared/items.js";
 import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
-import { DAY_TICKS, SAVE_SLOT, SAVE_VERSION, TUNING, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
+import { DAY_TICKS, SAVE_SLOT, SAVE_VERSION, TUNING, formatClock, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Scenario } from "./shared/state.js";
 
 type HostMode = "normal" | "test";
 interface HostError { readonly source: string; readonly message: string; }
@@ -73,6 +73,8 @@ export interface CraftlandsHandle {
   inspectAmbience(): AmbienceMix | null;
   /** The piece of music the moment calls for. */
   inspectMusic(): MusicPiece | null;
+  /** The postcard F2 would keep, described: its file name, its caption, its size and how many bytes of PNG it is. */
+  postcard(): Promise<Readonly<{ name: string; caption: string; width: number; height: number; bytes: number }> | null>;
   /** The open world's save as the text of the file "Keep a Copy" writes; null where nothing is saved. */
   exportWorld(): string | null;
   /** Puts such a text in the open world's place (the page must be loaded again to open it); says why not when it cannot. */
@@ -130,6 +132,72 @@ function peekWorld(index: number): Readonly<{ day: number; seed: number }> | nul
   } catch { return null; }
 }
 
+// --- Postcards: the view, without hand or HUD, on a card that says where and when it was ---
+
+const CARD_PAPER = "#f6efe0";
+const CARD_INK = "#2b3a3d";
+type Postcard = Readonly<{ name: string; caption: string; width: number; height: number; blob: Blob }>;
+let cardBusy = false;
+
+/** Takes the view and sets it on a card: a cream border, and under the picture the place, the day and hour, and the seed. */
+async function postcard(): Promise<Postcard | null> {
+  if (game === null || renderer === null || cardBusy) return null;
+  const snapshot = game.snapshot();
+  if (snapshot.phase === "title") return null;
+  cardBusy = true;
+  try {
+    const shot = await renderer.capture();
+    if (shot === null) return null;
+    const picture = await createImageBitmap(shot);
+    const border = Math.max(8, Math.round(picture.width * 0.022));
+    const foot = Math.max(28, Math.round(picture.width * 0.052));
+    const card = document.createElement("canvas");
+    card.width = picture.width + border * 2;
+    card.height = picture.height + border + foot;
+    const pen = card.getContext("2d");
+    if (pen === null) return null;
+    pen.fillStyle = CARD_PAPER;
+    pen.fillRect(0, 0, card.width, card.height);
+    pen.drawImage(picture, border, border);
+    const tall = picture.height;
+    picture.close();
+    const place = snapshot.biome;
+    const when = `day ${snapshot.day}, ${formatClock(snapshot.timeOfDay)}`;
+    const caption = `${place} · ${when} · seed ${snapshot.seed}`;
+    const family = getComputedStyle(document.body).fontFamily;
+    const size = Math.round(foot * 0.36);
+    const line = tall + border + foot / 2;
+    pen.fillStyle = CARD_INK;
+    pen.textBaseline = "middle";
+    pen.font = `800 ${Math.round(size * 1.15)}px ${family}`;
+    pen.fillText("Craftlands", border, line);
+    const mark = pen.measureText("Craftlands").width;
+    pen.font = `500 ${size}px ${family}`;
+    pen.fillText(`${place} · ${when}`, border + mark + size, line);
+    pen.textAlign = "right";
+    pen.globalAlpha = 0.7;
+    pen.fillText(`seed ${snapshot.seed}`, card.width - border, line);
+    const blob = await new Promise<Blob | null>((resolve) => card.toBlob(resolve, "image/png"));
+    if (blob === null) return null;
+    const slug = place.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "somewhere";
+    return Object.freeze({ name: `craftlands-day-${snapshot.day}-${slug}.png`, caption, width: card.width, height: card.height, blob });
+  } finally { cardBusy = false; }
+}
+
+/** F2: a shutter's blink and click, and the card goes to the downloads. */
+async function keepPostcard(): Promise<void> {
+  const card = await postcard();
+  if (card === null) return;
+  playSound("click", 0.6, 0.7);
+  const shutter = document.querySelector<HTMLElement>("#shutter");
+  if (shutter !== null) { shutter.hidden = false; shutter.classList.remove("blink"); void shutter.offsetWidth; shutter.classList.add("blink"); }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(card.blob);
+  link.download = card.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
 // --- Kept copies: a world leaves the browser as a file, and comes back from one ---
 
 const COPY_MARK = "craftlands";
@@ -185,7 +253,7 @@ const removers: Array<() => void> = [];
 /** Blocks along each side of the wayfinder's chart. */
 const CHART_SIZE = 96;
 const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-const GAME_KEYS = new Set(["KeyJ", "KeyC", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F3", "F5"]);
+const GAME_KEYS = new Set(["KeyJ", "KeyC", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
 let game: CraftlandsGame | null = null;
 let renderer: CraftlandsRenderer | null = null;
 let icons: IconPainter | null = null;
@@ -796,6 +864,7 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "KeyJ") { if (!closeJournal()) { if (snapshot?.phase === "paused") openJournal(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } openJournal(); } } }
   else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (closeJournal()) { /* back to the pause menu */ } else if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
   else if (event.code === "F1") game?.press("toggle-hud");
+  else if (event.code === "F2") { if (!event.repeat) void keepPostcard(); }
   else if (event.code === "F3") game?.press("toggle-debug");
   else if (event.code === "F5") game?.press("toggle-perspective");
   else if (event.code === "Enter") { const phase = snapshot?.phase; if (phase === "title") game?.press(snapshot?.hasSave === true ? "continue" : "start"); else if (phase === "dead") game?.press("respawn"); else if (phase === "paused") game?.press("continue"); }
@@ -1466,6 +1535,7 @@ function boot(): void {
   const help = requireElement<HTMLElement>("#help");
   listen(requireElement<HTMLButtonElement>("#btn-help"), "click", (() => { help.hidden = !help.hidden; }) as EventListener);
   listen(requireElement<HTMLButtonElement>("#btn-seed"), "click", (() => { const next = prompt("World seed (number)", String(game?.snapshot().seed ?? "")); if (next !== null && Number.isSafeInteger(Number(next)) && Number(next) > 0) { const url = new URL(location.href); url.searchParams.set("seed", next); location.href = url.toString(); } }) as EventListener);
+  listen(requireElement<HTMLButtonElement>("#btn-postcard"), "click", (() => { void keepPostcard(); }) as EventListener);
   // Kept copies: the open world goes out as a file, and a file comes in to take its place (asked twice if one is there).
   const copyNote = requireElement<HTMLElement>("#worlds-note");
   const bringButton = requireElement<HTMLButtonElement>("#btn-import");
@@ -1705,6 +1775,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectSave() { return game?.inspectSave() ?? null; },
   inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
   inspectMusic() { return game === null ? null : chooseMusic(game.snapshot()); },
+  async postcard() { const card = await postcard(); return card === null ? null : Object.freeze({ name: card.name, caption: card.caption, width: card.width, height: card.height, bytes: card.blob.size }); },
   exportWorld() { return worldCopy(); },
   importWorld(text: string, replace = false) { return bringIn(String(text), replace === true); },
   inspectGamepad() { return padControls?.inspect() ?? null; },

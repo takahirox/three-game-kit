@@ -4695,6 +4695,56 @@ test("Craftlands storms: some showers bring lightning, which takes the tallest t
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands postcards: F2 keeps the view, without hand or HUD, on a card that says where and when", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  // The title screen has no world of the wayfarer's to send a card from.
+  expect(await page.evaluate(() => game().postcard())).toBeNull();
+  await page.click('[data-hud-action="start"]');
+  const before = await page.evaluate(() => { game().command("/time set noon"); game().give("torch", 1); game().advance(0.5); return { seed: game().snapshot().seed, biome: game().snapshot().biome, hand: game().inspectRenderer()!.hand.visible }; });
+  expect(before.hand).toBe(true);
+  // The card: the picture inside a border, a foot under it, and a caption of place, day, hour and seed.
+  const card = await page.evaluate(() => game().postcard());
+  expect(card).toMatchObject({ name: `craftlands-day-1-${before.biome.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`, caption: `${before.biome} · day 1, 12:00 · seed ${before.seed}`, width: 1280 + 28 * 2, height: 720 + 28 + 67 });
+  expect(card!.bytes).toBeGreaterThan(20_000);
+  // F2 sends the same card to the downloads with a shutter's blink; the hand is back in the view afterwards.
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("F2")]);
+  expect(download.suggestedFilename()).toBe(card!.name);
+  await expect(page.locator("#shutter")).toHaveClass(/blink/);
+  const file = readFileSync(await download.path());
+  expect(file.subarray(0, 8).toString("latin1")).toBe("\x89PNG\r\n\x1a\n");
+  expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([card!.width, card!.height]);
+  const seen = await page.evaluate(async (encoded) => {
+    const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    const picture = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = picture.width; canvas.height = picture.height;
+    const pen = canvas.getContext("2d")!;
+    pen.drawImage(picture, 0, 0);
+    const at = (x: number, y: number) => [...pen.getImageData(x, y, 1, 1).data.slice(0, 3)];
+    const colours = new Set<string>();
+    for (let x = 60; x < picture.width - 60; x += 97) for (let y = 60; y < 700; y += 83) colours.add(at(x, y).join(","));
+    // Ink in the foot: some pixel of the caption's band is dark.
+    let ink = 0;
+    const band = pen.getImageData(28, 720 + 28 + 10, 400, 47).data;
+    for (let i = 0; i < band.length; i += 4) if (band[i]! < 100) ink += 1;
+    return { corner: at(4, 4), foot: at(picture.width - 6, picture.height - 4), colours: colours.size, ink, hand: game().inspectRenderer()!.hand.visible };
+  }, file.toString("base64"));
+  expect(seen.corner).toEqual([246, 239, 224]);
+  expect(seen.foot).toEqual([246, 239, 224]);
+  expect(seen.colours).toBeGreaterThan(20);
+  expect(seen.ink).toBeGreaterThan(200);
+  expect(seen.hand).toBe(true);
+  // The pause menu has a button for it too, for hands with no F2 under them.
+  await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
+  const [again] = await Promise.all([page.waitForEvent("download"), page.click("#btn-postcard")]);
+  expect(again.suggestedFilename()).toBe(card!.name);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands kept copies: a world goes out as a file and comes back into another place, a world already there is only replaced when asked twice, and what is not a world is turned away", async ({ page }) => {
   test.setTimeout(180_000);
   const pageErrors: string[] = [];

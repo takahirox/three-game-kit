@@ -34,6 +34,7 @@
         <div id="veil" class="veil" aria-hidden="true" hidden></div>
         <div id="squint" class="squint" aria-hidden="true" hidden></div>
         <div id="saved" class="saved" hidden>World saved</div>
+        <div id="shutter" class="shutter" aria-hidden="true" hidden></div>
         <div id="effects" class="effects" aria-live="polite" hidden></div>
         <div id="boss" class="boss" hidden><b></b><span><i></i></span></div>
         <div id="chart" class="chart" aria-hidden="true" hidden><canvas width="96" height="96"></canvas><i></i></div>
@@ -71,7 +72,7 @@
             <b>Controls</b>
             W A S D move · Mouse look · Space jump · Shift sneak · Ctrl / double-tap W sprint<br />
             Left click dig / strike · Right click place / use / eat · Q drop · E pack · 1–9 / wheel belt<br />
-            Esc menu · T chat &amp; /commands · J journal · C squint · F3 readout · F5 camera · F1 hide HUD · F save<br />
+            Esc menu · T chat &amp; /commands · J journal · C squint · F3 readout · F5 camera · F1 hide HUD · F2 postcard · F save<br />
             Hold right click to draw a thornbow or raise a buckler.<br />
             Creative: double-tap Space to fly, Space up / Shift down.<br />
             <b>Gamepad</b>
@@ -86,7 +87,7 @@
           <div class="menu">
             <button type="button" class="btn primary" data-hud-action="continue">Back to the World</button>
             <div class="menu-row"><button type="button" class="btn small" data-hud-action="mode">Toggle Creative</button><button type="button" class="btn small" data-hud-action="save">Save World</button></div>
-            <div class="menu-row"><button type="button" class="btn" data-journal="open">Journal</button><button type="button" class="btn" data-options="open">Options</button></div>
+            <div class="menu-row"><button type="button" class="btn" data-journal="open">Journal</button><button type="button" class="btn" data-options="open">Options</button><button type="button" class="btn" id="btn-postcard" title="Keep the view as a picture (F2)">Postcard</button></div>
             <button type="button" class="btn" data-hud-action="quit">Save and Leave</button>
           </div>
         </section>
