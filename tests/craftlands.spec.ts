@@ -1,4 +1,18 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+// A hosted runner steps this world several times slower than a desk machine: no test here keeps the 30 s default.
+test.describe.configure({ timeout: 120_000 });
+
+/** A page under test draws its picture only when it is looked at: asking whether it is fit to be shot draws it. */
+async function shoot(page: Page, path: string): Promise<void> {
+  await page.evaluate(() => window.__CRAFTLANDS__?.screenshotReady);
+  await page.screenshot({ path });
+}
+
+// Every test ends by drawing the scene it leaves, so one that never looks still puts its materials through the GPU.
+test.afterEach(async ({ page }) => {
+  if (!page.isClosed()) await page.evaluate(() => window.__CRAFTLANDS__?.screenshotReady);
+});
 
 type Handle = NonNullable<Window["__CRAFTLANDS__"]>;
 declare global {
@@ -65,7 +79,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(boot.save).toMatchObject({ ready: true, lastLoad: "not-found", lastSave: null, hasSave: false });
   await expect(page.locator('[data-hud-screen="title"]')).toBeVisible();
   await expect(page.locator('.title [data-hud-action="continue"]')).toBeHidden();
-  await page.screenshot({ path: testInfo.outputPath("craftlands-title.png") });
+  await shoot(page, testInfo.outputPath("craftlands-title.png"));
 
   // --- New world: spawn on grass with passive mobs nearby ---
   await page.click('[data-hud-action="start"]');
@@ -78,7 +92,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(started.mobs.every((mob) => ["mossback", "snuffler", "tuftram", "pipwing"].includes(mob.kind))).toBe(true);
   await expect(page.locator('[data-hud-screen="title"]')).toBeHidden();
   await expect(page.locator("#hotbar .slot.selected")).toHaveCount(1);
-  await page.screenshot({ path: testInfo.outputPath("craftlands-spawn.png") });
+  await shoot(page, testInfo.outputPath("craftlands-spawn.png"));
 
   // --- Movement, sprint FOV, jumping through the public movement input ---
   await page.keyboard.down("KeyW");
@@ -107,7 +121,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(partial.snapshot.mining.progress).toBeGreaterThan(0.3);
   expect(partial.snapshot.mining.progress).toBeLessThan(0.8);
   expect(partial.renderer!.particles.emitted).toBeGreaterThan(0);
-  await page.screenshot({ path: testInfo.outputPath("craftlands-mining.png") });
+  await shoot(page, testInfo.outputPath("craftlands-mining.png"));
   await page.evaluate(() => { game().advance(1.7); game().setHeld({ attack: false }); game().advance(0.3); });
   const mined = await page.evaluate(() => ({ snapshot: game().snapshot(), renderer: game().inspectRenderer() }));
   expect(mined.snapshot.stats.minedByKey).toMatchObject({ oak_log: 1 });
@@ -140,7 +154,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect((await page.evaluate(() => game().snapshot())).craftResult).toMatchObject({ key: "stick", count: 4 });
   await page.evaluate(() => { game().clickSlot("craft-result", 0, "left", true); game().clickSlot("craft", 0, "right"); game().clickSlot("craft", 1, "right"); game().clickSlot("craft", 3, "right"); game().clickSlot("craft", 4, "right"); game().advance(0.05); });
   expect((await page.evaluate(() => game().snapshot())).craftResult).toMatchObject({ key: "crafting_table", count: 1 });
-  await page.screenshot({ path: testInfo.outputPath("craftlands-crafting.png") });
+  await shoot(page, testInfo.outputPath("craftlands-crafting.png"));
   await page.evaluate(() => { game().clickSlot("craft-result", 0, "left", true); const s = game().snapshot(); if (s.cursor !== null) game().clickSlot("inventory", s.inventory.findIndex((x) => x === null), "left"); game().press("inventory"); game().advance(0.05); });
   const crafted = await page.evaluate(() => ({ inventory: game().inspectInventory(), snapshot: game().snapshot() }));
   expect(crafted.inventory).toMatchObject({ stick: 4, crafting_table: 1, planks: 10 });
@@ -184,7 +198,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   const furnace = await page.evaluate(() => game().snapshot().furnace);
   expect(furnace).toMatchObject({ input: { key: "iron_ore", count: 4 }, fuel: { key: "coal", count: 3 }, output: null });
   expect(furnace!.burnFraction).toBeGreaterThan(0.9);
-  await page.screenshot({ path: testInfo.outputPath("craftlands-furnace.png") });
+  await shoot(page, testInfo.outputPath("craftlands-furnace.png"));
   await page.evaluate(() => game().advance(10.5));
   expect((await page.evaluate(() => game().snapshot())).furnace).toMatchObject({ input: { count: 3 }, output: { key: "iron_ingot", count: 1 } });
   expect(await page.evaluate(() => game().inspectWorld().blockEntities)).toBe(1);
@@ -217,7 +231,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(["torch", "stone"]).toContain(lit.target?.blockKey);
   expect((await page.evaluate(() => game().inspectInventory()))?.torch).toBeUndefined();
   expect(lit.renderer!.dirtyChunks).toBe(0);
-  await page.screenshot({ path: testInfo.outputPath("craftlands-torch.png") });
+  await shoot(page, testInfo.outputPath("craftlands-torch.png"));
 
   // --- Hostile mobs attack at night; swords damage them; XP flows ---
   await page.evaluate(() => { game().loadScenario("mobs"); game().setTimeOfDay(0.85); game().advance(0.1); });
@@ -246,7 +260,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(fought.events).toContain("mob-killed");
   expect(fought.snapshot.stats.kills).toBeGreaterThanOrEqual(1);
   expect(fought.snapshot.player.xp + fought.snapshot.player.level).toBeGreaterThan(0);
-  await page.screenshot({ path: testInfo.outputPath("craftlands-night.png") });
+  await shoot(page, testInfo.outputPath("craftlands-night.png"));
 
   // --- Creative flight, third person, debug overlay, chat commands ---
   await page.evaluate(() => { game().press("fly-toggle"); game().advance(0.05); game().press("jump"); game().advance(0.5); });
@@ -262,7 +276,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   expect(await page.evaluate(() => game().inspectRenderer()!.thirdPerson)).toBe(true);
   await expect(page.locator("#debug")).toBeVisible();
   await expect(page.locator("#debug")).toContainText("XYZ:");
-  await page.screenshot({ path: testInfo.outputPath("craftlands-third-person.png") });
+  await shoot(page, testInfo.outputPath("craftlands-third-person.png"));
   // --- Gravity blocks: sand placed beside a trunk above air falls ---
   await page.evaluate(() => { game().press("toggle-perspective"); game().press("toggle-debug"); game().press("fly-toggle"); game().loadScenario("tree"); game().give("sand", 4); game().press(`select-${game().snapshot().inventory.findIndex((x) => x?.key === "sand") + 1}` as never); const s = game().snapshot(); game().setLook(s.player.yaw, s.player.pitch + 0.55); game().advance(0.05); game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(1); });
   expect((await page.evaluate(() => game().events())).map(({ kind, subject }) => `${kind}:${subject ?? ""}`)).toContain("block-fell:sand");
@@ -294,7 +308,7 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   // The screen says what did it, and where the pack was left.
   await expect(page.locator(".dead .epitaph")).toHaveText("By your own word");
   await expect(page.locator('[data-hud-bind="extra:fellAt"]')).toHaveText(/^-?\d+, \d+, -?\d+$/);
-  await page.screenshot({ path: testInfo.outputPath("craftlands-dead.png") });
+  await shoot(page, testInfo.outputPath("craftlands-dead.png"));
   await page.click('[data-hud-action="respawn"]');
   await page.evaluate(() => game().advance(0.5));
   const respawned = await page.evaluate(() => game().snapshot());
@@ -2037,7 +2051,7 @@ test.describe("touch", () => {
     await page.tap('[data-touch="inventory"]');
     await page.evaluate(() => game().advance(0.1));
     expect((await page.evaluate(() => game().snapshot())).screen).toBe("inventory");
-    await page.screenshot({ path: testInfo.outputPath("craftlands-touch-inventory.png") });
+    await shoot(page, testInfo.outputPath("craftlands-touch-inventory.png"));
     await page.tap(".panel-close");
     await page.evaluate(() => game().advance(0.1));
     expect((await page.evaluate(() => game().snapshot())).screen).toBe("none");
@@ -2066,7 +2080,7 @@ test.describe("touch", () => {
     await touch("touchend", [{ id: 5, x: 600, y: 200 }]);
     await page.evaluate(() => game().advance(0.1));
     expect(await page.evaluate(() => game().snapshot().guarding)).toBe(false);
-    await page.screenshot({ path: testInfo.outputPath("craftlands-touch-play.png") });
+    await shoot(page, testInfo.outputPath("craftlands-touch-play.png"));
     await page.tap('[data-touch="pause"]');
     await page.evaluate(() => game().advance(0.1));
     expect((await page.evaluate(() => game().snapshot())).phase).toBe("paused");
@@ -5619,6 +5633,65 @@ test("Craftlands odds and ends: trundles bump and pass their pace on, a door sho
   expect(await fov()).toBeCloseTo(21, 3);
   await page.evaluate(() => { (window as unknown as { pad: { buttons: { pressed: boolean; value: number }[] } }).pad.buttons[11] = { pressed: false, value: 0 }; game().advance(0.1); });
   expect(await fov()).toBeCloseTo(70, 3);
+
+  // A trundle at a roll bowls creatures off the line: a tuftram is thrown clear unharmed, a gloomkin is the worse for it, and
+  // the trundle rolls on the slower each time. A peddler will not be moved: the trundle stops dead against them.
+  const bowled = await page.evaluate(() => {
+    game().command("/gamemode creative"); game().command("/time set midnight");
+    for (let z = -179; z <= -157; z += 1) game().command(`/setblock 34 66 ${z} track`);
+    game().advance(0.3);
+    game().give("trundle", 1);
+    const slot = game().snapshot().hotbar.findIndex((entry) => entry?.key === "trundle"); game().press(`select-${slot + 1}` as never); game().advance(0.05);
+    useAt([35.5, 66, -158.5], [34.5, 66.05, -158.5]);
+    const mine = game().snapshot().trundles.find((trundle) => Math.abs(trundle.position.x - 34.5) < 0.1)!.id;
+    game().press("select-9"); game().advance(0.05);
+    useAt([35.5, 66, -158.5], [34.5, 66.45, -158.5]);
+    const aboard = game().snapshot().aboard === mine;
+    const cart = () => game().snapshot().trundles.find((trundle) => trundle.id === mine)!;
+    let north = true;
+    const results: Record<string, { hit: boolean; pace: number; kept: number; lost: number; aside: number; stopped: boolean }> = {};
+    for (const kind of ["tuftram", "gloomkin", "peddler"]) {
+      let hit = false; let pace = 0; let kept = 0; let lost = 0; let aside = 0; let stopped = false;
+      for (let attempt = 0; attempt < 8 && !hit; attempt += 1) {
+        // Turn at the ends of the line, get up to pace, then set the creature down four blocks ahead.
+        if (north && cart().position.z < -170) north = false; else if (!north && cart().position.z > -166) north = true;
+        game().setLook(north ? 0 : Math.PI, 0); game().setMove(0, -1);
+        for (let i = 0; i < 40 && Math.abs(cart().speed) < 3; i += 1) game().advance(0.05);
+        const known = new Set(game().snapshot().mobs.map((mob) => mob.id));
+        const before = game().events().filter((event) => event.kind === "trundle-bowled" || event.kind === "trundle-bump").length;
+        game().command(`/spawn ${kind}`); game().advance(1 / 60);
+        const id = game().snapshot().mobs.find((mob) => !known.has(mob.id))!.id;
+        const health = game().snapshot().mobs.find((mob) => mob.id === id)!.health;
+        let was = Math.abs(cart().speed);
+        for (let i = 0; i < 50 && !hit; i += 1) {
+          was = Math.abs(cart().speed);
+          game().setMove(0, 0); game().advance(1 / 30);
+          const events = game().events().filter((event) => event.kind === "trundle-bowled" || event.kind === "trundle-bump");
+          if (events.length > before) { hit = true; pace = (events[events.length - 1]!.value ?? 0) / 10; kept = Math.abs(cart().speed) / was; stopped = events[events.length - 1]!.kind === "trundle-bump"; }
+        }
+        game().advance(0.6);
+        const mob = game().snapshot().mobs.find((entry) => entry.id === id);
+        if (hit && mob !== undefined) { lost = health - mob.health; aside = Math.abs(mob.position.x - 34.5); }
+      }
+      results[kind] = { hit, pace, kept, lost, aside, stopped };
+    }
+    game().setMove(0, 0);
+    return { aboard, results, speed: Math.abs(cart().speed) };
+  });
+  expect(bowled.aboard).toBe(true);
+  expect(bowled.results["tuftram"]!.hit).toBe(true);
+  expect(bowled.results["tuftram"]!.stopped).toBe(false);
+  expect(bowled.results["tuftram"]!.pace).toBeGreaterThan(2.2);
+  expect(bowled.results["tuftram"]!.lost).toBe(0);
+  expect(bowled.results["tuftram"]!.aside).toBeGreaterThan(0.4);
+  expect(bowled.results["tuftram"]!.kept).toBeGreaterThan(0.6);
+  expect(bowled.results["tuftram"]!.kept).toBeLessThan(0.85);
+  expect(bowled.results["gloomkin"]!.hit).toBe(true);
+  expect(bowled.results["gloomkin"]!.lost).toBeGreaterThanOrEqual(1);
+  expect(bowled.results["peddler"]!.hit).toBe(true);
+  expect(bowled.results["peddler"]!.stopped).toBe(true);
+  expect(bowled.results["peddler"]!.lost).toBe(0);
+  expect(bowled.speed).toBe(0);
   expect(pageErrors).toEqual([]);
 });
 

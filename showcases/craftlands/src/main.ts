@@ -644,9 +644,13 @@ function record(source: string, cause: unknown): void {
   statusElement.textContent = `Runtime error: ${message}`;
 }
 
+/** When the page under test was last stepped: the picture it owes is drawn once it has been left alone a moment. */
+let steppedAt = 0;
+
 function renderNow(): void {
   if (game === null) return;
-  game.present(performance.now());
+  steppedAt = performance.now();
+  game.present(steppedAt);
   statusElement.textContent = statusLine(game.snapshot());
 }
 
@@ -1123,6 +1127,7 @@ function wireSounds(target: CraftlandsGame): void {
       // Value is ten times the speed: the faster it rolls, the brighter and louder each joint in the rails.
       case "trundle-clack": playSound("click", Math.min(0.7, 0.2 + (event.value ?? 0) / 160), 0.55 + Math.min(0.5, (event.value ?? 0) / 200)); break;
       case "trundle-stopped": playSound("hit.wood", Math.min(1, 0.3 + (event.value ?? 0) / 100), 0.6); break;
+      case "trundle-bowled": playSound("hit.wood", Math.min(1, 0.4 + (event.value ?? 0) / 120), 0.6); break;
       case "trundle-bump": playSound("hit.wood", Math.min(1, 0.35 + (event.value ?? 0) / 80), 0.75); break;
       case "armor-donned": playSound("dig.cloth", 0.7, 0.8); break;
       case "armor-broke": playSound("hit.wood", 0.7, 0.6); break;
@@ -1485,7 +1490,17 @@ function boot(): void {
   if (Number.isSafeInteger(distanceParam) && distanceParam > 0) options.distance = distanceParam;
   else if (mode === "test") options.distance = game.inspectWorld().simulationDistance;
   applyOptions();
-  if (mode === "test") { queueMicrotask(() => renderNow()); return; }
+  if (mode === "test") {
+    queueMicrotask(() => renderNow());
+    // Under test a frame is drawn when the renderer is inspected; this draws it too for whoever is merely watching.
+    const idle = (): void => {
+      if (disposed) return;
+      if (performance.now() - steppedAt > 120) renderer?.flush();
+      raf = requestAnimationFrame(idle);
+    };
+    raf = requestAnimationFrame(idle);
+    return;
+  }
   lastTime = performance.now();
   const frame = (time: number): void => {
     if (disposed || game === null) return;
@@ -1508,7 +1523,7 @@ function boot(): void {
 
 const handle: CraftlandsHandle = Object.freeze({
   get ready() { return !disposed && game?.inspectRuntime().lifecycleState === "running"; },
-  get screenshotReady() { return renderer?.screenshotReady ?? false; },
+  get screenshotReady() { renderer?.flush(); return renderer?.screenshotReady ?? false; },
   get mode() { return mode; },
   get status() { return statusElement.textContent ?? ""; },
   start() { game?.start(); stepTestFrame(); },

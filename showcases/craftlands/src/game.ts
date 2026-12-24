@@ -353,6 +353,10 @@ const TRUNDLE_SEAT = 0.12;
 /** Two trundles' centres come no nearer than this along a line, and a bump passes on this share of the pace. */
 const TRUNDLE_GAP = 0.98;
 const TRUNDLE_BUMP_KEEP = 0.9;
+/** A trundle rolling at least this fast bowls a creature off the line, keeps this share of its pace, and knocks a wild one for a point of harm per this much pace (one at the least). */
+const TRUNDLE_BOWL_PACE = 2.2;
+const TRUNDLE_BOWL_KEEP = 0.75;
+const TRUNDLE_BOWL_HARM_PACE = 3;
 const TRUNDLE_HEIGHT = 0.75;
 const TRUNDLE_HALF_WIDTH = 0.5;
 const SKIFF_HALF_WIDTH = 0.55;
@@ -1476,6 +1480,32 @@ class Game implements CraftlandsGame {
       b.trundle.speed = Math.abs(kb) > 0.2 ? ua * TRUNDLE_BUMP_KEEP / kb : 0;
       if (ua - ub > 0.8) this.emit("trundle-bump", `${b.trundle.x},${b.trundle.y},${b.trundle.z}`, Math.round((ua - ub) * 10));
       this.dirtySinceSave = true;
+    }
+    // A trundle at a roll bowls creatures off the line: they are thrown clear to one side, the wild ones the worse for the knock,
+    // and it rolls on the slower. Whoever will not be moved stops it dead.
+    for (const { trundle } of rolled) {
+      const pace = Math.abs(trundle.speed);
+      if (pace < TRUNDLE_BOWL_PACE || lost.includes(trundle)) continue;
+      const shape = trackShape(get, trundle.x, trundle.y, trundle.z);
+      if (shape === null) continue;
+      const point = trackPoint(shape, trundle.s);
+      const way = Math.sign(trundle.speed); const flat = Math.hypot(point.dx, point.dz) || 1;
+      const tx = point.dx * way / flat; const tz = point.dz * way / flat;
+      for (const mob of this.mobs) {
+        if (mob.deadTicks > 0 || mob.hurtTicks > 0 || mob.id === this.riding || mob.id === this.mounted) continue;
+        const definition = MOB_DEFINITIONS[mob.kind];
+        const dx = mob.position.x - trundle.position.x; const dz = mob.position.z - trundle.position.z;
+        if (Math.hypot(dx, dz) > TRUNDLE_HALF_WIDTH + definition.halfWidth || dx * tx + dz * tz < -0.2) continue;
+        if (mob.position.y > trundle.position.y + TRUNDLE_HEIGHT || mob.position.y + definition.height < trundle.position.y) continue;
+        if (definition.steadfast) { trundle.speed = 0; this.emit("trundle-bump", `${trundle.x},${trundle.y},${trundle.z}`, Math.round(pace * 10)); this.dirtySinceSave = true; break; }
+        // Thrown on and to whichever side of the line it stood nearer (by its number, if it stood square on it).
+        const across = dx * -tz + dz * tx;
+        const side = Math.abs(across) > 0.05 ? Math.sign(across) : mob.id % 2 === 0 ? 1 : -1;
+        damageMob(mob, definition.hostile ? Math.max(1, Math.round(pace / TRUNDLE_BOWL_HARM_PACE)) : 0, mob.position.x - tx * 0.6 - -tz * side, mob.position.z - tz * 0.6 - tx * side, 0.3 + pace / 24);
+        trundle.speed *= TRUNDLE_BOWL_KEEP;
+        this.emit("trundle-bowled", mob.kind, Math.round(pace * 10));
+        this.dirtySinceSave = true;
+      }
     }
     for (const trundle of lost) this.breakTrundle(trundle, tick);
   }

@@ -123,6 +123,8 @@ export interface CraftlandsRenderer extends RenderingFeatureAdapter {
   readonly disposed: boolean;
   readonly screenshotReady: boolean;
   readonly atlasCanvas: HTMLCanvasElement;
+  /** Draws the frame last presented, if it is still owed. Only a page under test owes one: see the end of `render`. */
+  flush(): void;
   attachWorld(world: World): void;
   setCamera(eye: Vec3, yaw: number, pitch: number): void;
   emitDebris(position: Vec3, color: number, count: number, seed: number): void;
@@ -451,6 +453,7 @@ class Renderer implements CraftlandsRenderer {
   private width = 1;
   private height = 1;
   private ready = false;
+  private drawOwed = false;
   private isDisposed = false;
   private eye: Vec3 = { x: 0, y: 70, z: 0 };
   private yaw = 0;
@@ -1210,6 +1213,8 @@ class Renderer implements CraftlandsRenderer {
   get disposed(): boolean { return this.isDisposed; }
   get screenshotReady(): boolean { return this.ready && !this.isDisposed; }
 
+  flush(): void { if (this.drawOwed && !this.isDisposed) this.draw(); }
+
   setCamera(eye: Vec3, yaw: number, pitch: number): void {
     if (this.isDisposed) return;
     this.eye = eye;
@@ -1861,8 +1866,6 @@ class Renderer implements CraftlandsRenderer {
 
   render(): void {
     if (this.isDisposed) throw new Error("Craftlands renderer has been disposed");
-    this.drawCalls = this.renderer.info.render.calls;
-    this.renderer.info.reset();
     const snapshot = this.snapshot;
     if (snapshot !== null) {
       // The Gloam has no sun: its sky holds one unchanging hour, a moon well up over a horizon of mist.
@@ -2195,6 +2198,18 @@ class Renderer implements CraftlandsRenderer {
       this.mobs.setPlayerModel(snapshot.thirdPerson && snapshot.phase !== "title" ? { position: snapshot.player.position, yaw: snapshot.player.yaw, pitch: snapshot.player.pitch, walkPhase: snapshot.player.walkPhase, swing: this.swing, sneaking: snapshot.player.sneaking, hurtTicks: snapshot.player.hurtTicks, seatYaw: snapshot.mount !== null ? snapshot.mobs.find((mob) => mob.id === snapshot.mount)?.yaw ?? null : snapshot.aboard !== null ? this.trundleSeatYaw(snapshot) : snapshot.riding === null ? null : snapshot.skiffs.find((skiff) => skiff.id === snapshot.riding)?.yaw ?? null, astride: snapshot.mount !== null, armor: snapshot.armor.map((slot) => armorOf(slot?.key)?.material ?? null) } : null);
       this.highlight.visible = this.highlight.visible && snapshot.phase === "playing";
     }
+    this.frameCount += 1;
+    // A page under test is stepped a frame at a time and looked at rarely, and a software rasteriser spends far
+    // longer on the picture than the game does on the step: there the scene is brought up to date every frame but
+    // drawn only when something looks — `flush`, which asking whether the page is fit to be shot calls, as do its
+    // idle moments. What `inspect` reports is the scene as presented; only its draw calls and texture count wait on a draw.
+    if (this.testMode) this.drawOwed = true;
+    else this.draw();
+  }
+
+  private draw(): void {
+    this.drawOwed = false;
+    this.renderer.info.reset();
     this.renderShadows();
     this.renderer.render(this.scene, this.camera);
     if (this.handVisible) {
@@ -2203,7 +2218,7 @@ class Renderer implements CraftlandsRenderer {
       this.renderer.render(this.handScene, this.handCamera);
       this.renderer.autoClear = true;
     }
-    this.frameCount += 1;
+    this.drawCalls = this.renderer.info.render.calls;
     this.ready = true;
   }
 
