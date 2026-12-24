@@ -132,7 +132,7 @@ export interface CraftlandsSnapshot {
   /** The roused creature near enough to fight, or null. */
   readonly boss: Readonly<{ readonly id: number; readonly name: string; readonly health: number; readonly maxHealth: number }> | null;
   /** The peddler being bartered with and what they have set out; `stock` is how many times the pack can cover each swap. */
-  readonly barter: Readonly<{ readonly name: string; readonly offers: readonly Readonly<{ readonly give: Readonly<{ key: string; count: number }>; readonly get: Readonly<{ key: string; count: number }>; readonly stock: number }>[] }> | null;
+  readonly barter: Readonly<{ readonly name: string; readonly offers: readonly Readonly<{ readonly give: Readonly<{ key: string; count: number }>; readonly get: Readonly<{ key: string; count: number }>; readonly stock: number }>[]; readonly ask: HamletAsk | null }> | null;
   /** The angling rod's float while it is out: in the air, riding the water (dipping while a catch is on), or caught on something. */
   readonly bobber: Readonly<{ readonly position: Vec3; readonly state: "flying" | "floating" | "snagged"; readonly biting: boolean }> | null;
   /** Skiffs afloat or beached; `position` is the middle of the hull's underside. */
@@ -204,6 +204,19 @@ export const BEARINGS: readonly string[] = Object.freeze(["north", "north-east",
 export function bearingOf(dx: number, dz: number): string { return BEARINGS[Math.round(Math.atan2(dx, -dz) / (Math.PI / 4) + 8) % 8]!; }
 
 /** A place in the journal: a landmark found, or one a bottled note has told of. */
+/** What the hamlet a peddler keeps is asking for just now. */
+export interface HamletAsk {
+  readonly hamlet: string;
+  readonly want: Readonly<{ key: string; count: number }>;
+  readonly thanks: Readonly<{ key: string; count: number }>;
+  /** The pack holds what is asked. */
+  readonly covered: boolean;
+  /** Already brought: nothing more is asked until the hamlet thinks of something else. */
+  readonly met: boolean;
+  /** Days left, today counted, before it does. */
+  readonly days: number;
+}
+
 export interface Place {
   readonly id: string;
   readonly kind: string;
@@ -214,6 +227,8 @@ export interface Place {
   readonly z: number;
   readonly rumour: boolean;
   readonly gloam: boolean;
+  /** How many of a hamlet's asks have been met; 0 for any other place. */
+  readonly asksMet: number;
 }
 
 export interface Waymark {

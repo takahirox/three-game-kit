@@ -18,6 +18,8 @@ test.afterEach(async ({ page }) => {
 type Handle = NonNullable<Window["__CRAFTLANDS__"]>;
 declare global {
   function game(): Handle;
+  // The hamlet test's helper: opens a peddler's wares and returns the hamlet's ask.
+  function wares(which: number): NonNullable<NonNullable<ReturnType<Handle["snapshot"]>["barter"]>["ask"]> | null;
   // The daybreak test's daystar: where it stands.
   var star: [number, number, number];
   // The sea-bed test's stand of ribbonweed: its root and its height.
@@ -2587,7 +2589,7 @@ test("Craftlands hamlets: a named hamlet keeps a well, three thatched cottages, 
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.goto("/showcases/craftlands/index.html?test=1&distance=3");
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3&store=local");
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
@@ -2643,6 +2645,71 @@ test("Craftlands hamlets: a named hamlet keeps a well, three thatched cottages, 
   expect(met.target).toBe("chest");
   expect(met.screen).toBe("chest");
   expect(met.cache).toEqual(["hamlet"]);
+
+  // A hamlet's peddlers carry its ask as well as their own wares: what the hamlet is short of, and what it gives in thanks.
+  await page.evaluate(() => {
+    Object.assign(window, {
+      wares: (which: number) => {
+        const peddler = game().snapshot().mobs.filter((mob) => mob.kind === "peddler").sort((a, b) => a.id - b.id)[which]!;
+        if (game().snapshot().screen !== "none") { game().press("escape"); game().advance(0.2); }
+        game().command(`/tp ${peddler.position.x + 1.6} ${peddler.position.y + 0.1} ${peddler.position.z + 0.2}`); game().advance(0.4);
+        const here = game().snapshot().player.position; const dx = peddler.position.x - here.x; const dz = peddler.position.z - here.z;
+        game().setLook(Math.atan2(-dx, -dz), Math.atan2(peddler.position.y + 1 - (here.y + 1.62), Math.hypot(dx, dz))); game().advance(1 / 60);
+        game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(0.2);
+        return game().snapshot().barter?.ask ?? null;
+      },
+    });
+  });
+  const asked = await page.evaluate(() => ({ ask: wares(0)!, screen: game().snapshot().screen, day: game().snapshot().day }));
+  expect(asked).toMatchObject({ screen: "barter", day: 1, ask: { hamlet: "Stoneby", covered: false, met: false, days: 3 } });
+  expect(asked.ask.want.count).toBeGreaterThan(0);
+  await expect(page.locator(".offer[data-offer]")).toHaveCount(4);
+  const row = page.locator(".offer.ask");
+  await expect(row).toHaveCount(1);
+  await expect(row).not.toHaveClass(/ready/);
+  await expect(row).toContainText("Stoneby asks for");
+  // Empty-handed, nothing passes.
+  await row.click();
+  expect(await page.evaluate(() => ({ met: game().snapshot().barter!.ask!.met, refused: game().events().some((event) => event.kind === "trade-refused") }))).toEqual({ met: false, refused: true });
+  // With what is asked in the pack the row lights; a click hands it over, the thanks come back, and the hamlet asks no more for now.
+  await page.evaluate((want) => { game().give(want.key, want.count + 1); game().advance(0.1); }, asked.ask.want);
+  await expect(row).toHaveClass(/ready/);
+  const thanksBefore = await page.evaluate((key) => game().inspectInventory()[key] ?? 0, asked.ask.thanks.key);
+  await row.click();
+  const turn = await page.evaluate(([want, thanks]) => {
+    game().advance(0.3);
+    return { left: game().inspectInventory()[want!] ?? 0, got: game().inspectInventory()[thanks!] ?? 0, ask: game().snapshot().barter!.ask!, done: game().events().filter((event) => event.kind === "ask-met").map((event) => [event.subject, event.value]), milestone: game().snapshot().milestones.includes("ask"), said: [...document.querySelectorAll("#chat-log div, #chat div")].some((line) => line.textContent?.startsWith("Stoneby thanks you for the")) };
+  }, [asked.ask.want.key, asked.ask.thanks.key]);
+  expect(turn.left).toBe(1);
+  expect(turn.got).toBe(thanksBefore + asked.ask.thanks.count);
+  expect(turn.ask).toMatchObject({ met: true, covered: false });
+  expect(turn.done).toEqual([["-5,-1", 1]]);
+  expect(turn.milestone).toBe(true);
+  expect(turn.said).toBe(true);
+  await expect(row).toHaveClass(/met/);
+  await expect(row).toContainText("Stoneby has what it asked for, and will think of something else in 3 days");
+  // A second click hands over nothing more, and the hamlet's other peddler knows it too.
+  await row.click();
+  expect(await page.evaluate((want) => { game().advance(0.1); return game().inspectInventory()[want] ?? 0; }, asked.ask.want.key)).toBe(1);
+  expect(await page.evaluate(() => wares(1))).toMatchObject({ hamlet: "Stoneby", met: true, want: asked.ask.want });
+  // Three days on the hamlet has thought of something else; the turn done is written by its name in the journal.
+  const later = await page.evaluate(() => { game().command("/time add 72000"); game().advance(0.2); return { ask: wares(0)!, day: game().snapshot().day, places: game().inspectPlaces().map((place) => [place.name, place.asksMet]) }; });
+  expect(later.day).toBe(4);
+  expect(later.ask).toMatchObject({ hamlet: "Stoneby", met: false, days: 3 });
+  expect(later.ask.want.key).not.toBe(asked.ask.want.key);
+  expect(later.places).toContainEqual(["Stoneby", 1]);
+  await page.evaluate(() => { game().press("escape"); game().advance(0.2); });
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal-places li span").first()).toContainText("a good turn done");
+  // Good turns are kept with the world.
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { game().press("continue"); game().advance(0.05); game().press("save"); game().advance(0.1); });
+  await expect.poll(() => page.evaluate(() => game().inspectSave().lastSave)).toBe("saved");
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=3&store=local");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('.title [data-hud-action="continue"]');
+  expect(await page.evaluate(() => { game().advance(0.5); return game().inspectPlaces().map((place) => [place.name, place.asksMet]); })).toContainEqual(["Stoneby", 1]);
   expect(pageErrors).toEqual([]);
 });
 

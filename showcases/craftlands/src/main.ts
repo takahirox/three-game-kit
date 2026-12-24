@@ -48,6 +48,8 @@ export interface CraftlandsHandle {
   /** Sets down a picture (256 hex digits, row by row) on the hanging the easel has open; false if it is refused. */
   paintHanging(cells: string): boolean;
   trade(index: number, all?: boolean): boolean;
+  /** Hands the open peddler's hamlet what it asks for. */
+  answerAsk(): boolean;
   command(text: string): void;
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
@@ -527,6 +529,16 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
         row.append(give, arrow(), get, label);
         list.append(row);
       });
+      // A hamlet's peddler also carries the hamlet's ask: what it is short of, and what it gives in thanks.
+      const ask = snapshot.barter?.ask ?? null;
+      if (ask !== null) {
+        const row = document.createElement("button"); row.type = "button"; row.className = "offer ask"; row.dataset["ask"] = "1";
+        const want = document.createElement("div"); want.className = "slot"; paintSlot(want, { key: ask.want.key, count: ask.want.count, damage: 0 });
+        const thanks = document.createElement("div"); thanks.className = "slot"; paintSlot(thanks, { key: ask.thanks.key, count: ask.thanks.count, damage: 0 });
+        const label = document.createElement("span"); label.className = "ask-label";
+        row.append(want, arrow(), thanks, label);
+        list.append(row);
+      }
       panelTop.append(list);
     } else if (snapshot.screen === "furnace") {
       panelTitle.textContent = "Furnace";
@@ -562,7 +574,18 @@ function createCraftlandsHudAdapter(root: HTMLElement, onAction: (action: string
   const paintPanel = (snapshot: CraftlandsSnapshot): void => {
     const key = `${snapshot.screen}:${snapshot.mode}:${snapshot.barter?.name ?? ""}:${snapshot.chest?.length ?? 0}`;
     if (key !== builtScreen) { builtScreen = key; buildPanel(snapshot); }
-    if (snapshot.barter !== null) panelTop.querySelectorAll<HTMLElement>(".offer").forEach((row, index) => row.classList.toggle("ready", (snapshot.barter?.offers[index]?.stock ?? 0) > 0));
+    if (snapshot.barter !== null) {
+      panelTop.querySelectorAll<HTMLElement>(".offer[data-offer]").forEach((row, index) => row.classList.toggle("ready", (snapshot.barter?.offers[index]?.stock ?? 0) > 0));
+      const ask = snapshot.barter.ask; const row = panelTop.querySelector<HTMLElement>(".offer.ask");
+      if (ask !== null && row !== null) {
+        row.classList.toggle("ready", ask.covered && !ask.met);
+        row.classList.toggle("met", ask.met);
+        const later = ask.days === 1 ? "tomorrow" : `in ${ask.days} days`;
+        const text = ask.met ? `${ask.hamlet} has what it asked for, and will think of something else ${later}` : `${ask.hamlet} asks for ${(itemByKey(ask.want.key)?.name ?? ask.want.key).toLowerCase()}, and gives ${(itemByKey(ask.thanks.key)?.name ?? ask.thanks.key).toLowerCase()} in thanks`;
+        const label = row.querySelector<HTMLElement>(".ask-label");
+        if (label !== null && label.textContent !== text) label.textContent = text;
+      }
+    }
     snapshot.inventory.forEach((value, index) => { const element = panelSlots.get(`inventory:${index}`); if (element !== undefined) paintSlot(element, value); });
     snapshot.craftGrid.forEach((value, index) => { const element = panelSlots.get(`craft:${index}`); if (element !== undefined) paintSlot(element, value); });
     snapshot.armor.forEach((value, index) => { const element = panelSlots.get(`armor:${index}`); if (element !== undefined) paintSlot(element, value); });
@@ -961,6 +984,13 @@ listen(document, "mousemove", ((event: MouseEvent) => {
 }) as EventListener);
 listen(document, "mousedown", ((event: MouseEvent) => {
   unlockAudio();
+  const askRow = (event.target as HTMLElement | null)?.closest<HTMLElement>(".offer[data-ask]") ?? null;
+  if (askRow !== null && game !== null) {
+    event.preventDefault();
+    game.answerAsk();
+    stepTestFrame();
+    return;
+  }
   const offerRow = (event.target as HTMLElement | null)?.closest<HTMLElement>(".offer[data-offer]") ?? null;
   if (offerRow !== null && game !== null) {
     event.preventDefault();
@@ -1303,6 +1333,7 @@ function wireSounds(target: CraftlandsGame): void {
       case "barter-opened": playSound("mob.peddler", 0.7, 1); break;
       case "traded": playSound("pop", 0.6, 1.2); playSound("orb", 0.4, 0.9); break;
       case "trade-refused": playSound("click", 0.3, 0.7); break;
+      case "ask-met": playSound("pop", 0.6, 1.0); playSound("orb", 0.5, 1.2); break;
       case "skiff-launched": playSound(event.subject === "water" ? "splash" : "hit.wood", 0.6, 0.9); break;
       case "skiff-boarded": playSound("hit.wood", 0.5, 0.8); break;
       case "skiff-left": playSound("hit.wood", 0.4, 1.1); break;
@@ -1477,7 +1508,7 @@ function openJournal(): void {
   for (const place of listed) {
     const away = Math.hypot(place.x - feet.x, place.z - feet.z);
     const way = place.gloam !== here ? (place.gloam ? "In the Gloam" : "In the waking world") : away < 12 ? "Here" : `${Math.max(10, Math.round(away / 10) * 10)} paces to the ${bearingOf(place.x - feet.x, place.z - feet.z)}`;
-    entry(places, icons?.icon(place.icon) ?? "", place.name, way, place.rumour ? "rumour" : "");
+    entry(places, icons?.icon(place.icon) ?? "", place.name, place.asksMet === 0 ? way : `${way} · ${place.asksMet === 1 ? "a good turn done" : `${place.asksMet} good turns done`}`, place.rumour ? "rumour" : "");
   }
   if (listed.length === 0) entry(places, "", "Nowhere yet", "Landmarks you come upon, or read of in a bottled note, are written here", "nowhere");
   const foundCount = listed.filter((place) => !place.rumour).length;
@@ -1804,6 +1835,7 @@ const handle: CraftlandsHandle = Object.freeze({
   writeSign(text: string) { const done = game?.writeSign(text) ?? false; stepTestFrame(); return done; },
   paintHanging(cells: string) { const done = game?.paintHanging(cells) ?? false; stepTestFrame(); return done; },
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
+  answerAsk() { return game?.answerAsk() ?? false; },
   command(text: string) { game?.command(text); },
   give(key: string, count: number, damage?: number) { game?.give(key, count, damage); },
   setMode(next: GameMode) { game?.setMode(next); },
