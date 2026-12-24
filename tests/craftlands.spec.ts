@@ -5407,6 +5407,21 @@ test("Craftlands worlds: three worlds are kept side by side, and a new one asks 
   expect(refused.told).toEqual({ last: "adapter-failed", hidden: false, failed: true, text: "Not saved: the browser would not keep it", event: true });
   expect(refused.still).toBe(true);
   expect(refused.after).toEqual({ last: "saved", hidden: false, failed: false, text: "World saved" });
+  // Put away — the tab hidden, the phone locked — the world is saved there and then, before the page can be let go, and play waits at the pause menu.
+  const putAway = await page.evaluate(async () => {
+    game().give("feather", 2); game().advance(0.1);
+    const before = game().exportWorld();
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const after = game().exportWorld();
+    delete (document as unknown as Record<string, unknown>)["visibilityState"];
+    await new Promise((done) => setTimeout(done, 50));
+    game().advance(0.1);
+    return { written: after !== before && after !== null && after.includes("feather"), had: before?.includes("feather") ?? false, phase: game().snapshot().phase, said: game().events().filter((event) => event.kind === "world-saved" && event.subject === "hidden").length, visible: document.visibilityState };
+  });
+  expect(putAway).toEqual({ written: true, had: false, phase: "paused", said: 1, visible: "visible" });
+  // On the title screen there is nothing of the wayfarer's to save.
+  expect(await page.evaluate(() => { game().press("quit"); game().advance(0.3); const saves = () => game().events().filter((event) => event.kind === "world-saved").length; const before = saves(); window.dispatchEvent(new Event("pagehide")); game().advance(0.1); return { phase: game().snapshot().phase, more: saves() - before }; })).toEqual({ phase: "title", more: 0 });
   // Asked for under another seed, the place still shows what it holds, offers no way into it, and New World asks before taking it.
   await page.goto("/showcases/craftlands/index.html?test=1&distance=2&store=local&world=3&seed=99");
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.inspectSave()?.ready), { timeout: 60_000 }).toBe(true);

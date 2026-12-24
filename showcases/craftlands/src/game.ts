@@ -183,6 +183,8 @@ export interface CraftlandsGame {
   give(key: string, count: number, damage?: number): void;
   setMode(mode: GameMode): void;
   setSimulationDistance(chunks: number): void;
+  /** Saves the open world at once, without waiting for a tick: for when the page is about to be put away. False on the title screen. */
+  saveNow(reason: string): boolean;
   /** Whether a block-high step met while walking is hopped without the jump being asked for. */
   setAutoHop(on: boolean): void;
   loadScenario(id: Scenario): void;
@@ -5276,6 +5278,12 @@ class Game implements CraftlandsGame {
     if (leftover > 0) this.spawnItem(key, leftover, 0, this.eyePosition(), this.player.yaw, 1);
     this.dirtySinceSave = true;
     this.emit("gave", key, count - leftover);
+  }
+
+  saveNow(reason: string): boolean {
+    if (this.isDisposed || this.phase === "title") return false;
+    this.requestSave(reason);
+    return true;
   }
 
   setAutoHop(on: boolean): void { this.autoHop = on; }

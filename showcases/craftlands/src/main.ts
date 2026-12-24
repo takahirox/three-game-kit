@@ -945,6 +945,15 @@ listen(window, "keyup", ((event: KeyboardEvent) => {
   else if (event.code === "ControlLeft" || event.code === "ControlRight") game?.press("sprint-end");
   stepTestFrame();
 }) as EventListener);
+// Put away — the tab hidden, the phone locked, the app switched — the world is saved there and then, and play waits at the pause menu.
+const putAway = (): void => {
+  const snapshot = game?.snapshot();
+  if (game === null || snapshot === undefined || snapshot.phase === "title") return;
+  game.saveNow("hidden");
+  if (snapshot.phase === "playing" && snapshot.screen === "none") game.press("escape");
+};
+listen(document, "visibilitychange", (() => { if (document.visibilityState === "hidden") putAway(); }) as EventListener);
+listen(window, "pagehide", (() => putAway()) as EventListener);
 listen(window, "blur", (() => { held.clear(); updateMove(); game?.press("sprint-end"); game?.press("sneak-end"); game?.press("attack-end"); game?.press("use-end"); game?.press("jump-end"); }) as EventListener);
 listen(canvas, "click", (() => {
   if (mode === "normal" && game?.snapshot().phase === "playing" && game.snapshot().screen === "none" && !pointerLocked()) lockPointer();
