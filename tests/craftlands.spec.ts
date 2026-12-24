@@ -2673,6 +2673,25 @@ test("Craftlands lopers: an apple wins one, a riding pad saddles it, and it carr
   expect(ridden.milestone).toBe(true);
   expect(ridden.health).toBe(20);
 
+  // On a ledge with a long drop to either side, the wayfarer comes off the top onto the ground the loper stands on, not over the edge.
+  const ledge = await page.evaluate(() => {
+    const beast = loper().position;
+    const bx = Math.floor(beast.x); const bz = Math.floor(beast.z); const floor = Math.round(beast.y);
+    const dig = (key: string) => { for (const side of [-2, -1, 1, 2]) for (let dx = -2; dx <= 2; dx += 1) for (let y = floor - 1; y >= floor - 8; y -= 1) game().command(`/setblock ${bx + dx} ${y} ${bz + side} ${key}`); };
+    dig("air");
+    game().setHeld({ sneak: true }); game().advance(0.1); game().setHeld({ sneak: false }); game().advance(0.8);
+    const at = game().snapshot().player.position;
+    const off = { mount: game().snapshot().mount, fell: floor - at.y, aside: Math.abs(at.z - loper().position.z), health: game().snapshot().player.health };
+    dig("stone");
+    approach(); hold("nothing-at-all"); use(); game().advance(0.5);
+    return { off, again: game().snapshot().mount === loper().id };
+  });
+  expect(ledge.off.mount).toBeNull();
+  expect(ledge.off.fell).toBeLessThan(0.5);
+  expect(ledge.off.aside).toBeLessThan(0.9);
+  expect(ledge.off.health).toBe(20);
+  expect(ledge.again).toBe(true);
+
   // Sneak to get down beside it; the pad stays on, comes off to a sneaking bare hand, and the loper keeps its trust.
   const down = await page.evaluate(() => {
     game().setHeld({ sneak: true }); game().advance(0.1); game().setHeld({ sneak: false }); game().advance(0.5);

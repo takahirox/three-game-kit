@@ -2015,7 +2015,8 @@ class Renderer implements CraftlandsRenderer {
       light.fogFar.value = underwater ? 18 : this.longViewLive ? Math.max(reach * (1.0 - 0.2 * overcast), farReach * (1.0 - 0.55 * overcast)) : reach * (1.0 - 0.2 * overcast);
       if (mist > 0 && !underwater) { light.fogNear.value += (Math.min(MIST_NEAR, light.fogNear.value) - light.fogNear.value) * mist; light.fogFar.value += (Math.min(MIST_FAR, light.fogFar.value) - light.fogFar.value) * mist; }
       light.fogDarken.value = caveDark;
-      light.time.value = snapshot.time % 1000;
+      // Wrapped, so the shaders keep their fine grain however long the sitting — but rarely: at each wrap the sway and the swell skip a beat.
+      light.time.value = snapshot.time % 8192;
       // Scalar daylight for props and creatures: the luminance a sky-lit upward face receives.
       this.daylight = Math.min(1, light.ambientColor.value.g + light.sunColor.value.g * 0.7);
 

@@ -1786,7 +1786,13 @@ class Game implements CraftlandsGame {
       const clear = (spot: Vec3): boolean => !overlapsSolid(this.world, spot.x - TUNING.halfWidth, spot.y, spot.z - TUNING.halfWidth, spot.x + TUNING.halfWidth, spot.y + TUNING.height, spot.z + TUNING.halfWidth);
       const near = vec3(mob.position.x - Math.cos(mob.yaw) * 1.05, mob.position.y + 0.05, mob.position.z + Math.sin(mob.yaw) * 1.05);
       const off = vec3(mob.position.x + Math.cos(mob.yaw) * 1.05, mob.position.y + 0.05, mob.position.z - Math.sin(mob.yaw) * 1.05);
-      player.position = clear(near) ? near : clear(off) ? off : vec3(mob.position.x, mob.position.y + height + 0.05, mob.position.z);
+      // A side with nothing under it for a long way down is no place to get off: on a ledge the wayfarer comes off the top, onto the ground the mount stands on.
+      const footed = (spot: Vec3): boolean => {
+        for (let depth = 0; depth <= 3; depth += 1) { const id = this.world.get(Math.floor(spot.x), Math.floor(spot.y) - 1 - depth, Math.floor(spot.z)); if (id !== AIR && blockById(id).fluid !== "lava") return true; }
+        return false;
+      };
+      const good = (spot: Vec3): boolean => clear(spot) && footed(spot);
+      player.position = good(near) ? near : good(off) ? off : vec3(mob.position.x, mob.position.y + height + 0.05, mob.position.z);
       player.velocity = vec3(0, 0, 0);
       player.fallStart = player.position.y;
       this.emit("dismounted", mob.kind, mob.id);
