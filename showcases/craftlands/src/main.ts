@@ -1901,6 +1901,7 @@ function boot(): void {
   // Kept copies: the open world goes out as a file, and a file comes in to take its place (asked twice if one is there).
   const copyNote = requireElement<HTMLElement>("#worlds-note");
   const bringButton = requireElement<HTMLButtonElement>("#btn-import");
+  let picker: HTMLInputElement | null = null;
   let offered: string | null = null;
   let offerTimer = 0;
   const withdraw = (): void => { offered = null; clearTimeout(offerTimer); bringButton.textContent = "Bring One In"; };
@@ -1933,11 +1934,14 @@ function boot(): void {
   }) as EventListener);
   listen(bringButton, "click", (() => {
     if (offered !== null) { brought(bringIn(offered, true)); return; }
+    // The picker is held on to until it answers: one nobody holds can be swept away while its dialog is still open, and its answer with it.
     const input = document.createElement("input");
+    picker = input;
     input.type = "file";
     input.accept = ".json,application/json";
     input.addEventListener("change", () => {
       const file = input.files?.[0];
+      if (picker === input) picker = null;
       if (file === undefined) return;
       if (file.size > COPY_LIMIT) { copyNote.textContent = "That file is too large to be a world"; return; }
       void file.text().then(offer, () => { copyNote.textContent = "That file could not be read"; });

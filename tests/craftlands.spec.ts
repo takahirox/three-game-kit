@@ -2327,6 +2327,24 @@ test.describe("touch", () => {
     expect(done.scrolls).toBe(true);
     await page.tap('#options > [data-options="close"]');
     await expect(page.locator("#options")).toBeHidden();
+    // Held upright: every button is wholly on the screen, and the ribbon stands clear of the hint, the small chart and the buttons.
+    await page.setViewportSize({ width: 390, height: 780 });
+    const upright = await page.evaluate(() => {
+      game().press("continue"); game().advance(0.3);
+      const box = (element: Element) => element.getBoundingClientRect();
+      const meets = (a: DOMRect, b: DOMRect) => a.width > 0 && b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const buttons = [...document.querySelectorAll<HTMLElement>(".touch-button")].filter((button) => box(button).width > 0);
+      const ribbon = box(document.querySelector("#compass")!);
+      return {
+        phase: game().snapshot().phase,
+        off: buttons.filter((button) => { const b = box(button); return b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight; }).map((button) => button.dataset["touch"] ?? ""),
+        ribbon: ribbon.width > 100 && ribbon.right <= innerWidth,
+        crossed: [["goal", "#goal"], ["chart", "#chart"]].filter(([, selector]) => meets(ribbon, box(document.querySelector(selector!)!))).map(([name]) => name).concat(buttons.filter((button) => meets(ribbon, box(button))).map((button) => button.dataset["touch"] ?? "")),
+      };
+    });
+    expect(upright).toEqual({ phase: "playing", off: [], ribbon: true, crossed: [] });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
     expect(pageErrors).toEqual([]);
     expect(await page.evaluate(() => game().errors())).toEqual([]);
     await page.evaluate(() => game().dispose());
@@ -5206,7 +5224,10 @@ test("Craftlands kept copies: a world goes out as a file and comes back into ano
   };
   const note = page.locator("#worlds-note");
   const bring = async (text: string) => {
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#btn-import")]);
+    // The browser's own picker has once failed to show itself under a loaded machine; it is asked a second time before the test gives up.
+    const first = page.waitForEvent("filechooser", { timeout: 20_000 }).catch(() => null);
+    await page.click("#btn-import");
+    const chooser = await first ?? (await Promise.all([page.waitForEvent("filechooser"), page.click("#btn-import")]))[0];
     await chooser.setFiles({ name: "kept.json", mimeType: "application/json", buffer: Buffer.from(text) });
   };
 

@@ -381,6 +381,7 @@ body.is-touch .bottom { bottom: calc(8px + env(safe-area-inset-bottom)); }
 body.is-touch .chart { right: auto; left: calc(12px + env(safe-area-inset-left)); top: 66px; width: 104px; height: 104px; padding: 4px; pointer-events: auto; }
 /* A milestone or a discovery is announced under the ribbon, clear of the buttons on the right. */
 body.is-touch .toast { right: auto; left: calc(50% - min(150px, 22vw)); top: 62px; width: min(300px, 44vw); padding: 7px 12px; }
+}
 body.is-touch #hud:has(> .chart:not([hidden])) > .effects { left: calc(126px + env(safe-area-inset-left)); top: 66px; }
 body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(> .chat-form:not([hidden])) .touch, body.is-touch #hud:has(> .sign-form:not([hidden])) .touch, body.is-touch #hud:has(> .easel-form:not([hidden])) .touch { display: none; }
 body.is-touch #hud:has(> .panel-screen:not([hidden])) .touch > :not(.inventory):not(.pause) { display: none; }
@@ -405,3 +406,10 @@ body.is-touch .item-name { font-size: 13px; }
 .squint { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, transparent 52%, #05080ccc 100%); }
 .squint[hidden] { display: none; }
 .veil { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, #1a2a5a 0%, #0a0f2a 70%, #05071a 100%); opacity: 0; }
+/* Held upright, a phone is too narrow for the ribbon to share a line with the hint, or for the pack and drop buttons to stand beside the belt. */
+@media (max-width: 520px) {
+  body.is-touch .compass { left: calc(128px + env(safe-area-inset-left)); right: 12px; top: 62px; width: auto; transform: none; }
+  body.is-touch .toast { top: 122px; }
+  body.is-touch .touch-button.inventory { left: auto; right: 12px; margin-left: 0; bottom: calc(92px + env(safe-area-inset-bottom)); }
+  body.is-touch .touch-button.drop { left: 12px; margin-left: 0; bottom: calc(92px + env(safe-area-inset-bottom)); }
+  body.is-touch .chat-log { bottom: 144px; }
