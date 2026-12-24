@@ -1559,7 +1559,7 @@ test("Craftlands builder's parts: gates and hatches swing by hand and on a signa
   expect(pageErrors).toEqual([]);
 });
 
-test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, and tooltips name fuel", async ({ page }) => {
+test("Craftlands pack handling: number keys swap a slot to the belt, a double click gathers a kind, tooltips name fuel, and a right drag lays one in each slot it crosses", async ({ page }) => {
   test.setTimeout(120_000);
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -1620,6 +1620,33 @@ test("Craftlands pack handling: number keys swap a slot to the belt, a double cl
   await page.locator('.palette .slot[data-key="glowlamp"]').hover();
   await page.keyboard.press("Digit8");
   expect(await page.evaluate(() => game().snapshot().inventory[7])).toMatchObject({ key: "glowlamp", count: 64 });
+
+  // A trail: with a stack in hand, a right press sets one down, and every slot crossed with the button held takes one too — once each.
+  const coalAt = await page.evaluate(() => {
+    game().press("inventory"); game().advance(0.1); game().command("/gamemode survival"); game().advance(0.1);
+    game().give("stick", 12); game().advance(0.1); game().press("inventory"); game().advance(0.2);
+    game().clickSlot("inventory", game().snapshot().inventory.findIndex((stack) => stack?.key === "stick"), "left", false); game().advance(0.05);
+    return game().snapshot().inventory.findIndex((stack, slot) => slot >= 9 && stack?.key === "coal");
+  });
+  const centre = async (container: string, index: number) => { const box = (await page.locator(`.panel .slot[data-container="${container}"][data-index="${index}"]`).first().boundingBox())!; return [box.x + box.width / 2, box.y + box.height / 2] as const; };
+  const sweep = async (stops: readonly (readonly [string, number])[]) => {
+    const [startX, startY] = await centre(...stops[0]!);
+    await page.mouse.move(startX, startY);
+    await page.mouse.down({ button: "right" });
+    for (const stop of stops.slice(1)) { const [x, y] = await centre(...stop); await page.mouse.move(x, y, { steps: 4 }); }
+    await page.mouse.up({ button: "right" });
+  };
+  const cells = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.panel .slot[data-container="craft"]')].map((slot) => Number(slot.dataset["index"])));
+  expect(cells).toHaveLength(4);
+  await sweep([["craft", cells[0]!], ["craft", cells[1]!], ["craft", cells[3]!], ["craft", cells[2]!], ["craft", cells[3]!], ["craft", cells[0]!]]);
+  expect(await page.evaluate((cells) => ({ grid: cells.map((cell) => { const stack = game().snapshot().craftGrid[cell]; return stack === null || stack === undefined ? null : `${stack.key}x${stack.count}`; }), hand: game().snapshot().cursor?.count }), cells)).toEqual({ grid: ["stickx1", "stickx1", "stickx1", "stickx1"], hand: 8 });
+  // It leaves alone a slot that holds something else, and stops with the button.
+  const empty = await page.evaluate(() => game().snapshot().inventory.findIndex((stack, slot) => slot >= 9 && stack === null));
+  const coalBefore = await page.evaluate((slot) => game().snapshot().inventory[slot]!.count, coalAt);
+  await sweep([["inventory", empty], ["inventory", coalAt]]);
+  const [overX, overY] = await centre("craft", cells[1]!);
+  await page.mouse.move(overX, overY, { steps: 3 });
+  expect(await page.evaluate(([empty, coalAt, cell]) => ({ set: game().snapshot().inventory[empty!]?.count, coal: game().snapshot().inventory[coalAt!]?.count, grid: game().snapshot().craftGrid[cell!]?.count, hand: game().snapshot().cursor?.count }), [empty, coalAt, cells[1]!])).toEqual({ set: 1, coal: coalBefore, grid: 1, hand: 7 });
   expect(pageErrors).toEqual([]);
 });
 
@@ -4724,7 +4751,7 @@ test("Craftlands bottled notes: the water gives up a note now and then; read, it
     const afterFirst = { notes: g.inspectInventory()["bottled_note"], said: said(), chat: [...document.querySelectorAll("#chat-log > *")].map((line) => line.textContent ?? "").filter((line) => line.startsWith("The note")) };
     use();
     const second = rumours();
-    const afterSecond = { notes: g.inspectInventory()["bottled_note"], said: said().length, ribbon: document.querySelectorAll("#compass-ribbon i").length };
+    const afterSecond = { notes: g.inspectInventory()["bottled_note"], said: said().length, ribbon: document.querySelectorAll("#compass-ribbon i").length, earned: g.snapshot().milestones.filter((id) => id === "note" || id === "told") };
     return { before, feet: { x: feet.x, z: feet.z }, first, afterFirst, second, afterSecond };
   });
   // Nothing was marked but camp; the first note tells of the nearest landmark and a second of the next one out.
@@ -4740,7 +4767,7 @@ test("Craftlands bottled notes: the water gives up a note now and then; read, it
   expect(read.afterFirst).toEqual({ notes: 2, said: [`${place.kind}:${paces}`], chat: [`The note tells of ${read.first[0]!.name.slice("Told of: ".length)}, some ${paces} paces to the ${bearing}`] });
   expect(read.second).toHaveLength(2);
   expect(new Set(read.second.map((mark) => mark.id)).size).toBe(2);
-  expect(read.afterSecond).toEqual({ notes: 1, said: 2, ribbon: 3 });
+  expect(read.afterSecond).toEqual({ notes: 1, said: 2, ribbon: 3, earned: ["note"] });
   // The journal lists them as places told of, each with the way to it.
   await page.keyboard.press("KeyJ");
   await expect(page.locator("#journal")).toBeVisible();
@@ -4765,11 +4792,12 @@ test("Craftlands bottled notes: the water gives up a note now and then; read, it
     g.command(`/tp ${place.x + 0.5} ${place.y + 3} ${place.z + 0.5}`);
     for (let i = 0; i < 6; i += 1) g.advance(0.5);
     const marks = g.snapshot().waymarks;
-    return { rumours: marks.filter((mark) => mark.kind === "rumour").map((mark) => mark.id), named: marks.find((mark) => mark.id === `${place.cellX},${place.cellZ}`)?.name, discovered: g.events().some((event) => event.kind === "discovered") };
+    return { rumours: marks.filter((mark) => mark.kind === "rumour").map((mark) => mark.id), named: marks.find((mark) => mark.id === `${place.cellX},${place.cellZ}`)?.name, discovered: g.events().some((event) => event.kind === "discovered"), earned: g.snapshot().milestones.includes("told") };
   }, place);
   expect(found.rumours).toEqual(read.second.map((mark) => mark.id).filter((id) => id !== `rumour:${place.cellX},${place.cellZ}`));
   expect(found.named).toBe(place.name);
   expect(found.discovered).toBe(true);
+  expect(found.earned).toBe(true);
   // In the journal the place stands under its own name, first, and the other is still only told of.
   expect(await page.evaluate(() => game().inspectPlaces().map((entry) => [entry.name, entry.rumour]))).toEqual([[place.name, false], [read.second.find((mark) => mark.id !== `rumour:${place.cellX},${place.cellZ}`)!.name, true]]);
   await page.keyboard.press("KeyJ");

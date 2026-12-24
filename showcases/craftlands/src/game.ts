@@ -120,6 +120,8 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "hanging", title: "A Hand for It", description: "Paint a hanging", item: "*painted", icon: "hanging" },
   { id: "comb", title: "Smoke and Shears", description: "Cut comb from a skep", item: "*comb", icon: "comb" },
   { id: "buckler", title: "Turned Aside", description: "Meet a blow with a raised buckler", item: "*turned", icon: "buckler" },
+  { id: "note", title: "Word from the Water", description: "Read a note the water gave up", item: "*note", icon: "bottled_note" },
+  { id: "told", title: "As the Note Said", description: "Find a place a note told of", item: "*told", icon: "chart" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 /** Harm that armour cannot meet. */
@@ -4078,6 +4080,7 @@ class Game implements CraftlandsGame {
     this.swing = 1;
     if (best === null) { this.emit("note-read", "", 0); this.chat("The note tells of nowhere you have not been or heard of"); return; }
     this.rumoured.add(`${best.cellX},${best.cellZ}`);
+    this.pendingObtained.add("*note");
     this.waymarkTick = -1;
     this.dirtySinceSave = true;
     if (this.mode === "survival") this.inventory.take(this.selectedSlot, 1);
@@ -4097,7 +4100,7 @@ class Game implements CraftlandsGame {
     // What lies on the sea bed is made out from a skiff overhead.
     if (Math.abs(position.x - structure.x - 0.5) > reach || Math.abs(position.z - structure.z - 0.5) > reach || Math.abs(position.y - structure.y) > (structure.kind === "barge" ? 28 : 12)) return;
     this.discovered.add(key);
-    this.rumoured.delete(key);
+    if (this.rumoured.delete(key)) this.pendingObtained.add("*told");
     this.waymarkTick = -1;
     this.dirtySinceSave = true;
     this.toastQueue.push(Object.freeze({ title: structure.name, description: "", item: LANDMARK_ICON[structure.kind], label: "Discovered" }));
