@@ -17,7 +17,7 @@ import { meshChunk, type ChunkGeometry, type ChunkMeshes, hasModel, meshBlockMod
 import { createMeshPool, type MeshPool } from "./mesh-pool.js";
 import { FAR_TILE, createFarTerrain, type FarMark, type FarPalette, type FarStuff, type FarTerrain } from "./far-terrain.js";
 import { STRUCTURE_CELL } from "../shared/structures.js";
-import { boundsOf } from "../shared/shapes.js";
+import { TORCH_LEAN_HEAD, boundsOf, torchLean } from "../shared/shapes.js";
 import { createMobRenderer, type MobRenderer } from "./mob-renderer.js";
 import { CHUNK_FRAGMENT, CHUNK_VERTEX, CLOUD_FRAGMENT, CLOUD_VERTEX, FAR_FRAGMENT, FAR_VERTEX, HALO_FRAGMENT, HALO_VERTEX, MOTE_FRAGMENT, MOTE_VERTEX, PRECIPITATION_FRAGMENT, PRECIPITATION_VERTEX, PROP_FRAGMENT, PROP_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, SKY_FRAGMENT, SKY_VERTEX } from "./shaders.js";
 import { MOB_TILE } from "../shared/mob-tiles.js";
@@ -1090,16 +1090,19 @@ class Renderer implements CraftlandsRenderer {
       // A furnace at work smokes from its top, if nothing is set on it.
       if (id === furnaceId) { const fx = cx * CHUNK + lx; const fz = cz * CHUNK + lz; if (this.world.get(fx, y + 1, fz) === 0) fires.push({ x: fx + 0.5, y: y + 1.05, z: fz + 0.5, open: this.world.skyLight(fx, y + 1, fz) >= 15 }); }
       if (spec === undefined) continue;
-      if (id === torchId || id === taperId) torches.push({ x: cx * CHUNK + lx + 0.5, y: y + (id === torchId ? 0.85 : 0.6), z: cz * CHUNK + lz + 0.5 });
+      // A torch held by a wall leans out from it: its flame, its glow and its moths go with its head.
+      const lean = id === torchId || id === taperId ? torchLean((dx, dy, dz) => this.world!.isSolid(cx * CHUNK + lx + dx, y + dy, cz * CHUNK + lz + dz)) : null;
+      const leanX = lean === null ? 0 : lean[0] * TORCH_LEAN_HEAD; const leanZ = lean === null ? 0 : lean[1] * TORCH_LEAN_HEAD; const leanY = lean === null ? 0 : 0.11;
+      if (id === torchId || id === taperId) torches.push({ x: cx * CHUNK + lx + 0.5 + leanX, y: y + (id === torchId ? 0.85 : 0.6) + leanY, z: cz * CHUNK + lz + 0.5 + leanZ });
       // Lampmoths come to a flame they can get at: a torch or a lantern with open air over it.
-      if ((id === torchId || id === lanternId || id === taperId) && this.world.get(cx * CHUNK + lx, y + 1, cz * CHUNK + lz) === 0) lamps.push({ x: cx * CHUNK + lx + 0.5, y: y + (id === torchId ? 0.95 : id === taperId ? 0.7 : 0.75), z: cz * CHUNK + lz + 0.5 });
+      if ((id === torchId || id === lanternId || id === taperId) && this.world.get(cx * CHUNK + lx, y + 1, cz * CHUNK + lz) === 0) lamps.push({ x: cx * CHUNK + lx + 0.5 + leanX, y: y + (id === torchId ? 0.95 : id === taperId ? 0.7 : 0.75) + leanY, z: cz * CHUNK + lz + 0.5 + leanZ });
       // A light walled in on every side shows nothing: no card for it.
       const wx = cx * CHUNK + lx; const wz = cz * CHUNK + lz;
       if (id === cookfireId) fires.push({ x: wx + 0.5, y: y + 0.55, z: wz + 0.5, open: this.world.skyLight(wx, y + 1, wz) >= 15 });
       let open = false; let sky = 0;
       for (const [dx, dy, dz] of HALO_NEIGHBOURS) { if (!this.world.definition(wx + dx, y + dy, wz + dz).opaque) { open = true; sky = Math.max(sky, this.world.skyLight(wx + dx, y + dy, wz + dz)); } }
       if (!open) continue;
-      glow.push(lx + 0.5, y + spec.lift, lz + 0.5, spec.reach, Math.max(sky, this.world.skyLight(wx, y, wz)) / 15, spec.flicker, spec.power, spec.tint[0], spec.tint[1], spec.tint[2]);
+      glow.push(lx + 0.5 + leanX, y + spec.lift + leanY, lz + 0.5 + leanZ, spec.reach, Math.max(sky, this.world.skyLight(wx, y, wz)) / 15, spec.flicker, spec.power, spec.tint[0], spec.tint[1], spec.tint[2]);
     }
     let halos: THREE.Mesh | null = null;
     const haloCount = glow.length / 10;

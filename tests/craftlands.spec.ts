@@ -6216,6 +6216,35 @@ test("Craftlands hangings: cloth on a wall is painted a pixel at a time with the
     return { all, done, corner, turned, block: game().blockAt(40, 67, -171), left: game().snapshot().hangings.map((entry) => entry.x) };
   });
   expect(fallen).toEqual({ all: true, done: true, corner: 0, turned: 1, block: "air", left: [43] });
+
+  // A torch held by a wall and not a floor leans out from the wall: a look along the wall's face finds it there, where one
+  // standing on a floor is not. Give it a floor and it stands again; take the wall with no floor and it falls.
+  const leaning = await page.evaluate(async () => {
+    const { torchLean } = await import("/showcases/craftlands/src/shared/shapes.ts");
+    const solid = (...cells: [number, number, number][]) => (dx: number, dy: number, dz: number): boolean => cells.some((cell) => cell[0] === dx && cell[1] === dy && cell[2] === dz);
+    const leans = { floor: torchLean(solid([0, -1, 0], [1, 0, 0])), east: torchLean(solid([1, 0, 0], [-1, 0, 0])), north: torchLean(solid([0, 0, -1], [1, 0, 0])), none: torchLean(solid()) };
+    game().command("/gamemode creative");
+    game().command("/time set noon");
+    game().command("/setblock 40 67 -164 stone");
+    game().command("/setblock 40 67 -163 torch");
+    game().command("/tp 43.5 66 -162.9");
+    game().setLook(Math.PI / 2, 0);
+    game().advance(0.3);
+    const held = game().snapshot().target;
+    game().command("/setblock 40 66 -163 stone");
+    game().advance(0.3);
+    const stood = game().snapshot().target;
+    const kept = game().blockAt(40, 67, -163);
+    game().command("/setblock 40 66 -163 air");
+    game().command("/setblock 40 67 -164 air");
+    game().advance(0.3);
+    return { leans, held: held === null ? null : [held.blockKey, held.x, held.y, held.z], stood: stood?.blockKey ?? null, kept, fell: game().blockAt(40, 67, -163) };
+  });
+  expect(leaning.leans).toEqual({ floor: null, east: [1, 0], north: [0, -1], none: null });
+  expect(leaning.held).toEqual(["torch", 40, 67, -163]);
+  expect(leaning.stood).not.toBe("torch");
+  expect(leaning.kept).toBe("torch");
+  expect(leaning.fell).toBe("air");
   expect(pageErrors).toEqual([]);
 });
 

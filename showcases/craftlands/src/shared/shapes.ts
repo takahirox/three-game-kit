@@ -137,14 +137,15 @@ function build(definition: BlockDefinition, mask: number, purpose: "render" | "s
     case "lantern": return purpose === "render" ? freeze([[5 * P, 0, 5 * P, 11 * P, 8 * P, 11 * P], [7 * P, 8 * P, 7 * P, 9 * P, 10 * P, 9 * P]]) : freeze([[5 * P, 0, 5 * P, 11 * P, 10 * P, 11 * P]]);
     case "crop": return freeze([[0, 0, 0, 1, (4 + definition.stage * 3) * P, 1]]);
     case "cross": return freeze([[0.15, 0, 0.15, 0.85, 0.85, 0.85]]);
-    case "torch": return freeze([[0.25, 0, 0.25, 0.75, 0.9, 0.75]]);
+    // Standing on a floor, or leaning out from the wall that holds it (mask 1 north, 2 east, 3 south, 4 west).
+    case "torch": return freeze([mask === 1 ? [0.3, 0.12, 0, 0.7, 0.98, 0.5] : mask === 2 ? [0.5, 0.12, 0.3, 1, 0.98, 0.7] : mask === 3 ? [0.3, 0.12, 0.5, 0.7, 0.98, 1] : mask === 4 ? [0, 0.12, 0.3, 0.5, 0.98, 0.7] : [0.25, 0, 0.25, 0.75, 0.9, 0.75]]);
   }
 }
 
 const CACHE = new Map<number, readonly Box[]>();
 
 function cached(definition: BlockDefinition, mask: number, purpose: "render" | "select" | "collide"): readonly Box[] {
-  const key = (definition.id * 16 + (definition.shape === "fence" || definition.shape === "pane" || definition.shape === "hanging" ? mask : 0)) * 3 + (purpose === "render" ? 0 : purpose === "select" ? 1 : 2);
+  const key = (definition.id * 16 + (definition.shape === "fence" || definition.shape === "pane" || definition.shape === "hanging" || definition.shape === "torch" ? mask : 0)) * 3 + (purpose === "render" ? 0 : purpose === "select" ? 1 : 2);
   let boxes = CACHE.get(key);
   if (boxes === undefined) { boxes = build(definition, mask, purpose); CACHE.set(key, boxes); }
   return boxes;
@@ -179,6 +180,20 @@ export function linkMask(definition: BlockDefinition, idAt: (dx: number, dz: num
   if (definition.shape !== "pane") return 0;
   return (paneConnects(blockById(idAt(0, -1))) ? 1 : 0) | (paneConnects(blockById(idAt(1, 0))) ? 2 : 0) | (paneConnects(blockById(idAt(0, 1))) ? 4 : 0) | (paneConnects(blockById(idAt(-1, 0))) ? 8 : 0);
 }
+
+/**
+ * Which way a torch leans: not at all (null) while it stands on a floor, else toward the wall that holds it, as that wall's
+ * [dx, dz] from the torch's cell. The first wall found holds it, north first.
+ */
+export function torchLean(solidAt: (dx: number, dy: number, dz: number) => boolean): readonly [number, number] | null {
+  if (solidAt(0, -1, 0)) return null;
+  return solidAt(0, 0, -1) ? TORCH_LEANS[0]! : solidAt(1, 0, 0) ? TORCH_LEANS[1]! : solidAt(0, 0, 1) ? TORCH_LEANS[2]! : solidAt(-1, 0, 0) ? TORCH_LEANS[3]! : null;
+}
+const TORCH_LEANS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+/** A leaning torch's foot is lifted this far up its wall, it is drawn this much shorter, and its head stands this far out from its foot. */
+export const TORCH_LEAN = { lift: 3 / 16, squash: 0.9, reach: 5 / 16 } as const;
+/** Where a leaning torch's head is, from the middle of its cell toward its wall. */
+export const TORCH_LEAN_HEAD = 0.5 - 1 / 16 - TORCH_LEAN.reach;
 
 /** Connection mask for a fence given a lookup of the block id at a horizontal offset. */
 export function fenceMask(idAt: (dx: number, dz: number) => number): number {

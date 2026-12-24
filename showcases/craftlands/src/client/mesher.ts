@@ -9,7 +9,7 @@
 import { TAPER, AIR, BEDROCK, FLOATLEAF, GRASS, RIBBONWEED, TILE, WATER, blockById, fluidHeight, type BlockDefinition, type Fluid, SHUNT_DIRECTIONS, shuntDirection } from "../shared/blocks.js";
 import { trackShape } from "../shared/tracks.js";
 import { hash3 } from "../shared/noise.js";
-import { linkMask, renderBoxes, type Box } from "../shared/shapes.js";
+import { TORCH_LEAN, linkMask, renderBoxes, torchLean, type Box } from "../shared/shapes.js";
 import { BIOME, BIOME_FOLIAGE, BIOME_GRASS, CHUNK, HEIGHT, chunkIndex } from "../shared/terrain.js";
 import type { Chunk, World } from "../shared/world.js";
 
@@ -207,7 +207,22 @@ class GeometryBuilder {
   }
 
   /** A slim upright box (torch) using the torch tile column, plus a top cap. */
-  torch(x: number, y: number, z: number, uv: readonly [number, number, number, number], light: readonly [number, number], tall = 13): void {
+  torch(x: number, y: number, z: number, uv: readonly [number, number, number, number], light: readonly [number, number], tall = 13, lean: readonly [number, number] | null = null): void {
+    const from = this.positions.length;
+    this.upright(x, y, z, uv, light, tall);
+    if (lean === null) return;
+    // The column just laid is sheared over: its foot goes to the wall and a little up it, and its head stays out in the cell.
+    const h = tall / 16;
+    for (let at = from; at < this.positions.length; at += 3) {
+      const up = (this.positions[at + 1]! - y) / h;
+      const out = 0.5 - 1 / 16 - TORCH_LEAN.reach * up;
+      this.positions[at] = this.positions[at]! + lean[0] * out;
+      this.positions[at + 1] = y + TORCH_LEAN.lift + up * h * TORCH_LEAN.squash;
+      this.positions[at + 2] = this.positions[at + 2]! + lean[1] * out;
+    }
+  }
+
+  private upright(x: number, y: number, z: number, uv: readonly [number, number, number, number], light: readonly [number, number], tall: number): void {
     const r = 1 / 16;
     const x0 = x + 0.5 - r;
     const x1 = x + 0.5 + r;
@@ -422,7 +437,8 @@ export function meshChunk(source: World, chunk: Chunk, tileUv: TileUv): ChunkMes
     }
     if (definition.shape === "torch") {
       // A taper is a torch cut short: the same column, eleven pixels of its own tile.
-      cutout.torch(x, y, z, tileUv(definition.tiles.top), [world.skyLight(x, y, z) / 15, 1], id === TAPER ? 11 : 13);
+      // Held by a wall and not a floor, it leans out from the wall.
+      cutout.torch(x, y, z, tileUv(definition.tiles.top), [world.skyLight(x, y, z) / 15, 1], id === TAPER ? 11 : 13, torchLean((dx, dy, dz) => blockById(world.get(x + dx, y + dy, z + dz)).solid));
       continue;
     }
     if (definition.shape === "crop") {

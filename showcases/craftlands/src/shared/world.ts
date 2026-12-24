@@ -4,7 +4,7 @@
  */
 import { AIR, BEDROCK, LOG, SNOW_LAYER, WATER, blockById, fluidHeight, type BlockDefinition } from "./blocks.js";
 import type { LootStack, Structure, StructureKind } from "./structures.js";
-import { FULL_BOXES, NO_BOXES, collisionBoxes, linkMask, selectionBoxes, type Box } from "./shapes.js";
+import { FULL_BOXES, NO_BOXES, collisionBoxes, linkMask, selectionBoxes, torchLean, type Box } from "./shapes.js";
 import { CHUNK, CHUNK_VOLUME, HEIGHT, SEA_LEVEL, TerrainGenerator, chunkIndex, chunkKey, type BiomeId } from "./terrain.js";
 
 export interface Vec3 { readonly x: number; readonly y: number; readonly z: number; }
@@ -283,6 +283,11 @@ export class World {
 
   /** Fence connection mask at a position (0 for every other shape). */
   connectionMask(x: number, y: number, z: number, definition: BlockDefinition): number {
+    if (definition.shape === "torch") {
+      // A torch's mask says which wall it leans from: 0 for none (it stands), then 1 north, 2 east, 3 south, 4 west.
+      const lean = torchLean((dx, dy, dz) => this.isSolid(x + dx, y + dy, z + dz));
+      return lean === null ? 0 : lean[1] === -1 ? 1 : lean[0] === 1 ? 2 : lean[1] === 1 ? 3 : 4;
+    }
     if (definition.shape !== "fence" && definition.shape !== "pane" && definition.shape !== "hanging") return 0;
     this.maskLookup.x = x; this.maskLookup.y = y; this.maskLookup.z = z;
     return linkMask(definition, this.maskAt);
