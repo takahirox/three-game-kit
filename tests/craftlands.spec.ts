@@ -4695,6 +4695,80 @@ test("Craftlands storms: some showers bring lightning, which takes the tallest t
   expect(pageErrors).toEqual([]);
 });
 
+test("Craftlands reach: the middle button takes the block looked at in hand — from the belt, from the pack, or in creative from nowhere", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/showcases/craftlands/index.html?test=1&distance=2");
+  await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
+  await page.click('[data-hud-action="start"]');
+  const result = await page.evaluate(() => {
+    const g = game();
+    g.command("/peace on");
+    // A new wayfarer's pack is empty. The block to reach for stands two paces north at eye height, with clear air before it.
+    const feet = g.snapshot().player.position;
+    const [bx, by, bz] = [Math.floor(feet.x), Math.floor(feet.y) + 1, Math.floor(feet.z) - 2];
+    const set = (key: string) => { g.command(`/setblock ${bx} ${by} ${bz} ${key}`); g.setLook(Math.atan2(-(bx + 0.5 - feet.x), -(bz + 0.5 - feet.z)), Math.atan2(by + 0.5 - (feet.y + 1.62), Math.hypot(bx + 0.5 - feet.x, bz + 0.5 - feet.z))); g.advance(0.1); };
+    for (const dy of [0, 1]) g.command(`/setblock ${bx} ${by - 1 + dy} ${bz + 1} air`);
+    const belt = () => g.snapshot().hotbar.map((slot) => slot?.key ?? "-").join(" ");
+    const hand = () => g.snapshot().selectedSlot;
+    const at = (index: number) => { const slot = g.snapshot().inventory[index]; return slot === null || slot === undefined ? null : `${slot.key}×${slot.count}`; };
+    const pick = () => { g.press("pick"); g.advance(1 / 60); };
+    const stow = (from: number, to: number) => { g.press("inventory"); g.advance(0.05); g.clickSlot("inventory", from, "left"); g.clickSlot("inventory", to, "left"); g.press("escape"); g.advance(0.05); };
+    set("planks");
+    const out: Record<string, unknown> = { empty: g.snapshot().inventory.every((slot) => slot === null), target: g.snapshot().target?.blockKey };
+    // With none to hand, in survival, reaching finds nothing.
+    g.press("select-4"); pick();
+    out["none"] = [hand(), belt()];
+    // On the belt: that slot is taken in hand.
+    g.give("planks", 5); g.advance(0.05);
+    out["onBelt"] = [g.snapshot().hotbar.findIndex((slot) => slot?.key === "planks"), (pick(), hand())];
+    // In the pack, with something else in hand: it comes to the first empty belt slot.
+    stow(0, 20); g.give("stick", 1); g.press("select-1"); g.advance(0.05);
+    pick();
+    out["fromPack"] = [hand(), belt(), at(20)];
+    // In the pack, with the hand empty: it comes to the hand.
+    stow(1, 20); g.press("select-6"); g.advance(0.05);
+    pick();
+    out["toHand"] = [hand(), belt(), at(20)];
+    // With the belt full, it changes places with what is in hand.
+    stow(5, 20);
+    for (const key of ["coal", "flint", "feather", "string", "hide", "quill", "egg", "apple"]) g.give(key, 1);
+    g.press("select-3"); g.advance(0.05);
+    const held = g.snapshot().hotbar[2]!.key;
+    pick();
+    out["swapped"] = [hand(), g.snapshot().hotbar[2]?.key, at(20) === `${held}×1`, g.snapshot().hotbar.every((slot) => slot !== null)];
+    // A lit furnace is reached for as a furnace; in creative, with none anywhere, a stack is made and what was in hand is put by.
+    g.command("/gamemode creative");
+    set("furnace_lit");
+    pick();
+    out["made"] = [hand(), at(2), g.inspectInventory()["planks"], g.snapshot().inventory.findIndex((slot) => slot?.key === "planks") >= 9];
+    // Looking at nothing, nothing happens.
+    g.setLook(0, 1.4); g.advance(0.1);
+    g.press("select-1"); pick();
+    out["sky"] = [g.snapshot().target, hand()];
+    out["said"] = g.events().filter((event) => event.kind === "block-picked").map((event) => `${event.subject}:${event.value}`);
+    set("glass");
+    return out;
+  });
+  expect(result).toEqual({
+    empty: true, target: "planks",
+    none: [3, "- - - - - - - - -"],
+    onBelt: [0, 0],
+    fromPack: [1, "stick planks - - - - - - -", null],
+    toHand: [5, "stick - - - - planks - - -", null],
+    swapped: [2, "planks", true, true],
+    made: [2, "furnace×64", 5, true],
+    sky: [null, 0],
+    said: ["planks:-1", "planks:0", "planks:1", "planks:5", "planks:2", "furnace:2"],
+  });
+  // The button itself, over the view.
+  await page.mouse.click(640, 360, { button: "middle" });
+  expect(await page.evaluate(() => { const s = game().snapshot(); return [s.selectedSlot, s.hotbar[s.selectedSlot]?.key, s.hotbar[s.selectedSlot]?.count]; })).toEqual([0, "glass", 64]);
+  expect(await page.evaluate(() => game().inspectInventory()["stick"])).toBe(1);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Craftlands postcards: F2 keeps the view, without hand or HUD, on a card that says where and when", async ({ page }) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -5643,6 +5717,17 @@ test("Craftlands night sky: the aurora stands over the Frostfield on a clear nig
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
   const sky = () => page.evaluate(() => { game().advance(0.7); return new Promise<{ aurora: number; biome: string; earned: boolean }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ aurora: game().inspectRenderer()?.aurora ?? -1, biome: game().snapshot().biome, earned: game().snapshot().milestones.includes("aurora") })))); });
+
+  // The stars wait for the dusk to deepen: none half an hour before sunset, the first as the sun goes, all of them by midnight.
+  const stars = await page.evaluate(() => {
+    game().command("/peace on"); game().command("/weather clear");
+    const at = (time: string) => { game().command(`/time set ${time}`); game().advance(0.2); return game().inspectRenderer()!.stars.opacity; };
+    return { late: at("17500"), sunset: at("18000"), night: at("midnight") };
+  });
+  expect(stars.late).toBe(0);
+  expect(stars.sunset).toBeGreaterThan(0.2);
+  expect(stars.sunset).toBeLessThan(0.6);
+  expect(stars.night).toBeCloseTo(0.95, 5);
 
   // At spawn, in the plains, a clear midnight has stars and no aurora.
   await page.evaluate(() => { game().command("/peace on"); game().command("/weather clear"); game().command("/time set midnight"); });

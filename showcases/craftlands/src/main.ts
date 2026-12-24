@@ -966,6 +966,8 @@ listen(document, "mousedown", ((event: MouseEvent) => {
   if (touchMode) return;
   if (mode === "normal" && !pointerLocked()) return;
   if (event.button === 0) game?.press("attack-start");
+  // The middle button reaches for the block looked at (and must not start the browser's own scrolling).
+  if (event.button === 1) { event.preventDefault(); game?.press("pick"); }
   if (event.button === 2) { event.preventDefault(); game?.press("use-start"); }
   stepTestFrame();
 }) as EventListener);
@@ -1280,6 +1282,7 @@ function wireSounds(target: CraftlandsGame): void {
       // Value is ten times the speed: the faster it rolls, the brighter and louder each joint in the rails.
       case "trundle-clack": playSound("click", Math.min(0.7, 0.2 + (event.value ?? 0) / 160), 0.55 + Math.min(0.5, (event.value ?? 0) / 200)); break;
       case "trundle-stopped": playSound("hit.wood", Math.min(1, 0.3 + (event.value ?? 0) / 100), 0.6); break;
+      case "block-picked": if ((event.value ?? -1) >= 0) playSound("click", 0.4, 1.15); break;
       case "trundle-bowled": playSound("hit.wood", Math.min(1, 0.4 + (event.value ?? 0) / 120), 0.6); break;
       case "trundle-bump": playSound("hit.wood", Math.min(1, 0.35 + (event.value ?? 0) / 80), 0.75); break;
       case "armor-donned": playSound("dig.cloth", 0.7, 0.8); break;

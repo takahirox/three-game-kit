@@ -227,6 +227,7 @@ export function installGamepadControls(cursor: HTMLElement, target: PadTarget, r
     if (pressed(BUTTON.x)) target.press("drop");
     if (pressed(BUTTON.y)) target.press("inventory");
     if (pressed(BUTTON.back) || pressed(BUTTON.up)) target.press("toggle-perspective");
+    if (pressed(BUTTON.down)) target.press("pick");
     if (pressed(BUTTON.start)) target.back();
     before = now;
   };

@@ -2008,7 +2008,8 @@ class Renderer implements CraftlandsRenderer {
       (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).lerp(sky.zenithColor.value, overcast);
       // With nothing under the Gloam's isles to hide it, the set sun would show through the mist below.
       if (gloam) (this.skyMaterial.uniforms["sunDisc"]!.value as THREE.Color).multiplyScalar(smoothstep(0.02, 0.12, sunHeight));
-      this.starOpacity = gloam ? 0.95 - 0.83 * dawn : (1 - day) * 0.95 * (1 - overcast) * (1 - mist);
+      // Stars wait for the dusk to deepen: none while the sun is still up, the first as it sets, all of them once it is well down.
+      this.starOpacity = gloam ? 0.95 - 0.83 * dawn : smoothstep(0.6, 1, 1 - day) * 0.95 * (1 - overcast) * (1 - mist);
       this.skyMaterial.uniforms["starOpacity"]!.value = underwater ? 0 : this.starOpacity;
       // Over the Frostfield, on a clear night, the aurora comes up.
       const frost = gloam || this.world === null ? 0 : FEN_SAMPLES.reduce((sum, [dx, dz]) => sum + (this.world!.biomeAt(Math.floor(eye.x) + dx * 2, Math.floor(eye.z) + dz * 2) === BIOME.snowy ? 1 : 0), 0) / FEN_SAMPLES.length;
