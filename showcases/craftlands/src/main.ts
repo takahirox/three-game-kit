@@ -25,7 +25,7 @@ import { GRADE_NAMES, gradeOf, wearOf, type SlotValue } from "./shared/inventory
 import type { Structure, StructureKind } from "./shared/structures.js";
 import { ARMOR_SLOT_NAMES, CREATIVE_ITEMS, armorOf, itemByKey } from "./shared/items.js";
 import { RECIPES, planRecipe, recipeLayout, type RecipeCell } from "./shared/recipes.js";
-import { DAY_TICKS, SAVE_SLOT, SAVE_VERSION, TUNING, bearingOf, formatClock, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type HeldInput, type Place, type Scenario } from "./shared/state.js";
+import { DAY_TICKS, SAVE_SLOT, SAVE_VERSION, TUNING, bearingOf, formatClock, type Action, type CraftlandsEvent, type CraftlandsSnapshot, type GameMode, type DayNote, type HeldInput, type Place, type Scenario } from "./shared/state.js";
 
 type HostMode = "normal" | "test";
 interface HostError { readonly source: string; readonly message: string; }
@@ -88,6 +88,8 @@ export interface CraftlandsHandle {
   inspectMusic(): MusicPiece | null;
   /** The journal's places: landmarks found and those a note has told of. */
   inspectPlaces(): readonly Place[];
+  /** The chronicle: what was worth telling of the journey, and the day of each, oldest first. */
+  inspectChronicle(): readonly DayNote[];
   /** The postcard F2 would keep, described: its file name, its caption, its size and how many bytes of PNG it is. */
   postcard(): Promise<Readonly<{ name: string; caption: string; width: number; height: number; bytes: number }> | null>;
   /** The open world's save as the text of the file "Keep a Copy" writes; null where nothing is saved. */
@@ -848,6 +850,19 @@ function pointerLocked(): boolean {
   return document.pointerLockElement === canvas;
 }
 
+/** How many days of the chronicle the journal shows. */
+const JOURNAL_DAYS = 12;
+/** Whether the journal or the chart was opened straight from play (J, M) rather than from the pause menu: put away by its key or Done, play goes on. */
+let overPlay = false;
+function backToPlay(): void {
+  if (!overPlay) return;
+  overPlay = false;
+  if (game?.snapshot().phase !== "paused") return;
+  game.press("continue");
+  if (mode === "normal") lockPointer();
+  stepTestFrame();
+}
+
 /** Pointer lock can be refused (no user gesture, sandboxed frame); that is not a game error. */
 function lockPointer(): void {
   if (touchMode) return;
@@ -911,9 +926,9 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "KeyE") { const open = snapshot?.screen !== "none"; game?.press("inventory"); if (mode === "normal") { if (!open && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } else if (open) lockPointer(); } }
   else if (event.code === "KeyF") game?.press("save");
   else if (event.code === "KeyT" || event.code === "Slash") { if (snapshot?.phase === "playing" && snapshot.screen === "none") { requireElement<HTMLInputElement>("#chat-input").dataset["prefill"] = event.code === "Slash" ? "/" : ""; game?.press("chat"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } } }
-  else if (event.code === "KeyJ") { if (!closeJournal()) { if (snapshot?.phase === "paused") openJournal(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } openJournal(); } } }
-  else if (event.code === "KeyM") { if (!closeAtlas()) { closeJournal(); if (snapshot?.phase === "paused") openAtlas(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } openAtlas(); } } }
-  else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (closeAtlas() || closeJournal()) { /* back to the pause menu */ } else if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
+  else if (event.code === "KeyJ") { if (closeJournal()) backToPlay(); else { closeAtlas(); if (snapshot?.phase === "paused") openJournal(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } overPlay = true; openJournal(); } } }
+  else if (event.code === "KeyM") { if (closeAtlas()) backToPlay(); else { closeJournal(); if (snapshot?.phase === "paused") openAtlas(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } overPlay = true; openAtlas(); } } }
+  else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (closeAtlas() || closeJournal()) { overPlay = false; /* back to the pause menu */ } else if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
   else if (event.code === "F1") game?.press("toggle-hud");
   else if (event.code === "F2") { if (!event.repeat) void keepPostcard(); }
   else if (event.code === "F3") game?.press("toggle-debug");
@@ -1546,6 +1561,22 @@ function openJournal(): void {
     entry(creatures, icons?.tile(MOB_TILE[`${kind}Face` as keyof typeof MOB_TILE]) ?? "", definition.name, MOB_NOTES[kind] + treat, "");
   }
   requireElement<HTMLElement>("#journal-creature-count").textContent = `${met} of ${kinds.length}`;
+  // The days: what was worth telling, latest day first; a long journey shows its last dozen days that had anything in them.
+  const days = requireElement<HTMLElement>("#journal-days");
+  days.replaceChildren();
+  const told = new Map<number, string[]>();
+  for (const note of game?.chronicle() ?? []) { const lines = told.get(note.day); if (lines === undefined) told.set(note.day, [note.text]); else lines.push(note.text); }
+  for (const [day, lines] of [...told].sort((a, b) => b[0] - a[0]).slice(0, JOURNAL_DAYS)) {
+    const row = document.createElement("li"); row.className = "day";
+    const number = document.createElement("i"); number.className = "slot"; number.textContent = String(day);
+    const words = document.createElement("div");
+    const name = document.createElement("b"); name.textContent = day === snapshot.day ? `Day ${day} · today` : `Day ${day}`;
+    words.append(name);
+    for (const line of lines) { const text = document.createElement("span"); text.textContent = line; words.append(text); }
+    row.append(number, words); days.append(row);
+  }
+  if (told.size === 0) entry(days, "", "Nothing yet to tell", "What you find and do is set down here, day by day", "nowhere");
+  requireElement<HTMLElement>("#journal-day-count").textContent = told.size === 0 ? "" : told.size > JOURNAL_DAYS ? `the last ${JOURNAL_DAYS} of ${told.size}` : `${told.size} told`;
   // Places: every landmark found, then those a note has told of, each with the way to it from here.
   const places = requireElement<HTMLElement>("#journal-places");
   places.replaceChildren();
@@ -1715,7 +1746,7 @@ function foldAtlas(step: number): void {
 
 function wireAtlas(): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-atlas]")) {
-    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["atlas"] === "open") openAtlas(); else closeAtlas(); }) as EventListener);
+    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["atlas"] === "open") { overPlay = false; openAtlas(); } else if (closeAtlas()) backToPlay(); }) as EventListener);
   }
   listen(requireElement<HTMLElement>("#atlas-in"), "click", (() => foldAtlas(-1)) as EventListener);
   listen(requireElement<HTMLElement>("#atlas-out"), "click", (() => foldAtlas(1)) as EventListener);
@@ -1825,7 +1856,7 @@ function showWorldOptions(): void {
 function wireOptions(): void {
   wireAtlas();
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-journal]")) {
-    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["journal"] === "open") openJournal(); else closeJournal(); }) as EventListener);
+    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["journal"] === "open") { overPlay = false; openJournal(); } else if (closeJournal()) backToPlay(); }) as EventListener);
   }
   const screen = requireElement<HTMLElement>("#options");
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-options]")) {
@@ -1981,7 +2012,7 @@ function boot(): void {
       sensitivity: () => options.sensitivity / 100 * (squinting() ? 0.35 : 1),
       squint: (on) => { padSquint = on; },
       back: () => {
-        if (closeAtlas() || closeJournal()) return;
+        if (closeAtlas() || closeJournal()) { overPlay = false; return; }
         const optionsScreen = document.querySelector<HTMLElement>("#options");
         if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); return; }
         const snapshot = bound.snapshot();
@@ -2104,6 +2135,7 @@ const handle: CraftlandsHandle = Object.freeze({
   inspectAmbience() { return game === null ? null : ambienceOf(game.snapshot()); },
   inspectMusic() { return game === null ? null : chooseMusic(game.snapshot()); },
   inspectPlaces() { return game?.places() ?? []; },
+  inspectChronicle() { return game?.chronicle() ?? []; },
   async postcard() { const card = await postcard(); return card === null ? null : Object.freeze({ name: card.name, caption: card.caption, width: card.width, height: card.height, bytes: card.blob.size }); },
   exportWorld() { return worldCopy(); },
   importWorld(text: string, replace = false) { return bringIn(String(text), replace === true); },

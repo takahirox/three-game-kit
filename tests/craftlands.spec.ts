@@ -5859,6 +5859,8 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   await expect.poll(() => page.evaluate(() => window.__CRAFTLANDS__?.ready), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => { Object.assign(window, { game: () => window.__CRAFTLANDS__! }); });
   await page.click('[data-hud-action="start"]');
+  // The chronicle opens with the setting out.
+  expect(await page.evaluate(() => { game().advance(0.1); return game().inspectChronicle(); })).toEqual([{ day: 1, text: "Set out" }]);
 
   // Nothing is met until it is near: a creature a dozen blocks off is noted, once, by its kind.
   const met = await page.evaluate(() => {
@@ -5878,6 +5880,12 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   const journal = page.locator("#journal");
   await expect(journal).toBeVisible();
   await expect(page.locator("#journal-creature-count")).toHaveText("2 of 15");
+  // The days: what was worth telling is set down under its day.
+  expect(await page.evaluate(() => game().inspectChronicle())).toEqual([{ day: 1, text: "Set out" }, { day: 1, text: "Reached First Timber" }]);
+  await expect(page.locator("#journal-days li.day")).toHaveCount(1);
+  await expect(page.locator("#journal-days li.day b")).toHaveText("Day 1 · today");
+  await expect(page.locator("#journal-days li.day span")).toHaveText(["Set out", "Reached First Timber"]);
+  await expect(page.locator("#journal-day-count")).toHaveText("1 told");
   await expect(page.locator("#journal-milestone-count")).toHaveText(/^1 of \d+$/);
   await expect(page.locator("#journal-creatures li")).toHaveCount(15);
   await expect(page.locator("#journal-creatures li.unmet")).toHaveCount(13);
@@ -5894,14 +5902,52 @@ test("Craftlands journal: milestones reached, creatures met and the journey's fi
   await expect(journal).toBeVisible();
   await page.click('[data-journal="close"]');
   await expect(journal).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
+  // Opened straight from play, J puts it away and play goes on; M from the journal turns to the chart, and M again goes on with play too.
+  await page.evaluate(() => { game().press("continue"); game().advance(0.1); });
+  await page.keyboard.press("KeyJ");
+  await expect(journal).toBeVisible();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
+  await page.keyboard.press("KeyJ");
+  await expect(journal).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+  await page.keyboard.press("KeyJ");
+  await page.keyboard.press("KeyM");
+  await expect(journal).toBeHidden();
+  await expect(page.locator("#atlas")).toBeVisible();
+  await page.keyboard.press("KeyJ");
+  await expect(journal).toBeVisible();
+  await expect(page.locator("#atlas")).toBeHidden();
+  await page.keyboard.press("KeyM");
+  await page.keyboard.press("KeyM");
+  await expect(page.locator("#atlas")).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+  await page.evaluate(() => { game().press("escape"); game().advance(0.1); });
 
-  // What has been met is kept with the world.
+  // A later day's doings stand above the earlier, each line once however often it happens in a day.
+  const told = await page.evaluate(() => {
+    game().press("continue"); game().advance(0.1);
+    game().command("/time add 24000"); game().advance(0.2);
+    game().give("crafting_table", 1); game().advance(1.2);
+    game().command("/kill"); game().advance(0.3); game().press("respawn"); game().advance(0.3);
+    game().command("/kill"); game().advance(0.3); game().press("respawn"); game().advance(0.3);
+    return game().inspectChronicle();
+  });
+  expect(told).toEqual([{ day: 1, text: "Set out" }, { day: 1, text: "Reached First Timber" }, { day: 2, text: "Reached A Place to Work" }, { day: 2, text: "By your own word" }]);
+  await page.keyboard.press("KeyJ");
+  await expect(page.locator("#journal-days li.day b")).toHaveText(["Day 2 · today", "Day 1"]);
+  await expect(page.locator("#journal-days li.day").first().locator("span")).toHaveText(["Reached A Place to Work", "By your own word"]);
+  await expect(page.locator("#journal-day-count")).toHaveText("2 told");
+  await page.keyboard.press("Escape");
+
+  // What has been met and told is kept with the world.
   await page.evaluate(() => { game().press("continue"); game().advance(0.2); game().press("save"); game().advance(0.2); });
   await expect.poll(() => page.evaluate(() => { game().advance(0.1); return game().inspectSave().lastSave; })).toBe("saved");
   await page.evaluate(() => { game().press("escape"); game().advance(0.1); game().press("quit"); game().advance(0.2); });
   await page.click('.title [data-hud-action="continue"]');
   await expect.poll(() => page.evaluate(() => { game().advance(0.1); return game().snapshot().phase; })).toBe("playing");
   expect(await page.evaluate(() => [...game().snapshot().met].sort())).toEqual(["mossback", "thornback"]);
+  expect(await page.evaluate(() => game().inspectChronicle())).toEqual(told);
   expect(pageErrors).toEqual([]);
 });
 
@@ -7224,12 +7270,22 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
   expect(dragged[1]).toBeCloseTo(sheet.here[1]! + 60 * (2 * 320) / box.width, 0);
   await page.click("#atlas-home");
   expect(await page.evaluate(() => game().inspectChart().centre)).toEqual(sheet.here);
-  // M rolls it up again, back to the pause menu; its button there unrolls it too.
+  // Unrolled straight from play, M rolls it up and play goes on; so does Done. Escape puts it away to the pause menu, whose button unrolls it too — and from there Done comes back to the menu.
   await page.keyboard.press("KeyM");
   await expect(page.locator("#atlas")).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+  await page.keyboard.press("KeyM");
+  await expect(page.locator("#atlas")).toBeVisible();
+  await page.click('[data-atlas="close"]');
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
+  await page.keyboard.press("KeyM");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#atlas")).toBeHidden();
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
   await page.click('[data-atlas="open"]');
   await expect(page.locator("#atlas")).toBeVisible();
   await page.click('[data-atlas="close"]');
+  expect(await page.evaluate(() => game().snapshot().phase)).toBe("paused");
   // The journal counts the country walked among the journey's figures.
   const walkedNow = await page.evaluate(() => game().inspectChart().walked);
   await page.keyboard.press("KeyJ");
@@ -7270,8 +7326,7 @@ test("Craftlands chart unrolled: the land walked is kept chunk by chunk and draw
       return { scale: chart.scale, rgb: [...document.querySelector<HTMLCanvasElement>("#atlas-canvas")!.getContext("2d")!.getImageData(px, py, 1, 1).data].slice(0, 3) };
     }, site);
     await page.keyboard.press("KeyM");
-    // (M from play opens the sheet over the pause menu, and closing it leaves the menu up.)
-    expect(await page.evaluate(() => { const was = game().snapshot().phase; game().press("continue"); game().advance(0.05); return [was, game().snapshot().phase]; })).toEqual(["paused", "playing"]);
+    expect(await page.evaluate(() => game().snapshot().phase)).toBe("playing");
     expect(tone.scale).toBe(2);
     return tone.rgb as number[];
   };
