@@ -10,7 +10,9 @@ import { type GamepadControls, installGamepadControls } from "./client/gamepad.j
 import { EFFECTS, tonicEffect, type EffectKind } from "./shared/tonics.js";
 import { SIGN_LINES, SIGN_LINE_LENGTH } from "./shared/signs.js";
 import { BLANK_HANGING, HANGING_PAINTS, HANGING_SIZE } from "./shared/hangings.js";
-import { GLOAM_Z } from "./shared/terrain.js";
+import { BIOME, GLOAM_Z, SEA_LEVEL, realmAt } from "./shared/terrain.js";
+import { CHART_SCALES } from "./shared/charting.js";
+import { SHEET_HEIGHT, SHEET_WIDTH, createSheet, type Sheet, type SheetLand } from "./client/sheet.js";
 import { AMBIENCE_BEDS, type AmbienceBed, type AmbienceMix, type MusicPiece, ambienceMix, musicFor } from "./client/ambience.js";
 import { detectTouchDevice, installTouchControls, type TouchControls } from "./client/touch.js";
 import { blockById, blockByKey } from "./shared/blocks.js";
@@ -52,6 +54,8 @@ export interface CraftlandsHandle {
   tidy(container?: "inventory" | "chest"): boolean;
   /** Puts away into the open chest what it already keeps a kind of. */
   stow(): boolean;
+  /** The chart unrolled: whether it is open and a chart is carried, its scale and centre, chunks walked and drawn, and the marks on it. */
+  inspectChart(): Readonly<{ open: boolean; carried: boolean; scale: number; centre: readonly [number, number]; walked: number; drawn: number; marks: readonly Readonly<{ id: string; name: string; kind: string; left: number; top: number }>[] }>;
   /** Hands the open peddler's hamlet what it asks for. */
   answerAsk(): boolean;
   command(text: string): void;
@@ -261,7 +265,7 @@ const removers: Array<() => void> = [];
 /** Blocks along each side of the wayfinder's chart. */
 const CHART_SIZE = 96;
 const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-const GAME_KEYS = new Set(["KeyJ", "KeyC", "KeyR", "KeyG", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
+const GAME_KEYS = new Set(["KeyJ", "KeyM", "KeyC", "KeyR", "KeyG", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
 let game: CraftlandsGame | null = null;
 let renderer: CraftlandsRenderer | null = null;
 let icons: IconPainter | null = null;
@@ -897,7 +901,8 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "KeyF") game?.press("save");
   else if (event.code === "KeyT" || event.code === "Slash") { if (snapshot?.phase === "playing" && snapshot.screen === "none") { requireElement<HTMLInputElement>("#chat-input").dataset["prefill"] = event.code === "Slash" ? "/" : ""; game?.press("chat"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } } }
   else if (event.code === "KeyJ") { if (!closeJournal()) { if (snapshot?.phase === "paused") openJournal(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } openJournal(); } } }
-  else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (closeJournal()) { /* back to the pause menu */ } else if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
+  else if (event.code === "KeyM") { if (!closeAtlas()) { closeJournal(); if (snapshot?.phase === "paused") openAtlas(); else if (snapshot?.phase === "playing" && snapshot.screen === "none") { game?.press("escape"); if (mode === "normal" && pointerLocked()) { suppressPauseUntil = performance.now() + 500; document.exitPointerLock(); } openAtlas(); } } }
+  else if (event.code === "Escape") { const optionsScreen = document.querySelector<HTMLElement>("#options"); if (closeAtlas() || closeJournal()) { /* back to the pause menu */ } else if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); } else { const closingScreen = snapshot?.phase === "playing" && snapshot.screen !== "none"; game?.press("escape"); if (closingScreen && mode === "normal") lockPointer(); } }
   else if (event.code === "F1") game?.press("toggle-hud");
   else if (event.code === "F2") { if (!event.repeat) void keepPostcard(); }
   else if (event.code === "F3") game?.press("toggle-debug");
@@ -1546,7 +1551,7 @@ function openJournal(): void {
   const stats = requireElement<HTMLElement>("#journal-stats");
   stats.replaceChildren();
   const figures: readonly (readonly [string, number | string])[] = [
-    ["Day", snapshot.day], ["Landmarks found", snapshot.discovered], ["Blocks broken", snapshot.stats.mined], ["Blocks set", snapshot.stats.placed],
+    ["Day", snapshot.day], ["Landmarks found", snapshot.discovered], ["Country walked", `${game?.charted().size ?? 0} chunks`], ["Blocks broken", snapshot.stats.mined], ["Blocks set", snapshot.stats.placed],
     ["Things made", snapshot.stats.crafted], ["Meals eaten", snapshot.stats.eaten], ["Creatures felled", snapshot.stats.kills], ["Times fallen", snapshot.stats.deaths],
   ];
   for (const [label, value] of figures) { const term = document.createElement("dt"); term.textContent = label; const figure = document.createElement("dd"); figure.textContent = String(value); stats.append(term, figure); }
@@ -1554,6 +1559,141 @@ function openJournal(): void {
 }
 
 /** Puts the journal away. Returns whether it was open. */
+// --- The chart unrolled: a wide sheet of everywhere walked, opened over the pause menu as the journal is -------
+
+/** What the land looks like on the sheet at a column: a tone, and the height it is shaded by (-1 for none). */
+const sheetLand: SheetLand = {
+  tone(x, z) {
+    const generator = game?.world.generator;
+    if (generator === undefined) return [0xd6, 0xc3, 0x93, -1];
+    if (realmAt(z) === "gloam") {
+      const upper = generator.surveyIsle(x, z, 1);
+      const isle = upper >= 0 ? upper : generator.surveyIsle(x, z, 0);
+      if (isle < 0) return [0x1b, 0x1d, 0x33, -1];
+      return (isle & 1) === 1 ? [0x4c, 0x86, 0x8a, isle >> 9] : [0x6a, 0x6c, 0x8e, isle >> 9];
+    }
+    const packed = generator.survey(x, z);
+    const height = Math.floor(packed / 16); const biome = packed % 16;
+    if (height < SEA_LEVEL) {
+      if (biome === BIOME.snowy) return [0xbf, 0xd9, 0xea, -1];
+      if (biome === BIOME.fen) return [0x4f, 0x8a, 0x78, -1];
+      const deep = Math.min(1, (SEA_LEVEL - height) / 14);
+      return [0x4f - 0x28 * deep, 0x93 - 0x37 * deep, 0xd6 - 0x2e * deep, -1];
+    }
+    // Woods are dappled: every few cells a darker one.
+    const dapple = (biome === BIOME.forest || biome === BIOME.birchForest) && (Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1) < 0.4 ? 0.86 : 1;
+    const tone: readonly [number, number, number] = biome === BIOME.beach ? [0xe2, 0xd4, 0x9a] : biome === BIOME.forest ? [0x45, 0x8f, 0x3c] : biome === BIOME.birchForest ? [0xc2, 0xa2, 0x3e]
+      : biome === BIOME.desert ? [0xe6, 0xcf, 0x8a] : biome === BIOME.snowy ? [0xee, 0xf3, 0xf5] : biome === BIOME.mountains ? (height >= 104 ? [0xee, 0xf3, 0xf5] : height >= 86 ? [0x8f, 0x8f, 0x8c] : [0x86, 0xa8, 0x5e])
+      : biome === BIOME.fen ? [0x6f, 0x9a, 0x4e] : [0x7d, 0xb8, 0x4c];
+    return [tone[0] * dapple, tone[1] * dapple, tone[2] * dapple, height];
+  },
+};
+let sheet: Sheet | null = null;
+let sheetSeed = Number.NaN;
+const atlasView = { x: 0, z: 0, fold: 1 };
+let atlasMarks: { id: string; name: string; kind: string; left: number; top: number }[] = [];
+let atlasDrawn = 0;
+const NO_CHUNKS: ReadonlySet<string> = new Set();
+
+function drawAtlas(): void {
+  const snapshot = game?.snapshot();
+  const screen = document.querySelector<HTMLElement>("#atlas");
+  if (game === null || snapshot === undefined || screen === null || screen.hidden) return;
+  const canvas = requireElement<HTMLCanvasElement>("#atlas-canvas");
+  if (sheet === null || sheetSeed !== snapshot.seed) { sheet = createSheet(canvas, sheetLand); sheetSeed = snapshot.seed; }
+  const carried = snapshot.inventory.some((slot) => slot?.key === "chart");
+  const scale = CHART_SCALES[atlasView.fold] ?? 4;
+  atlasDrawn = sheet.draw({ centreX: atlasView.x, centreZ: atlasView.z, scale }, carried ? game.charted() : NO_CHUNKS);
+  requireElement<HTMLElement>("#atlas-none").hidden = carried;
+  screen.classList.toggle("far", scale > 4);
+  const left = atlasView.x - (SHEET_WIDTH / 2) * scale; const top = atlasView.z - (SHEET_HEIGHT / 2) * scale;
+  const spot = (x: number, z: number): readonly [number, number] => [((x - left) / scale / SHEET_WIDTH) * 100, ((z - top) / scale / SHEET_HEIGHT) * 100];
+  const box = requireElement<HTMLElement>("#atlas-marks");
+  box.replaceChildren();
+  atlasMarks = [];
+  const put = (id: string, kind: string, name: string, icon: string, x: number, z: number): void => {
+    const [l, t] = spot(x, z);
+    if (l < 1 || t < 1 || l > 99 || t > 99) return;
+    const mark = document.createElement("i"); mark.className = `atlas-mark ${kind}`; mark.style.left = `${l.toFixed(2)}%`; mark.style.top = `${t.toFixed(2)}%`;
+    if (icon !== "" && icons !== null) mark.style.backgroundImage = `url("${icons.icon(icon)}")`;
+    const label = document.createElement("b"); label.textContent = name; mark.append(label);
+    box.append(mark);
+    atlasMarks.push({ id, name, kind, left: l, top: t });
+  };
+  if (carried) {
+    const gloam = snapshot.realm === "gloam";
+    for (const place of game.places()) if (place.gloam === gloam) put(place.id, place.rumour ? "rumour" : place.kind === "sign" ? "sign" : "found", place.name, place.icon, place.x, place.z);
+    for (const mark of snapshot.waymarks) if (mark.kind === "camp" || mark.kind === "fall") put(mark.id, mark.kind, mark.name, mark.icon, mark.x, mark.z);
+  }
+  const you = requireElement<HTMLElement>("#atlas-you");
+  const [yl, yt] = spot(snapshot.player.position.x, snapshot.player.position.z);
+  you.hidden = yl < 0 || yt < 0 || yl > 100 || yt > 100;
+  you.style.left = `${yl.toFixed(2)}%`; you.style.top = `${yt.toFixed(2)}%`;
+  you.style.transform = `rotate(${(-snapshot.player.yaw).toFixed(3)}rad)`;
+  const walked = game.charted().size;
+  requireElement<HTMLElement>("#atlas-scale").textContent = carried ? `${SHEET_WIDTH * scale} paces across · ${walked} ${walked === 1 ? "chunk" : "chunks"} walked` : "";
+  requireElement<HTMLButtonElement>("#atlas-in").disabled = atlasView.fold <= 0;
+  requireElement<HTMLButtonElement>("#atlas-out").disabled = atlasView.fold >= CHART_SCALES.length - 1;
+}
+
+function openAtlas(): void {
+  const screen = document.querySelector<HTMLElement>("#atlas");
+  const snapshot = game?.snapshot();
+  if (screen === null || snapshot === undefined) return;
+  atlasView.x = snapshot.player.position.x; atlasView.z = snapshot.player.position.z; atlasView.fold = 1;
+  screen.hidden = false;
+  drawAtlas();
+}
+
+function closeAtlas(): boolean {
+  const screen = document.querySelector<HTMLElement>("#atlas");
+  if (screen === null || screen.hidden) return false;
+  screen.hidden = true;
+  return true;
+}
+
+/** Folds the sheet nearer (-1) or farther (+1). */
+function foldAtlas(step: number): void {
+  const fold = Math.max(0, Math.min(CHART_SCALES.length - 1, atlasView.fold + step));
+  if (fold === atlasView.fold) return;
+  atlasView.fold = fold;
+  playSound("click", 0.4, step < 0 ? 1.2 : 0.9);
+  drawAtlas();
+}
+
+function wireAtlas(): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-atlas]")) {
+    listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["atlas"] === "open") openAtlas(); else closeAtlas(); }) as EventListener);
+  }
+  listen(requireElement<HTMLElement>("#atlas-in"), "click", (() => foldAtlas(-1)) as EventListener);
+  listen(requireElement<HTMLElement>("#atlas-out"), "click", (() => foldAtlas(1)) as EventListener);
+  listen(requireElement<HTMLElement>("#atlas-home"), "click", (() => { const at = game?.snapshot().player.position; if (at === undefined) return; atlasView.x = at.x; atlasView.z = at.z; playSound("click", 0.4, 1); drawAtlas(); }) as EventListener);
+  // The sheet is dragged about under the hand, and the wheel folds it.
+  const sheetBox = requireElement<HTMLElement>("#atlas-sheet");
+  let grip: { x: number; y: number } | null = null;
+  let owed = false;
+  listen(sheetBox, "mousedown", ((event: MouseEvent) => { if (event.button === 0) { grip = { x: event.clientX, y: event.clientY }; event.preventDefault(); } }) as EventListener);
+  const drag = (x: number, y: number): void => {
+    if (grip === null) return;
+    const perPixel = ((CHART_SCALES[atlasView.fold] ?? 4) * SHEET_WIDTH) / Math.max(1, sheetBox.clientWidth);
+    atlasView.x -= (x - grip.x) * perPixel; atlasView.z -= (y - grip.y) * perPixel;
+    grip = { x, y };
+    if (mode === "test") { drawAtlas(); return; }
+    if (!owed) { owed = true; requestAnimationFrame(() => { owed = false; drawAtlas(); }); }
+  };
+  listen(document, "mousemove", ((event: MouseEvent) => {
+    if (grip === null) return;
+    if ((event.buttons & 1) === 0) { grip = null; return; }
+    drag(event.clientX, event.clientY);
+  }) as EventListener);
+  listen(document, "mouseup", (() => { grip = null; }) as EventListener);
+  // A finger drags it the same way.
+  listen(sheetBox, "touchstart", ((event: TouchEvent) => { const touch = event.touches[0]; if (touch !== undefined) grip = { x: touch.clientX, y: touch.clientY }; }) as EventListener, { passive: true });
+  listen(sheetBox, "touchmove", ((event: TouchEvent) => { const touch = event.touches[0]; if (touch === undefined || grip === null) return; event.preventDefault(); drag(touch.clientX, touch.clientY); }) as EventListener, { passive: false });
+  listen(sheetBox, "touchend", (() => { grip = null; }) as EventListener);
+  listen(sheetBox, "wheel", ((event: WheelEvent) => { event.preventDefault(); event.stopPropagation(); foldAtlas(event.deltaY > 0 ? 1 : -1); }) as EventListener, { passive: false });
+}
+
 function closeJournal(): boolean {
   const screen = document.querySelector<HTMLElement>("#journal");
   if (screen === null || screen.hidden) return false;
@@ -1614,6 +1754,7 @@ function showWorldOptions(): void {
 }
 
 function wireOptions(): void {
+  wireAtlas();
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-journal]")) {
     listen(button, "click", (() => { unlockAudio(); playSound("click", 0.6, 1); if (button.dataset["journal"] === "open") openJournal(); else closeJournal(); }) as EventListener);
   }
@@ -1771,7 +1912,7 @@ function boot(): void {
       sensitivity: () => options.sensitivity / 100 * (squinting() ? 0.35 : 1),
       squint: (on) => { padSquint = on; },
       back: () => {
-        if (closeJournal()) return;
+        if (closeAtlas() || closeJournal()) return;
         const optionsScreen = document.querySelector<HTMLElement>("#options");
         if (optionsScreen !== null && !optionsScreen.hidden) { optionsScreen.hidden = true; saveOptions(); return; }
         const snapshot = bound.snapshot();
@@ -1866,6 +2007,10 @@ const handle: CraftlandsHandle = Object.freeze({
   trade(index: number, all = false) { return game?.trade(index, all) ?? false; },
   tidy(container: "inventory" | "chest" = "inventory") { return game?.tidy(container) ?? false; },
   stow() { return game?.stowPack() ?? false; },
+  inspectChart() {
+    const open = document.querySelector<HTMLElement>("#atlas")?.hidden === false;
+    return { open, carried: game?.snapshot().inventory.some((slot) => slot?.key === "chart") ?? false, scale: CHART_SCALES[atlasView.fold] ?? 4, centre: [atlasView.x, atlasView.z] as const, walked: game?.charted().size ?? 0, drawn: open ? atlasDrawn : 0, marks: open ? atlasMarks : [] };
+  },
   answerAsk() { return game?.answerAsk() ?? false; },
   command(text: string) { game?.command(text); },
   give(key: string, count: number, damage?: number) { game?.give(key, count, damage); },

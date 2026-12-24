@@ -72,7 +72,7 @@
             <b>Controls</b>
             W A S D move · Mouse look · Space jump · Shift sneak · Ctrl / double-tap W sprint<br />
             Left click dig / strike · Right click place / use / eat · Middle click reach for that block · Q drop · E pack (R tidies it, G stows into a chest) · 1–9 / wheel belt<br />
-            Esc menu · T chat &amp; /commands · J journal · C squint · F3 readout · F5 camera · F1 hide HUD · F2 postcard · F save<br />
+            Esc menu · T chat &amp; /commands · J journal · M chart · C squint · F3 readout · F5 camera · F1 hide HUD · F2 postcard · F save<br />
             Hold right click to draw a thornbow or raise a buckler.<br />
             Creative: double-tap Space to fly, Space up / Shift down.<br />
             <b>Gamepad</b>
@@ -87,7 +87,7 @@
           <div class="menu">
             <button type="button" class="btn primary" data-hud-action="continue">Back to the World</button>
             <div class="menu-row"><button type="button" class="btn small" data-hud-action="mode">Toggle Creative</button><button type="button" class="btn small" data-hud-action="save">Save World</button></div>
-            <div class="menu-row"><button type="button" class="btn" data-journal="open">Journal</button><button type="button" class="btn" data-options="open">Options</button><button type="button" class="btn" id="btn-postcard" title="Keep the view as a picture (F2)">Postcard</button></div>
+            <div class="menu-row four"><button type="button" class="btn" data-journal="open">Journal</button><button type="button" class="btn" data-atlas="open" title="The chart unrolled (M)">Chart</button><button type="button" class="btn" data-options="open">Options</button><button type="button" class="btn" id="btn-postcard" title="Keep the view as a picture (F2)">Postcard</button></div>
             <button type="button" class="btn" data-hud-action="quit">Save and Leave</button>
           </div>
         </section>
@@ -120,6 +120,17 @@
           </div>
         </section>
 
+        <section id="atlas" class="screen atlas" hidden>
+          <h2>The Chart Unrolled</h2>
+          <div class="atlas-sheet" id="atlas-sheet">
+            <canvas id="atlas-canvas" width="320" height="240"></canvas>
+            <div id="atlas-marks"></div>
+            <i id="atlas-you"></i>
+            <p id="atlas-none" hidden>You carry no chart. Eight rushes round an amber shard make one, and the land you have walked will be on it.</p>
+          </div>
+          <div class="atlas-foot"><small id="atlas-scale"></small><span><button type="button" class="btn" id="atlas-out" title="Farther">−</button><button type="button" class="btn" id="atlas-in" title="Nearer">+</button><button type="button" class="btn" id="atlas-home">Here</button></span></div>
+          <button type="button" class="btn primary" data-atlas="close">Done</button>
+        </section>
         <section id="journal" class="screen journal" hidden>
           <h2>Journal</h2>
           <div class="journal-body">

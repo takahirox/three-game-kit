@@ -34,6 +34,7 @@ import { MOB_DEFINITIONS, SQUALL_PASSES, createMob, createMobRng, damageMob, des
 import { hash3 } from "./shared/noise.js";
 import { peddlerName, peddlerOffers } from "./shared/barter.js";
 import { askDaysLeft, askPeriod, hamletAsk } from "./shared/asks.js";
+import { CHART_REACH, CHARTED_AFIELD, CHARTED_MOST, packCharted, unpackCharted } from "./shared/charting.js";
 import { bodyInLiquid, boxIntersectsBlock, boxIntersectsBoxes, moveWithCollision, overlapsSolid, vec3 } from "./shared/physics.js";
 import { RECIPES, matchRecipe, planRecipe, recipeLayout, smeltingFor } from "./shared/recipes.js";
 import { collisionBoxes, facingFromYaw } from "./shared/shapes.js";
@@ -124,6 +125,7 @@ export const MILESTONES: readonly Readonly<{ id: string; title: string; descript
   { id: "note", title: "Word from the Water", description: "Read a note the water gave up", item: "*note", icon: "bottled_note" },
   { id: "told", title: "As the Note Said", description: "Find a place a note told of", item: "*told", icon: "chart" },
   { id: "ask", title: "A Good Turn", description: "Bring a hamlet what it asks for", item: "*ask", icon: "bread" },
+  { id: "afield", title: "Far Afield", description: "Walk four hundred chunks of country", item: "*afield", icon: "chart" },
 ]);
 const MAIN = Object.freeze(Array.from({ length: 27 }, (_, index) => 9 + index));
 /** The order a tidied pack is laid out in: the order of the creative stores. */
@@ -157,6 +159,8 @@ export interface CraftlandsGame {
   gatherStack(index: number): boolean;
   /** Puts the pack proper (not the belt), or the open chest, in order: like stacks pressed together, gaps closed. */
   tidy(container: "inventory" | "chest"): boolean;
+  /** The chunks the wayfarer has walked near ("cx,cz"): what the unrolled chart shows. A live view; do not change it. */
+  charted(): ReadonlySet<string>;
   /** Puts away into the open chest everything in the pack proper of a kind the chest already holds. */
   stowPack(): boolean;
   /** Sets down what the open signpost says; `mark` puts it on the ribbon and chart as a waymark of the wayfarer's own. */
@@ -432,6 +436,7 @@ type SaveShape = Readonly<{
   readonly discovered?: SaveValue;
   readonly rumoured?: SaveValue;
   readonly asks?: SaveValue;
+  readonly charted?: SaveValue;
   readonly met?: SaveValue;
   readonly timeTicks: number;
   readonly weather?: SaveValue;
@@ -600,6 +605,9 @@ class Game implements CraftlandsGame {
   private readonly rumoured = new Set<string>();
   /** Hamlets helped, by landmark cell: the span of days whose ask was last met, and how many have been met in all. */
   private readonly asks = new Map<string, { met: number; count: number }>();
+  /** Chunks walked near, for the unrolled chart, and the chunk the wayfarer was last seen in. */
+  private readonly walked = new Set<string>();
+  private walkedFrom = "";
   /** Kinds of creature met so far: the journal keeps a note on each. */
   private readonly met = new Set<MobKind>();
   private metList: readonly string[] = Object.freeze([]);
@@ -772,6 +780,7 @@ class Game implements CraftlandsGame {
       discovered: [...this.discovered],
       rumoured: [...this.rumoured],
       asks: [...this.asks].map(([key, value]) => [key, value.met, value.count]),
+      charted: packCharted(this.walked),
       met: [...this.met],
       lastFall: this.lastFall === null ? null : [this.lastFall.x, this.lastFall.y, this.lastFall.z],
       wayBack: this.wayBack === null ? null : [this.wayBack.x, this.wayBack.y, this.wayBack.z],
@@ -925,6 +934,8 @@ class Game implements CraftlandsGame {
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
     this.rumoured.clear();
     if (Array.isArray(data.rumoured)) for (const id of data.rumoured) if (typeof id === "string" && !this.discovered.has(id)) this.rumoured.add(id);
+    this.walked.clear(); this.walkedFrom = "";
+    unpackCharted(data.charted, this.walked);
     this.asks.clear();
     if (Array.isArray(data.asks)) for (const entry of data.asks) if (Array.isArray(entry) && typeof entry[0] === "string" && Number.isSafeInteger(entry[1]) && Number.isSafeInteger(entry[2]) && (entry[2] as number) > 0) this.asks.set(entry[0], { met: entry[1] as number, count: entry[2] as number });
     this.met.clear();
@@ -1007,6 +1018,7 @@ class Game implements CraftlandsGame {
     this.discovered.clear();
     this.rumoured.clear();
     this.asks.clear();
+    this.walked.clear(); this.walkedFrom = "";
     this.met.clear();
     this.metList = Object.freeze([]);
     this.lastFall = null;
@@ -4035,7 +4047,7 @@ class Game implements CraftlandsGame {
       this.toastQueue.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.icon ?? milestone.item, label: "Milestone" }));
       this.emit("milestone", milestone.id);
     }
-    if (scan) this.stepDiscovery();
+    if (scan) { this.stepDiscovery(); this.stepCharted(); }
   }
 
   /** Coming within sight of a landmark for the first time names it and pays a little lore. */
@@ -4117,6 +4129,23 @@ class Game implements CraftlandsGame {
     this.chat(`The note tells of ${LANDMARK_RUMOUR[best.kind]}, some ${paces} paces to the ${bearing}`);
     this.emit("note-read", best.kind, paces);
   }
+
+  /** Takes the land round the wayfarer into the chart whenever they have crossed into another chunk. */
+  private stepCharted(): void {
+    const cx = Math.floor(this.player.position.x / CHUNK); const cz = Math.floor(this.player.position.z / CHUNK);
+    const from = `${cx},${cz}`;
+    if (from === this.walkedFrom) return;
+    this.walkedFrom = from;
+    for (let dz = -CHART_REACH; dz <= CHART_REACH; dz += 1) for (let dx = -CHART_REACH; dx <= CHART_REACH; dx += 1) {
+      const key = `${cx + dx},${cz + dz}`;
+      if (this.walked.has(key) || this.walked.size >= CHARTED_MOST) continue;
+      this.walked.add(key);
+      this.dirtySinceSave = true;
+    }
+    if (this.walked.size >= CHARTED_AFIELD && !this.unlocked.has("afield")) this.pendingObtained.add("*afield");
+  }
+
+  charted(): ReadonlySet<string> { return this.walked; }
 
   private stepDiscovery(): void {
     const position = this.player.position;
