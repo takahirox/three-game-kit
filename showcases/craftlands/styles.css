@@ -386,6 +386,8 @@ body.is-touch #hud:has(> .screen:not([hidden])) .touch, body.is-touch #hud:has(>
 body.is-touch #hud:has(> .panel-screen:not([hidden])) .touch > :not(.inventory):not(.pause) { display: none; }
 .panel-close { display: none; position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; background: var(--ink-soft); color: var(--cream); font: 700 13px/1 inherit; pointer-events: auto; }
 body.is-touch .panel-close { display: block; }
+/* The header row is tall enough for its buttons, so the close button and Tidy stand clear of the first row of slots. */
+body.is-touch #panel-title { min-height: 26px; line-height: 26px; }
 .panel-tidy { position: absolute; right: 16px; top: 10px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--ink-soft); color: var(--cream); font: 600 11px/1.4 inherit; letter-spacing: .08em; text-transform: uppercase; opacity: .7; cursor: pointer; pointer-events: auto; }
 .panel-tidy:hover { opacity: 1; border-color: var(--amber); }
 .panel-tidy[hidden] { display: none; }
