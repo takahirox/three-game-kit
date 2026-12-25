@@ -3,7 +3,7 @@ import { createAudioRuntime, createSilentAudioDriver, createWebAudioDriver, type
 import { createDomHudAdapter, type HudAdapter } from "@three-game-kit/client/gameplay";
 import { createBrowserStorageSaveAdapter } from "@three-game-kit/client/genre";
 import type { HudState } from "@three-game-kit/shared/gameplay";
-import { createInMemorySaveAdapter, type SaveAdapter } from "@three-game-kit/shared/genre";
+import { createInMemorySaveAdapter, readSaveCopy, writeSaveCopy, type SaveAdapter, type SaveDocument } from "@three-game-kit/shared/genre";
 import { createIconPainter, type IconPainter } from "./client/icons.js";
 import { synthesiseDeepMusic, synthesiseGloamMusic, synthesiseMusic, synthesiseNightMusic, synthesiseSoundBank } from "./client/sounds.js";
 import { type GamepadControls, installGamepadControls } from "./client/gamepad.js";
@@ -230,26 +230,24 @@ function worldCopy(): string | null {
   try {
     const raw = localStorage.getItem(`${worldPrefix(currentWorld)}${SAVE_SLOT}`);
     if (raw === null) return null;
-    const kept = JSON.parse(raw) as { schemaVersion?: unknown; data?: unknown };
-    return JSON.stringify({ game: COPY_MARK, schemaVersion: kept.schemaVersion, data: kept.data });
+    // The file's form — marked with the game, versioned — is the kit's save copy.
+    return writeSaveCopy(JSON.parse(raw) as SaveDocument, COPY_MARK);
   } catch { return null; }
 }
 
 /** Reads a kept copy: what it would put in storage and what it says of itself, or why it cannot be a world. */
 function readCopy(text: string): CopyReading {
-  const not = (message: string): CopyReading => Object.freeze({ ok: false, message });
-  if (text.length > COPY_LIMIT) return not("That file is too large to be a world");
-  let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch { return not("That file is not a Craftlands world"); }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return not("That file is not a Craftlands world");
-  const copy = parsed as { game?: unknown; schemaVersion?: unknown; data?: unknown };
-  if (copy.game !== COPY_MARK || typeof copy.schemaVersion !== "number" || !Number.isSafeInteger(copy.schemaVersion) || copy.schemaVersion < 1) return not("That file is not a Craftlands world");
-  if (copy.schemaVersion > SAVE_VERSION) return not("That world was kept by a newer Craftlands than this one");
-  if (typeof copy.data !== "object" || copy.data === null || Array.isArray(copy.data)) return not("That file is not a Craftlands world");
-  const data = copy.data as { seed?: unknown; playTicks?: unknown };
-  if (typeof data.seed !== "number" || !Number.isSafeInteger(data.seed) || data.seed <= 0) return not("That file is not a Craftlands world");
+  // Whether the text is a copy at all, of this game, and not from a later build, is the kit's to say; that it holds a world is Craftlands'.
+  const reading = readSaveCopy(text, {
+    mark: COPY_MARK,
+    currentVersion: SAVE_VERSION,
+    maximumLength: COPY_LIMIT,
+    validate: (data) => { const seed = typeof data === "object" && data !== null && !Array.isArray(data) ? (data as { seed?: unknown }).seed : undefined; return typeof seed === "number" && Number.isSafeInteger(seed) && seed > 0; },
+  });
+  if (!reading.ok) return Object.freeze({ ok: false, message: reading.code === "too-large" ? "That file is too large to be a world" : reading.code === "future-version" ? "That world was kept by a newer Craftlands than this one" : "That file is not a Craftlands world" });
+  const data = reading.document.data as { seed: number; playTicks?: unknown };
   const ticks = typeof data.playTicks === "number" && Number.isFinite(data.playTicks) && data.playTicks > 0 ? data.playTicks : 0;
-  return Object.freeze({ ok: true, raw: JSON.stringify({ schemaVersion: copy.schemaVersion, data: copy.data }), day: Math.floor(ticks / DAY_TICKS) + 1, seed: data.seed });
+  return Object.freeze({ ok: true, raw: JSON.stringify(reading.document), day: Math.floor(ticks / DAY_TICKS) + 1, seed: data.seed });
 }
 
 /** Puts a kept copy in the open world's place; one already there is only written over when that is asked for. */

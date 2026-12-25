@@ -150,6 +150,60 @@ export function createSaveLoadRuntime(options: Readonly<{ readonly currentVersio
   return runtime;
 }
 
+// Save copies: a save document as the text of a file the player keeps, and read back from one.
+// The text is JSON marked with the game it belongs to, so one game's file is not taken for another's.
+
+export type SaveCopyReading =
+  | Readonly<{ readonly ok: true; readonly document: SaveDocument }>
+  | Readonly<{ readonly ok: false; readonly code: "too-large" | "not-a-copy" | "future-version" | "validation-failed" }>;
+
+export interface SaveCopyOptions {
+  /** Names the game: written into every copy, and required of every copy read. */
+  readonly mark: string;
+  /** The newest schema version this build can read; a copy from a later one is refused as `future-version`. */
+  readonly currentVersion: number;
+  /** Text longer than this is refused unread. Default 6,000,000 characters, a little over what browser storage holds for an origin. */
+  readonly maximumLength?: number;
+  /** A last word on the copy's data, once it is known to be a depth-bounded JSON-like value. */
+  readonly validate?: (data: SaveValue) => boolean;
+}
+
+export const DEFAULT_SAVE_COPY_MAXIMUM_LENGTH = 6_000_000;
+
+/** The text of a file to keep: `{ "game": mark, "schemaVersion": n, "data": … }`. */
+export function writeSaveCopy(saveDocument: SaveDocument, mark: string): string {
+  id(mark, "Save copy mark");
+  if (typeof saveDocument !== "object" || saveDocument === null || !Number.isSafeInteger(saveDocument.schemaVersion) || saveDocument.schemaVersion <= 0) throw new TypeError("Save document is invalid");
+  return JSON.stringify({ game: mark, schemaVersion: saveDocument.schemaVersion, data: saveValue(saveDocument.data) });
+}
+
+/**
+ * Reads the text of a kept copy back into a save document, without touching any storage. It never
+ * throws on what the text holds: a file that is not this game's copy is answered with a code.
+ * The document is not migrated here; hand it to an adapter and let the Save Load runtime load it.
+ */
+export function readSaveCopy(text: string, options: SaveCopyOptions): SaveCopyReading {
+  if (typeof options !== "object" || options === null || !Number.isSafeInteger(options.currentVersion) || options.currentVersion <= 0 || (options.validate !== undefined && typeof options.validate !== "function")) throw new TypeError("Save copy options are invalid");
+  const mark = id(options.mark, "Save copy mark");
+  const maximumLength = options.maximumLength ?? DEFAULT_SAVE_COPY_MAXIMUM_LENGTH;
+  if (!Number.isSafeInteger(maximumLength) || maximumLength <= 0) throw new TypeError("Save copy maximum length is invalid");
+  const refuse = (code: "too-large" | "not-a-copy" | "future-version" | "validation-failed"): SaveCopyReading => Object.freeze({ ok: false, code });
+  if (typeof text !== "string") return refuse("not-a-copy");
+  if (text.length > maximumLength) return refuse("too-large");
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return refuse("not-a-copy"); }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return refuse("not-a-copy");
+  const copy = parsed as { game?: unknown; schemaVersion?: unknown; data?: unknown };
+  if (copy.game !== mark || typeof copy.schemaVersion !== "number" || !Number.isSafeInteger(copy.schemaVersion) || copy.schemaVersion <= 0 || copy.data === undefined) return refuse("not-a-copy");
+  if (copy.schemaVersion > options.currentVersion) return refuse("future-version");
+  let data: SaveValue;
+  try { data = saveValue(copy.data); } catch { return refuse("not-a-copy"); }
+  let valid: boolean;
+  try { valid = options.validate?.(data) ?? true; } catch { valid = false; }
+  if (!valid) return refuse("validation-failed");
+  return Object.freeze({ ok: true, document: Object.freeze({ schemaVersion: copy.schemaVersion, data }) });
+}
+
 // Hit Query: deterministic melee/area spatial queries shared by player attacks, enemy attacks, and bosses.
 export interface HitCandidate { readonly id: string; readonly position: GenreVector3; readonly radius?: number; }
 export type HitVolume =
