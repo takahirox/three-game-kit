@@ -272,7 +272,7 @@ const removers: Array<() => void> = [];
 /** Blocks along each side of the wayfinder's chart. */
 const CHART_SIZE = 96;
 const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-const GAME_KEYS = new Set(["KeyJ", "KeyM", "KeyC", "KeyR", "KeyG", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
+const GAME_KEYS = new Set(["KeyJ", "KeyM", "KeyC", "KeyV", "KeyR", "KeyG", ...MOVE_KEYS, "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "KeyQ", "KeyE", "KeyF", "KeyT", "Slash", "Escape", "Enter", "F1", "F2", "F3", "F5"]);
 let game: CraftlandsGame | null = null;
 let renderer: CraftlandsRenderer | null = null;
 let icons: IconPainter | null = null;
@@ -934,7 +934,8 @@ listen(window, "keydown", ((event: KeyboardEvent) => {
   else if (event.code === "F1") game?.press("toggle-hud");
   else if (event.code === "F2") { if (!event.repeat) void keepPostcard(); }
   else if (event.code === "F3") game?.press("toggle-debug");
-  else if (event.code === "F5") game?.press("toggle-perspective");
+  // V turns the view: in a browser F5 reads as "reload", and is one wherever the page does not hold the keys. F5 is kept for hands that know it.
+  else if (event.code === "KeyV" || event.code === "F5") game?.press("toggle-perspective");
   else if (event.code === "Enter") { const phase = snapshot?.phase; if (phase === "title") game?.press(snapshot?.hasSave === true ? "continue" : "start"); else if (phase === "dead") game?.press("respawn"); else if (phase === "paused") game?.press("continue"); }
   stepTestFrame();
 }) as EventListener);

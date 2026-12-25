@@ -30,7 +30,8 @@ Open <http://127.0.0.1:4174/showcases/craftlands/index.html>. The title screen o
 | `E` | Pack with 2 × 2 crafting; drag stacks with left / right click, `Shift`-click to move or craft all |
 | `Q` | Drop one of the held item |
 | `T` or `/` | Chat and commands: `/time set day\|night`, `/gamemode creative\|survival`, `/give <item> [n]`, `/tp x y z`, `/spawn <mob>`, `/seed`, `/kill` |
-| `F3` / `F5` / `F1` | Debug overlay / cycle first-person → behind → facing camera / hide HUD |
+| `V` (or `F5`) | Cycle the camera: first-person → behind → facing |
+| `F3` / `F1` | Debug overlay / hide HUD |
 | `F` | Save now (the world also autosaves every 30 s of play and when quitting) |
 | `J` | Journal: milestones reached and still open, creatures met, places, and the journey's figures (also a button on the pause menu). Opened from play, `J` or Done puts it away and play goes on; `Esc` puts it away to the pause menu |
 | `M` | The chart unrolled: a wide sheet of everywhere walked (also a button on the pause menu); it closes as the journal does |

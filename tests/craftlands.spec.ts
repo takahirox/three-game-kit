@@ -280,6 +280,23 @@ test("Craftlands runs a deterministic public-Feature survival sandbox", async ({
   await expect(page.locator("#debug")).toBeVisible();
   await expect(page.locator("#debug")).toContainText("XYZ:");
   await shoot(page, testInfo.outputPath("craftlands-third-person.png"));
+  // V turns the view from the keyboard — behind, facing, and back to the wayfarer's own eyes — and F5 still does; a v typed into the chat is only a letter.
+  const view = async (): Promise<number> => page.evaluate(() => { game().advance(0.05); return game().snapshot().perspective; });
+  expect(await view()).toBe(1);
+  await page.keyboard.press("KeyV");
+  expect(await view()).toBe(2);
+  await page.keyboard.press("KeyV");
+  expect(await view()).toBe(0);
+  await page.keyboard.press("F5");
+  expect(await view()).toBe(1);
+  await page.keyboard.press("KeyT");
+  await expect(page.locator("#chat-input")).toBeFocused();
+  await page.keyboard.type("v");
+  await expect(page.locator("#chat-input")).toHaveValue("v");
+  await page.keyboard.press("Escape");
+  expect(await view()).toBe(1);
+  expect(await page.evaluate(() => game().snapshot().screen)).toBe("none");
+  await expect(page.locator("#help")).toContainText("V camera");
   // --- Gravity blocks: sand placed beside a trunk above air falls ---
   await page.evaluate(() => { game().press("toggle-perspective"); game().press("toggle-debug"); game().press("fly-toggle"); game().loadScenario("tree"); game().give("sand", 4); game().press(`select-${game().snapshot().inventory.findIndex((x) => x?.key === "sand") + 1}` as never); const s = game().snapshot(); game().setLook(s.player.yaw, s.player.pitch + 0.55); game().advance(0.05); game().setHeld({ use: true }); game().advance(0.05); game().setHeld({ use: false }); game().advance(1); });
   expect((await page.evaluate(() => game().events())).map(({ kind, subject }) => `${kind}:${subject ?? ""}`)).toContain("block-fell:sand");
