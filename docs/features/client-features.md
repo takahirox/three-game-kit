@@ -71,6 +71,26 @@ ledger record.
 This is semantic local input, not authorization. Published commands are not trusted server state,
 network messages, rebinding, pointer/gamepad input, or an authoritative gameplay decision.
 
+### Device adapters: gamepad, touch stick, touch gesture
+
+Also exported from `@three-game-kit/client/input`. These are not Features and schedule nothing: they
+turn what the browser reports into device-neutral readings for the caller to bind to its own
+movement and actions. They read no browser global and attach no listener — the caller hands them a
+Gamepad-shaped object, or a touch's identifier, position and time — so they run without a DOM, and
+event wiring, on-screen layout and bindings stay with the game. The caller owns and disposes each.
+
+| Export | What it does |
+| --- | --- |
+| `createStandardGamepadAdapter({ read, deadZone?, pressThreshold? })` | `poll()` once a frame returns a frozen frame — `leftX`, `leftY`, `rightX`, `rightY` with the dead zone removed and the rest rescaled to -1..1, and `held` / `pressed` / `released` for each of `STANDARD_GAMEPAD_BUTTONS` (the W3C standard mapping: `a b x y lb rb lt rt back start l3 r3 up down left right`) — or `null` while no pad is connected and until a connected pad is first touched, so an idle pad never overrides the keyboard. Edges are relative to the previous `poll()`. `reset()` forgets the pad. Defaults: `deadZone` 0.18 (0 ≤ value < 1), `pressThreshold` 0.5 (0 < value ≤ 1). |
+| `readFirstConnectedGamepad(navigatorLike)` | The first connected pad from a `navigator`-shaped source, or `null`; a ready-made `read` for a browser. |
+| `createTouchStick({ radius? })` | A floating virtual stick. `begin(touchId, x, y)` centres it where a touch comes down (false if it is already held); `move(touchId, x, y)` returns `{ x, z, magnitude, offsetX, offsetY }` for its own touch — axes in -1..1, clamped at the rim, with the knob offset to draw — and `null` for any other touch; `end(touchId)` lets go. Default `radius` 56. |
+| `createTouchGesture({ holdMs?, tapSlop? })` | Follows one touch and tells a `"tap"` from a `"hold"` from a `"drag"`. `begin(touchId, x, y, timeMs)`, `move(touchId, x, y)` (returns the delta, to turn a camera with), `confirmHold()` when the caller's long-press timer of `holdMs` runs (true only if the touch has kept within `tapSlop`), and `end(touchId, timeMs)` returns the outcome. Defaults: `holdMs` 280, `tapSlop` 14. |
+
+Limits: one pad at a time, standard mapping only, no haptics; the touch helpers follow one touch each
+and know nothing of screen regions — which half of the screen feeds the stick is the caller's choice.
+The [Craftlands showcase](../../showcases/craftlands/README.md) binds all three:
+`src/client/gamepad.ts` and `src/client/touch.ts`.
+
 ## `createCollisionFeature`
 
 Import from `@three-game-kit/client/collision`.

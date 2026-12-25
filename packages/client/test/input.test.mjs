@@ -9,6 +9,11 @@ import {
   createKeyboardMovementAdapter,
   createMovementInput,
   createSemanticActionInput,
+  createStandardGamepadAdapter,
+  createTouchGesture,
+  createTouchStick,
+  readFirstConnectedGamepad,
+  STANDARD_GAMEPAD_BUTTONS,
 } from "@three-game-kit/client/input";
 
 const IDLE = Object.freeze({ kind: "move", x: 0, z: 0 });
@@ -330,4 +335,190 @@ test("input feature requires both semantic action options", () => {
   );
   input.dispose();
   actions.dispose();
+});
+
+// --- Device adapters ---------------------------------------------------------------------------
+
+function fakePad({ axes = [0, 0, 0, 0], down = [], analogue = {} } = {}) {
+  const buttons = STANDARD_GAMEPAD_BUTTONS.map((name) => ({ pressed: down.includes(name), value: analogue[name] ?? (down.includes(name) ? 1 : 0) }));
+  return { connected: true, axes, buttons };
+}
+
+test("standard gamepad adapter stays silent until the pad is touched, then reports sticks and button edges", () => {
+  let pad = null;
+  const adapter = createStandardGamepadAdapter({ read: () => pad });
+  assert.equal(adapter.poll(), null);
+  // A pad lying on the desk, drifting inside the dead zone, does not engage.
+  pad = fakePad({ axes: [0.1, -0.17, 0.05, 0] });
+  assert.equal(adapter.poll(), null);
+  assert.equal(adapter.inspect().engaged, false);
+
+  pad = fakePad({ down: ["a"] });
+  const first = adapter.poll();
+  assert.notEqual(first, null);
+  assert.equal(first.held("a"), true);
+  assert.equal(first.pressed("a"), true);
+  assert.equal(first.released("a"), false);
+  assert.equal(first.pressed("b"), false);
+  assert.deepEqual(adapter.inspect(), { disposed: false, engaged: true, held: ["a"] });
+
+  // Held across a second reading: still down, no longer an edge.
+  const second = adapter.poll();
+  assert.equal(second.held("a"), true);
+  assert.equal(second.pressed("a"), false);
+
+  pad = fakePad({ down: ["rb"] });
+  const third = adapter.poll();
+  assert.equal(third.released("a"), true);
+  assert.equal(third.pressed("rb"), true);
+  // An earlier frame keeps what it saw.
+  assert.equal(first.pressed("a"), true);
+
+  // Once engaged, a pad at rest still reads.
+  pad = fakePad();
+  const rest = adapter.poll();
+  assert.notEqual(rest, null);
+  assert.equal(rest.released("rb"), true);
+  assert.deepEqual([rest.leftX, rest.leftY, rest.rightX, rest.rightY], [0, 0, 0, 0]);
+  assert.throws(() => rest.held("select"), TypeError);
+});
+
+test("standard gamepad adapter removes the dead zone, rescales the rest and reads analogue triggers by threshold", () => {
+  let pad = fakePad({ axes: [1, -1, 0.59, -0.18] });
+  const adapter = createStandardGamepadAdapter({ read: () => pad });
+  const frame = adapter.poll();
+  assert.equal(frame.leftX, 1);
+  assert.equal(frame.leftY, -1);
+  assert.ok(Math.abs(frame.rightX - 0.5) < 1e-9);
+  assert.equal(frame.rightY, 0);
+
+  pad = fakePad({ axes: [Number.NaN, 2, -3, undefined], analogue: { lt: 0.5, rt: 0.51 } });
+  const odd = adapter.poll();
+  assert.deepEqual([odd.leftX, odd.leftY, odd.rightX, odd.rightY], [0, 1, -1, 0]);
+  assert.equal(odd.held("lt"), false);
+  assert.equal(odd.held("rt"), true);
+
+  const wide = createStandardGamepadAdapter({ read: () => fakePad({ axes: [0.5, 0, 0, 0], analogue: { lt: 0.3 } }), deadZone: 0, pressThreshold: 0.25 });
+  const loose = wide.poll();
+  assert.equal(loose.leftX, 0.5);
+  assert.equal(loose.held("lt"), true);
+});
+
+test("standard gamepad adapter forgets a pad that goes away or is reset", () => {
+  let pad = fakePad({ down: ["x"] });
+  const adapter = createStandardGamepadAdapter({ read: () => pad });
+  assert.equal(adapter.poll().pressed("x"), true);
+  pad = null;
+  assert.equal(adapter.poll(), null);
+  assert.deepEqual(adapter.inspect(), { disposed: false, engaged: false, held: [] });
+  // Back, still holding x: it engages again and x is a fresh press.
+  pad = fakePad({ down: ["x"] });
+  assert.equal(adapter.poll().pressed("x"), true);
+  adapter.reset();
+  pad = fakePad();
+  assert.equal(adapter.poll(), null);
+  pad = { connected: false, axes: [1, 1, 1, 1], buttons: [] };
+  assert.equal(adapter.poll(), null);
+
+  adapter.dispose();
+  adapter.dispose();
+  assert.equal(adapter.disposed, true);
+  assert.throws(() => adapter.poll(), /disposed/);
+  assert.throws(() => adapter.reset(), /disposed/);
+});
+
+test("standard gamepad adapter rejects invalid options, and the navigator reader picks the first connected pad", () => {
+  assert.throws(() => createStandardGamepadAdapter(null), TypeError);
+  assert.throws(() => createStandardGamepadAdapter({}), TypeError);
+  assert.throws(() => createStandardGamepadAdapter({ read: () => null, deadZone: 1 }), TypeError);
+  assert.throws(() => createStandardGamepadAdapter({ read: () => null, deadZone: -0.1 }), TypeError);
+  assert.throws(() => createStandardGamepadAdapter({ read: () => null, pressThreshold: 0 }), TypeError);
+
+  assert.equal(readFirstConnectedGamepad(null), null);
+  assert.equal(readFirstConnectedGamepad(undefined), null);
+  assert.equal(readFirstConnectedGamepad({}), null);
+  const gone = { connected: false, axes: [], buttons: [] };
+  const here = fakePad();
+  assert.equal(readFirstConnectedGamepad({ getGamepads: () => [null, gone, here, fakePad()] }), here);
+  assert.equal(readFirstConnectedGamepad({ getGamepads: () => [null, gone] }), null);
+});
+
+test("touch stick centres where its touch comes down and reads how far it has been pushed", () => {
+  const stick = createTouchStick({ radius: 50 });
+  assert.equal(stick.touchId, null);
+  assert.equal(stick.move(1, 10, 10), null);
+  assert.equal(stick.begin(7, 100, 200), true);
+  assert.equal(stick.touchId, 7);
+  assert.deepEqual(stick.origin, { x: 100, y: 200 });
+  // A second finger does not take the stick, and is not read by it.
+  assert.equal(stick.begin(8, 0, 0), false);
+  assert.equal(stick.move(8, 500, 500), null);
+
+  assert.deepEqual(stick.move(7, 100, 200), { x: 0, z: 0, magnitude: 0, offsetX: 0, offsetY: 0 });
+  assert.deepEqual(stick.move(7, 125, 200), { x: 0.5, z: 0, magnitude: 0.5, offsetX: 25, offsetY: 0 });
+  // Past the rim the knob stops at the radius and the axes at one.
+  const far = stick.move(7, 100, 50);
+  assert.deepEqual(far, { x: 0, z: -1, magnitude: 1, offsetX: 0, offsetY: -50 });
+  const diagonal = stick.move(7, 400, 500);
+  assert.ok(Math.abs(Math.hypot(diagonal.x, diagonal.z) - 1) < 1e-9);
+  assert.ok(Math.abs(Math.hypot(diagonal.offsetX, diagonal.offsetY) - 50) < 1e-9);
+
+  assert.equal(stick.end(8), false);
+  assert.equal(stick.end(7), true);
+  assert.equal(stick.touchId, null);
+  assert.equal(stick.origin, null);
+  assert.equal(stick.begin(9, 1, 1), true);
+  stick.reset();
+  assert.equal(stick.touchId, null);
+
+  assert.throws(() => stick.begin(1.5, 0, 0), TypeError);
+  assert.throws(() => stick.begin(1, Number.NaN, 0), TypeError);
+  assert.throws(() => createTouchStick({ radius: 0 }), TypeError);
+  assert.throws(() => createTouchStick(null), TypeError);
+  stick.dispose();
+  assert.equal(stick.disposed, true);
+  assert.throws(() => stick.begin(1, 0, 0), /disposed/);
+});
+
+test("touch gesture tells a tap from a hold from a drag", () => {
+  const gesture = createTouchGesture({ holdMs: 300, tapSlop: 10 });
+  assert.equal(gesture.holdMs, 300);
+  assert.equal(gesture.confirmHold(), false);
+
+  // A quick touch that kept still: a tap.
+  assert.equal(gesture.begin(1, 50, 50, 1000), true);
+  assert.equal(gesture.begin(2, 0, 0, 1000), false);
+  assert.equal(gesture.move(2, 9, 9), null);
+  assert.deepEqual(gesture.move(1, 53, 54), { dx: 3, dy: 4 });
+  assert.equal(gesture.end(2, 1100), null);
+  assert.equal(gesture.end(1, 1100), "tap");
+  assert.equal(gesture.touchId, null);
+
+  // Kept still until the delay ran: a hold, and it stays one however it moves afterwards.
+  gesture.begin(3, 0, 0, 2000);
+  assert.equal(gesture.confirmHold(), true);
+  assert.equal(gesture.holding, true);
+  assert.deepEqual(gesture.move(3, 40, 0), { dx: 40, dy: 0 });
+  assert.equal(gesture.end(3, 2600), "hold");
+  assert.equal(gesture.holding, false);
+
+  // Moved past the slop: a drag, which forfeits the hold; travel adds up along the path, not end to end.
+  gesture.begin(4, 0, 0, 3000);
+  gesture.move(4, 6, 0);
+  gesture.move(4, 0, 0);
+  assert.equal(gesture.confirmHold(), false);
+  assert.equal(gesture.end(4, 3050), "drag");
+
+  // Still, but lifted after the delay without the hold being confirmed: not a tap.
+  gesture.begin(5, 0, 0, 4000);
+  assert.equal(gesture.end(5, 4300), "drag");
+
+  gesture.begin(6, 0, 0, 5000);
+  gesture.reset();
+  assert.equal(gesture.touchId, null);
+  assert.throws(() => gesture.begin(1, 0, 0, Number.NaN), TypeError);
+  assert.throws(() => createTouchGesture({ holdMs: 0 }), TypeError);
+  assert.throws(() => createTouchGesture({ tapSlop: -1 }), TypeError);
+  gesture.dispose();
+  assert.throws(() => gesture.begin(1, 0, 0, 0), /disposed/);
 });
