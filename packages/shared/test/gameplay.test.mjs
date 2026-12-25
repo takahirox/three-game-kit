@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createCheckpointRuntime,
+  createMilestoneRuntime,
+  createNoticeQueue,
   createGameFlowRuntime,
   createHealthRuntime,
   createHudStateStore,
@@ -154,4 +156,91 @@ test("Checkpoint runtime activates checkpoints and schedules deterministic respa
   runtime.dispose();
   runtime.dispose();
   assert.throws(() => runtime.step(30), /disposed/);
+});
+
+test("Milestones are reached once, in any order, and report what comes next", () => {
+  const runtime = createMilestoneRuntime({ milestoneIds: ["wood", "stone", "iron"] });
+  assert.equal(runtime.next(), "wood");
+  assert.equal(runtime.has("stone"), false);
+  assert.equal(runtime.award("stone"), true);
+  assert.equal(runtime.award("stone"), false);
+  assert.equal(runtime.next(), "wood");
+  assert.equal(runtime.award("wood"), true);
+  assert.deepEqual(runtime.reached(), ["stone", "wood"]);
+  assert.equal(Object.isFrozen(runtime.reached()), true);
+  assert.equal(runtime.next(), "iron");
+  assert.equal(runtime.award("iron"), true);
+  assert.equal(runtime.next(), null);
+  assert.equal(runtime.has("nothing-of-the-kind"), false);
+  assert.throws(() => runtime.award("nothing-of-the-kind"), /Unknown milestone/);
+  assert.deepEqual(runtime.inspect(), { disposed: false, milestoneIds: ["wood", "stone", "iron"], reached: ["stone", "wood", "iron"], awardCount: 3 });
+
+  // Saved data comes back in its own order; what is not a known milestone is left out.
+  assert.equal(runtime.restore(["iron", "retired", 7, null, "wood", "iron"]), 2);
+  assert.deepEqual(runtime.reached(), ["iron", "wood"]);
+  assert.equal(runtime.next(), "stone");
+  assert.equal(runtime.restore(undefined), 0);
+  assert.deepEqual(runtime.reached(), []);
+  runtime.award("wood");
+  runtime.reset();
+  assert.equal(runtime.has("wood"), false);
+
+  assert.throws(() => createMilestoneRuntime({ milestoneIds: [] }), /At least one/);
+  assert.throws(() => createMilestoneRuntime({ milestoneIds: ["a", "a"] }), /unique/);
+  assert.throws(() => createMilestoneRuntime({ milestoneIds: [" a"] }), TypeError);
+  assert.throws(() => createMilestoneRuntime({ milestoneIds: ["a"], extra: 1 }), TypeError);
+  assert.throws(() => createMilestoneRuntime(null), TypeError);
+  runtime.dispose();
+  runtime.dispose();
+  assert.equal(runtime.disposed, true);
+  assert.throws(() => runtime.award("wood"), /disposed/);
+  assert.throws(() => runtime.reached(), /disposed/);
+});
+
+test("Notice queue shows one notice at a time for its span, in the order they came", () => {
+  const queue = createNoticeQueue({ durationTicks: 10, capacity: 2 });
+  assert.equal(queue.current, null);
+  assert.equal(queue.step(0), null);
+  const first = { title: "First" }; const second = { title: "Second" };
+  assert.equal(queue.push(first), true);
+  assert.equal(queue.push(second), true);
+  // Full: a third is dropped and counted.
+  assert.equal(queue.push({ title: "Third" }), false);
+  assert.equal(queue.waiting, 2);
+  // Nothing shows until a step puts it up.
+  assert.equal(queue.current, null);
+  assert.equal(queue.step(100), first);
+  assert.equal(queue.current, first);
+  assert.equal(queue.waiting, 1);
+  assert.equal(queue.step(109), first);
+  // At its last tick the first comes down and the second goes up in the same step.
+  assert.equal(queue.step(110), second);
+  assert.deepEqual(queue.inspect(), { disposed: false, showing: true, waiting: 0, shownUntilTick: 120, droppedCount: 1 });
+  assert.equal(queue.step(119), second);
+  assert.equal(queue.step(120), null);
+  assert.equal(queue.current, null);
+
+  // A notice pushed while nothing shows goes up at the next step, for a full span from then.
+  queue.push(first);
+  assert.equal(queue.step(500), first);
+  queue.push(second);
+  queue.clear();
+  assert.equal(queue.current, null);
+  assert.equal(queue.waiting, 0);
+  assert.equal(queue.step(501), null);
+
+  assert.throws(() => queue.step(-1), TypeError);
+  assert.throws(() => queue.step(1.5), TypeError);
+  assert.throws(() => createNoticeQueue({ durationTicks: 0 }), TypeError);
+  assert.throws(() => createNoticeQueue({ durationTicks: 5, capacity: 0 }), TypeError);
+  assert.throws(() => createNoticeQueue({ durationTicks: 5, extra: true }), TypeError);
+  assert.throws(() => createNoticeQueue(null), TypeError);
+  // The default capacity is 32.
+  const roomy = createNoticeQueue({ durationTicks: 1 });
+  for (let index = 0; index < 32; index += 1) assert.equal(roomy.push(index), true);
+  assert.equal(roomy.push(32), false);
+  queue.dispose();
+  queue.dispose();
+  assert.throws(() => queue.push(first), /disposed/);
+  assert.throws(() => queue.step(1), /disposed/);
 });
