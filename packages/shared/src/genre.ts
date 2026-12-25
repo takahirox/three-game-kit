@@ -171,10 +171,10 @@ export interface SaveCopyOptions {
 export const DEFAULT_SAVE_COPY_MAXIMUM_LENGTH = 6_000_000;
 
 /** The text of a file to keep: `{ "game": mark, "schemaVersion": n, "data": … }`. */
-export function writeSaveCopy(document: SaveDocument, mark: string): string {
+export function writeSaveCopy(saveDocument: SaveDocument, mark: string): string {
   id(mark, "Save copy mark");
-  if (typeof document !== "object" || document === null || !Number.isSafeInteger(document.schemaVersion) || document.schemaVersion <= 0) throw new TypeError("Save document is invalid");
-  return JSON.stringify({ game: mark, schemaVersion: document.schemaVersion, data: saveValue(document.data) });
+  if (typeof saveDocument !== "object" || saveDocument === null || !Number.isSafeInteger(saveDocument.schemaVersion) || saveDocument.schemaVersion <= 0) throw new TypeError("Save document is invalid");
+  return JSON.stringify({ game: mark, schemaVersion: saveDocument.schemaVersion, data: saveValue(saveDocument.data) });
 }
 
 /**
