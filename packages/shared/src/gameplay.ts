@@ -558,3 +558,128 @@ export function createCheckpointRuntime(options: Readonly<{ readonly checkpoints
     dispose() { if (!disposed) { disposed = true; respawnTick = null; } },
   });
 }
+
+// --- Milestones and a notice queue: extracted from the Craftlands showcase -----------------------
+
+export interface MilestoneRuntime {
+  readonly disposed: boolean;
+  /** Marks a milestone reached. True the first time; false if it was already reached. Throws on an unknown ID. */
+  award(milestoneId: string): boolean;
+  has(milestoneId: string): boolean;
+  /** Reached milestones, in the order they were reached. */
+  reached(): readonly string[];
+  /** The first milestone, in the order they were defined, not yet reached; null when all are. */
+  next(): string | null;
+  /**
+   * Replaces what is reached from saved data: an array of IDs, in the order they were reached.
+   * Anything that is not a known ID — a milestone a later build dropped, or damage — is left out.
+   * Returns how many were restored.
+   */
+  restore(saved: unknown): number;
+  reset(): void;
+  inspect(): Readonly<{ disposed: boolean; milestoneIds: readonly string[]; reached: readonly string[]; awardCount: number }>;
+  dispose(): void;
+}
+
+/**
+ * Keeps which of a fixed, ordered set of milestones have been reached. It decides nothing about
+ * what earns one: the game calls `award` when its own condition is met, and announces it if `award`
+ * answers true.
+ */
+export function createMilestoneRuntime(options: Readonly<{ readonly milestoneIds: readonly string[] }>): MilestoneRuntime {
+  if (typeof options !== "object" || options === null || Array.isArray(options) || !Reflect.ownKeys(options).every((key) => key === "milestoneIds") || !Array.isArray(options.milestoneIds)) throw new TypeError("Milestone runtime options are invalid");
+  const order: readonly string[] = Object.freeze(options.milestoneIds.map((milestoneId) => stableId(milestoneId, "Milestone ID")));
+  if (order.length === 0) throw new TypeError("At least one milestone is required");
+  const known = new Set(order);
+  if (known.size !== order.length) throw new TypeError("Milestone IDs must be unique");
+  const reached = new Set<string>();
+  let awardCount = 0;
+  let disposed = false;
+  const live = (): void => { if (disposed) throw new Error("Milestone runtime has been disposed"); };
+  return Object.freeze<MilestoneRuntime>({
+    get disposed() { return disposed; },
+    award(milestoneId) {
+      live();
+      if (!known.has(milestoneId)) throw new TypeError("Unknown milestone");
+      if (reached.has(milestoneId)) return false;
+      reached.add(milestoneId);
+      awardCount += 1;
+      return true;
+    },
+    has(milestoneId) { live(); return reached.has(milestoneId); },
+    reached() { live(); return Object.freeze([...reached]); },
+    next() {
+      live();
+      for (const milestoneId of order) if (!reached.has(milestoneId)) return milestoneId;
+      return null;
+    },
+    restore(saved) {
+      live();
+      reached.clear();
+      if (Array.isArray(saved)) for (const entry of saved) if (typeof entry === "string" && known.has(entry)) reached.add(entry);
+      return reached.size;
+    },
+    reset() { live(); reached.clear(); },
+    inspect() { return Object.freeze({ disposed, milestoneIds: order, reached: Object.freeze([...reached]), awardCount }); },
+    dispose() { if (!disposed) { disposed = true; reached.clear(); } },
+  });
+}
+
+export interface NoticeQueue<Notice> {
+  readonly disposed: boolean;
+  /** The notice now showing, or null. Changes only in `step`. */
+  readonly current: Notice | null;
+  /** How many wait behind the one showing. */
+  readonly waiting: number;
+  /** Adds a notice to the back of the queue. False, and the notice is dropped, when the queue is full. */
+  push(notice: Notice): boolean;
+  /**
+   * Call once a tick. Retires the showing notice once it has had its time, puts the next one up if
+   * none is showing, and returns what is showing.
+   */
+  step(tick: number): Notice | null;
+  /** Takes down the showing notice and forgets the waiting ones. */
+  clear(): void;
+  inspect(): Readonly<{ disposed: boolean; showing: boolean; waiting: number; shownUntilTick: number | null; droppedCount: number }>;
+  dispose(): void;
+}
+
+/**
+ * Shows notices one at a time, each for a fixed number of ticks, in the order they came: the
+ * bookkeeping behind toasts for milestones, discoveries and the like. What a notice holds, and how
+ * it is drawn, is the game's.
+ */
+export function createNoticeQueue<Notice>(options: Readonly<{ readonly durationTicks: number; readonly capacity?: number }>): NoticeQueue<Notice> {
+  if (typeof options !== "object" || options === null || Array.isArray(options) || !Reflect.ownKeys(options).every((key) => key === "durationTicks" || key === "capacity")) throw new TypeError("Notice queue options are invalid");
+  const durationTicks = options.durationTicks;
+  const capacity = options.capacity ?? 32;
+  if (!Number.isSafeInteger(durationTicks) || durationTicks <= 0) throw new TypeError("Notice duration must be a positive safe integer");
+  if (!Number.isSafeInteger(capacity) || capacity <= 0) throw new TypeError("Notice queue capacity must be a positive safe integer");
+  const waiting: Notice[] = [];
+  let current: Notice | null = null;
+  let until: number | null = null;
+  let droppedCount = 0;
+  let disposed = false;
+  const live = (): void => { if (disposed) throw new Error("Notice queue has been disposed"); };
+  return Object.freeze<NoticeQueue<Notice>>({
+    get disposed() { return disposed; },
+    get current() { return current; },
+    get waiting() { return waiting.length; },
+    push(notice) {
+      live();
+      if (waiting.length >= capacity) { droppedCount += 1; return false; }
+      waiting.push(notice);
+      return true;
+    },
+    step(tick) {
+      live();
+      nonNegativeInteger(tick, "Notice tick");
+      if (until !== null && tick >= until) { current = null; until = null; }
+      if (until === null && waiting.length > 0) { current = waiting.shift() as Notice; until = tick + durationTicks; }
+      return current;
+    },
+    clear() { live(); waiting.length = 0; current = null; until = null; },
+    inspect() { return Object.freeze({ disposed, showing: until !== null, waiting: waiting.length, shownUntilTick: until, droppedCount }); },
+    dispose() { if (!disposed) { disposed = true; waiting.length = 0; current = null; until = null; } },
+  });
+}

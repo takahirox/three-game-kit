@@ -25,6 +25,12 @@ runtime owner without deep imports.
 
 `createCheckpointRuntime({ checkpoints, initialCheckpointId, respawnDelayTicks })` was extracted from the Relic Frontier melee slice. It keeps a registry of checkpoints with positions and labels, `activate` returns explicit outcomes (`already-active`, `unknown-checkpoint`), `requestRespawn`/`cancelRespawn` schedule or drop a delayed respawn, and `step(tick)` emits exactly one `respawned` event with the checkpoint position when the delay elapses. The restore policy (what resets, what survives death) is deliberately caller-owned; a game-specific scheduled Feature steps the runtime and applies the event. Like HUD it has no lifecycle wrapper yet.
 
+### Milestones and notice queue shared models
+
+`createMilestoneRuntime({ milestoneIds })` and `createNoticeQueue({ durationTicks, capacity? })` were extracted from the Craftlands showcase. The milestone runtime keeps which of a fixed, ordered set of milestones have been reached: `award(id)` answers `true` only the first time (and throws on an unknown ID), `has(id)`, `reached()` (in the order reached, for a journal or a save), `next()` (the first in definition order not yet reached, for a "next goal" hint), `restore(saved)` (takes a saved array back, leaving out anything that is not a known ID) and `reset()`. It decides nothing about what earns a milestone: the game calls `award` when its own condition is met and announces it when `award` answers `true`.
+
+The notice queue shows notices one at a time, each for `durationTicks`, in the order they came: `push(notice)` (false, and dropped, past `capacity`, default 32), `step(tick)` once a tick (retires the showing notice at its last tick, puts the next up, returns what shows), `current`, `waiting` and `clear()`. What a notice holds and how it is drawn — a toast, a banner — stay with the game. Both are passive models with no scheduled system; the caller owns and disposes them.
+
 ## Authority boundary
 
 In multiplayer, the Server remains authoritative. Trigger and Health Client Features

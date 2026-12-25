@@ -15,7 +15,7 @@ import {
   type RuntimeErrorRecord,
 } from "@three-game-kit/core";
 import { createDebugDevToolsRuntime, type DebugSnapshot } from "@three-game-kit/shared/advanced";
-import { createGameFlowRuntime, createHealthRuntime, createHudStateStore } from "@three-game-kit/shared/gameplay";
+import { createGameFlowRuntime, createHealthRuntime, createHudStateStore, createMilestoneRuntime, createNoticeQueue } from "@three-game-kit/shared/gameplay";
 import { createSaveLoadRuntime, type SaveAdapter, type SaveValue } from "@three-game-kit/shared/genre";
 import type { CraftlandsRenderer, CraftlandsRendererInspection } from "./client/renderer.js";
 import { FLUID_REACH, LEVER, LEVER_ON, STONE_BRICKS, TREAD_PLATE, TREAD_PLATE_DOWN, fluidId, type Fluid } from "./shared/blocks.js";
@@ -617,8 +617,10 @@ class Game implements CraftlandsGame {
   private stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} as Record<string, number> };
   private chatLog: string[] = [];
   private explosions: Vec3[] = [];
-  private readonly unlocked = new Set<string>();
-  private toast: Readonly<{ title: string; description: string; item: string; label: string; until: number }> | null = null;
+  /** Which milestones are reached: the kit's milestone runtime. What earns each one is decided in `stepMilestones`. */
+  private readonly progress = createMilestoneRuntime({ milestoneIds: MILESTONES.map((milestone) => milestone.id) });
+  /** Toasts for milestones and discoveries, shown one at a time for five seconds each: the kit's notice queue. */
+  private readonly notices = createNoticeQueue<Readonly<{ title: string; description: string; item: string; label: string }>>({ durationTicks: 60 * 5, capacity: 64 });
   /** Structure cells whose landmark the wayfarer has already come across. */
   private readonly discovered = new Set<string>();
   /** Landmarks a bottled note has told of and the wayfarer has not yet seen, by cell. */
@@ -805,7 +807,7 @@ class Game implements CraftlandsGame {
       hangings: [...this.hangings.values()].filter((hanging) => !this.world.isLoaded(hanging.x, hanging.z) || this.world.definition(hanging.x, hanging.y, hanging.z).shape === "hanging").map((hanging) => [hanging.x, hanging.y, hanging.z, hanging.cells]),
       signs: [...this.signs.values()].filter((sign) => !this.world.isLoaded(sign.x, sign.z) || this.world.definition(sign.x, sign.y, sign.z).shape === "sign").map((sign) => (sign.mark === true ? [sign.x, sign.y, sign.z, sign.lines.join("\n"), 1] : [sign.x, sign.y, sign.z, sign.lines.join("\n")])),
       stats: { mined: this.stats.mined, placed: this.stats.placed, crafted: this.stats.crafted, kills: this.stats.kills, deaths: this.stats.deaths, eaten: this.stats.eaten, minedByKey: { ...this.stats.minedByKey } },
-      unlocked: [...this.unlocked],
+      unlocked: [...this.progress.reached()],
       discovered: [...this.discovered],
       rumoured: [...this.rumoured],
       asks: [...this.asks].map(([key, value]) => [key, value.met, value.count]),
@@ -958,9 +960,8 @@ class Game implements CraftlandsGame {
     }
     this.items = [];
     this.stats = { mined: data.stats.mined, placed: data.stats.placed, crafted: data.stats.crafted ?? 0, kills: data.stats.kills ?? 0, deaths: data.stats.deaths, eaten: data.stats.eaten ?? 0, minedByKey: { ...data.stats.minedByKey } };
-    this.unlocked.clear();
+    this.progress.restore(data.unlocked);
     this.discovered.clear();
-    if (Array.isArray(data.unlocked)) for (const id of data.unlocked) if (typeof id === "string") this.unlocked.add(id);
     this.discovered.clear();
     if (Array.isArray(data.discovered)) for (const id of data.discovered) if (typeof id === "string") this.discovered.add(id);
     this.rumoured.clear();
@@ -1049,7 +1050,7 @@ class Game implements CraftlandsGame {
     this.mobs = [];
     this.nextEntityId = 1;
     this.stats = { mined: 0, placed: 0, crafted: 0, kills: 0, deaths: 0, eaten: 0, minedByKey: {} };
-    this.unlocked.clear();
+    this.progress.reset();
     this.discovered.clear();
     this.rumoured.clear();
     this.asks.clear();
@@ -1066,7 +1067,7 @@ class Game implements CraftlandsGame {
     this.dawn = 0;
     this.poolTicks = 0;
     this.waymarkTick = -1;
-    this.toast = null;
+    this.notices.clear();
     this.timeTicks = Math.round(START_TIME * DAY_TICKS);
     this.weatherKind = "clear"; this.weatherTimer = 0; this.weatherIndex = 0; this.rain = 0; this.stormForced = null;
     this.playTicks = 0;
@@ -4081,25 +4082,23 @@ class Game implements CraftlandsGame {
 
   // --- Milestones ----------------------------------------------------------------------------
 
-  private readonly toastQueue: Array<Readonly<{ title: string; description: string; item: string; label: string }>> = [];
   /** Item keys obtained since the last milestone check; UI clicks emit between ticks, so events alone are not enough. */
   private readonly pendingObtained = new Set<string>();
 
   private stepMilestones(tick: number): void {
-    if (this.toast !== null && tick >= this.toast.until) this.toast = null;
-    if (this.toast === null && this.toastQueue.length > 0) { const next = this.toastQueue.shift()!; this.toast = Object.freeze({ ...next, until: tick + 60 * 5 }); }
+    this.notices.step(tick);
     // Obtaining events award immediately; the periodic inventory scan catches anything else (loaded saves, drops).
     const obtained = new Set(this.pendingObtained);
     this.pendingObtained.clear();
     const scan = tick % 20 === 0;
     for (const milestone of MILESTONES) {
-      if (this.unlocked.has(milestone.id)) continue;
+      if (this.progress.has(milestone.id)) continue;
       const done = milestone.item === "*ate" ? this.stats.eaten > 0
         : milestone.item === "*kill" ? this.stats.kills > 0
         : obtained.has(milestone.item) || (scan && this.inventory.count(milestone.item) > 0);
       if (!done) continue;
-      this.unlocked.add(milestone.id);
-      this.toastQueue.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.icon ?? milestone.item, label: "Milestone" }));
+      this.progress.award(milestone.id);
+      this.notices.push(Object.freeze({ title: milestone.title, description: milestone.description, item: milestone.icon ?? milestone.item, label: "Milestone" }));
       this.tell(`Reached ${milestone.title}`);
       this.emit("milestone", milestone.id);
     }
@@ -4213,7 +4212,7 @@ class Game implements CraftlandsGame {
       this.walked.add(key);
       this.dirtySinceSave = true;
     }
-    if (this.walked.size >= CHARTED_AFIELD && !this.unlocked.has("afield")) this.pendingObtained.add("*afield");
+    if (this.walked.size >= CHARTED_AFIELD && !this.progress.has("afield")) this.pendingObtained.add("*afield");
   }
 
   charted(): ReadonlySet<string> { return this.walked; }
@@ -4268,7 +4267,7 @@ class Game implements CraftlandsGame {
     if (this.rumoured.delete(key)) this.pendingObtained.add("*told");
     this.waymarkTick = -1;
     this.dirtySinceSave = true;
-    this.toastQueue.push(Object.freeze({ title: structure.name, description: "", item: LANDMARK_ICON[structure.kind], label: "Discovered" }));
+    this.notices.push(Object.freeze({ title: structure.name, description: "", item: LANDMARK_ICON[structure.kind], label: "Discovered" }));
     if (this.mode === "survival") this.addXp(6);
     if (structure.kind === "camp" || structure.kind === "hut") this.postPeddler(structure);
     if (structure.kind === "hamlet") {
@@ -5449,10 +5448,10 @@ class Game implements CraftlandsGame {
       eating: this.eating > 0,
       playTime: `${Math.floor(this.playTicks * DT / 60)}:${String(Math.floor(this.playTicks * DT) % 60).padStart(2, "0")}`,
       chat: this.chatLog.join("\n"),
-      toastTitle: this.toast?.title ?? "",
-      toastDescription: this.toast?.description ?? "",
-      toastItem: this.toast?.item ?? "",
-      milestones: this.unlocked.size,
+      toastTitle: this.notices.current?.title ?? "",
+      toastDescription: this.notices.current?.description ?? "",
+      toastItem: this.notices.current?.item ?? "",
+      milestones: this.progress.reached().length,
       version: "Craftlands 0.1 (three-game-kit)",
     };
     return extras;
@@ -5565,8 +5564,8 @@ class Game implements CraftlandsGame {
       peaceful: this.peaceful,
       dawn: this.dawn,
       explosions: Object.freeze([...this.explosions]),
-      milestones: Object.freeze([...this.unlocked]),
-      toast: this.toast === null ? null : Object.freeze({ title: this.toast.title, description: this.toast.description, item: this.toast.item, label: this.toast.label }),
+      milestones: this.progress.reached(),
+      toast: this.notices.current,
       discovered: this.discovered.size,
       waymarks: this.currentWaymarks(),
       heading: this.heading,
