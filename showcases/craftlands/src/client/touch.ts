@@ -5,7 +5,10 @@
  * mine / attack (or eat when holding food, draw a thornbow, raise a buckler), plus jump, sneak, squint,
  * inventory and pause buttons.
  * The host stays framework-neutral: this module only calls the game handle's public input methods.
+ * The stick's reading and the telling of a tap from a long press from a drag are the kit's touch stick and
+ * touch gesture; what is here is Craftlands' own: the listeners, the layout, and what each gesture does.
  */
+import { createTouchGesture, createTouchStick } from "@three-game-kit/client/input";
 import type { Action, CraftlandsSnapshot, HeldInput } from "../shared/state.js";
 import { itemByKey } from "../shared/items.js";
 
@@ -26,6 +29,8 @@ export interface TouchControls { readonly active: boolean; dispose(): void; insp
 const JOYSTICK_RADIUS = 56;
 const HOLD_MS = 280;
 const TAP_SLOP = 14;
+/** How long the stick must be held at its rim before the wayfarer breaks into a run. */
+const SPRINT_ARM_MS = 250;
 
 export function detectTouchDevice(): boolean {
   if (typeof window === "undefined") return false;
@@ -43,14 +48,10 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
     removers.push(() => element.removeEventListener(type, handler, options));
   };
 
-  let moveId: number | null = null;
-  let moveOrigin = { x: 0, y: 0 };
+  const stick = createTouchStick({ radius: JOYSTICK_RADIUS });
+  const gesture = createTouchGesture({ holdMs: HOLD_MS, tapSlop: TAP_SLOP });
   let sprintArmedAt = 0;
   let sprinting = false;
-  let lookId: number | null = null;
-  let lookLast = { x: 0, y: 0 };
-  let lookStart = { x: 0, y: 0, time: 0 };
-  let lookMoved = 0;
   let holdTimer: ReturnType<typeof setTimeout> | null = null;
   let holding: "attack" | "use" | null = null;
   let sneaking = false;
@@ -59,7 +60,7 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
   const playing = (): boolean => { const s = target.snapshot(); return s !== null && s.phase === "playing" && s.screen === "none"; };
 
   const stopMove = (): void => {
-    moveId = null;
+    stick.reset();
     target.setMove(0, 0);
     if (sprinting) { sprinting = false; target.press("sprint-end"); }
     if (joystick !== null) joystick.hidden = true;
@@ -70,12 +71,12 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
     if (holding === "attack") target.setHeld({ attack: false });
     if (holding === "use") target.setHeld({ use: false });
     holding = null;
-    lookId = null;
+    gesture.reset();
   };
 
   const beginHold = (): void => {
     holdTimer = null;
-    if (lookId === null || !playing()) return;
+    if (!playing() || !gesture.confirmHold()) return;
     const held = target.snapshot()?.heldItem ?? null;
     // Things that are used by holding — food eaten, a thornbow drawn, a buckler raised — take the long press as use.
     const item = held === null ? undefined : itemByKey(held.key);
@@ -96,59 +97,45 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
     event.preventDefault();
     for (const touch of Array.from(event.changedTouches)) {
       const leftHalf = touch.clientX < innerWidth * 0.45;
-      if (leftHalf && moveId === null) {
-        moveId = touch.identifier;
-        moveOrigin = { x: touch.clientX, y: touch.clientY };
+      if (leftHalf && stick.begin(touch.identifier, touch.clientX, touch.clientY)) {
         sprintArmedAt = 0;
-        if (joystick !== null) { joystick.hidden = false; joystick.style.left = `${moveOrigin.x}px`; joystick.style.top = `${moveOrigin.y}px`; }
+        if (joystick !== null) { joystick.hidden = false; joystick.style.left = `${touch.clientX}px`; joystick.style.top = `${touch.clientY}px`; }
         if (knob !== null) knob.style.transform = "translate(-50%, -50%)";
-      } else if (lookId === null) {
-        lookId = touch.identifier;
-        lookLast = { x: touch.clientX, y: touch.clientY };
-        lookStart = { x: touch.clientX, y: touch.clientY, time: performance.now() };
-        lookMoved = 0;
-        holdTimer = setTimeout(beginHold, HOLD_MS);
+      } else if (gesture.begin(touch.identifier, touch.clientX, touch.clientY, performance.now())) {
+        holdTimer = setTimeout(beginHold, gesture.holdMs);
       }
     }
   }) as EventListener, { passive: false });
 
   listen(canvas, "touchmove", ((event: TouchEvent) => {
-    if (moveId === null && lookId === null) return;
+    if (stick.touchId === null && gesture.touchId === null) return;
     event.preventDefault();
     for (const touch of Array.from(event.changedTouches)) {
-      if (touch.identifier === moveId) {
-        let dx = touch.clientX - moveOrigin.x;
-        let dy = touch.clientY - moveOrigin.y;
-        const length = Math.hypot(dx, dy);
-        const magnitude = Math.min(1, length / JOYSTICK_RADIUS);
-        if (length > JOYSTICK_RADIUS) { dx *= JOYSTICK_RADIUS / length; dy *= JOYSTICK_RADIUS / length; }
-        if (knob !== null) knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-        const nx = length === 0 ? 0 : (dx / JOYSTICK_RADIUS);
-        const nz = length === 0 ? 0 : (dy / JOYSTICK_RADIUS);
-        target.setMove(nx, nz);
+      const push = stick.move(touch.identifier, touch.clientX, touch.clientY);
+      if (push !== null) {
+        if (knob !== null) knob.style.transform = `translate(calc(-50% + ${push.offsetX}px), calc(-50% + ${push.offsetY}px))`;
+        target.setMove(push.x, push.z);
         // Pushing the stick to the rim for a moment sprints, like the pocket edition.
         const now = performance.now();
-        if (magnitude >= 0.97 && nz < -0.3) { if (sprintArmedAt === 0) sprintArmedAt = now; else if (!sprinting && now - sprintArmedAt > 250) { sprinting = true; target.press("sprint-start"); } }
-        else { sprintArmedAt = 0; if (sprinting && magnitude < 0.75) { sprinting = false; target.press("sprint-end"); } }
-      } else if (touch.identifier === lookId) {
-        const dx = touch.clientX - lookLast.x;
-        const dy = touch.clientY - lookLast.y;
-        lookLast = { x: touch.clientX, y: touch.clientY };
-        lookMoved += Math.hypot(dx, dy);
-        if (holdTimer !== null && lookMoved > TAP_SLOP) { clearTimeout(holdTimer); holdTimer = null; }
+        if (push.magnitude >= 0.97 && push.z < -0.3) { if (sprintArmedAt === 0) sprintArmedAt = now; else if (!sprinting && now - sprintArmedAt > SPRINT_ARM_MS) { sprinting = true; target.press("sprint-start"); } }
+        else { sprintArmedAt = 0; if (sprinting && push.magnitude < 0.75) { sprinting = false; target.press("sprint-end"); } }
+        continue;
+      }
+      const drag = gesture.move(touch.identifier, touch.clientX, touch.clientY);
+      if (drag !== null) {
         const k = 0.0055 * target.sensitivity();
-        target.look(-dx * k, -dy * k);
+        target.look(-drag.dx * k, -drag.dy * k);
       }
     }
   }) as EventListener, { passive: false });
 
   const endTouch = (event: TouchEvent): void => {
-    if (moveId === null && lookId === null) return;
+    if (stick.touchId === null && gesture.touchId === null) return;
     event.preventDefault();
     for (const touch of Array.from(event.changedTouches)) {
-      if (touch.identifier === moveId) stopMove();
-      else if (touch.identifier === lookId) {
-        const quick = performance.now() - lookStart.time < HOLD_MS && lookMoved <= TAP_SLOP && holding === null;
+      if (touch.identifier === stick.touchId) stopMove();
+      else if (touch.identifier === gesture.touchId) {
+        const quick = gesture.end(touch.identifier, performance.now()) === "tap" && holding === null;
         stopLook();
         if (quick) tap();
       }
@@ -187,11 +174,13 @@ export function installTouchControls(root: HTMLElement, canvas: HTMLCanvasElemen
 
   return Object.freeze({
     get active(): boolean { return true; },
-    inspect() { return Object.freeze({ moveTouch: moveId !== null, lookTouch: lookId !== null, holding, sneaking, squinting }); },
+    inspect() { return Object.freeze({ moveTouch: stick.touchId !== null, lookTouch: gesture.touchId !== null, holding, sneaking, squinting }); },
     dispose(): void {
       if (squinting) { squinting = false; target.squint?.(false); }
       stopMove();
       stopLook();
+      stick.dispose();
+      gesture.dispose();
       for (const remove of removers.splice(0)) remove();
     },
   });

@@ -420,3 +420,299 @@ export function createInputFeature(
     },
   });
 }
+
+// --- Device adapters: a standard-mapping gamepad, a touch stick and a touch gesture ---------------
+//
+// These read no browser global and attach no listener: the consumer hands them what the browser
+// reported (a Gamepad-shaped object, a touch's identifier and position, a clock reading) and gets
+// back device-neutral values to bind to its own actions. That keeps them testable without a DOM
+// and leaves event wiring, layout and bindings with the game.
+
+/** The buttons of a W3C "standard" mapping gamepad, by their index in `Gamepad.buttons`. */
+export const STANDARD_GAMEPAD_BUTTONS = Object.freeze([
+  "a", "b", "x", "y", "lb", "rb", "lt", "rt", "back", "start", "l3", "r3", "up", "down", "left", "right",
+] as const);
+export type StandardGamepadButton = (typeof STANDARD_GAMEPAD_BUTTONS)[number];
+
+/** The part of the browser's `Gamepad` the adapter reads. */
+export interface GamepadLike {
+  readonly connected?: boolean;
+  readonly axes: readonly number[];
+  readonly buttons: readonly Readonly<{ pressed: boolean; value: number }>[];
+}
+
+/** One reading of the pad: sticks with the dead zone taken out, and each button's state and edges. */
+export interface StandardGamepadFrame {
+  readonly leftX: number;
+  readonly leftY: number;
+  readonly rightX: number;
+  readonly rightY: number;
+  /** Down in this reading. */
+  held(button: StandardGamepadButton): boolean;
+  /** Down in this reading and up in the one before. */
+  pressed(button: StandardGamepadButton): boolean;
+  /** Up in this reading and down in the one before. */
+  released(button: StandardGamepadButton): boolean;
+}
+
+export interface StandardGamepadAdapter {
+  readonly disposed: boolean;
+  /**
+   * Reads the pad once; call it once a frame. Null while no pad is connected, and until a
+   * connected pad is first touched: a pad lying on the desk never takes over from the keyboard.
+   */
+  poll(): StandardGamepadFrame | null;
+  /** Forgets the pad: it must be touched again to engage, and nothing counts as held. */
+  reset(): void;
+  inspect(): Readonly<{ disposed: boolean; engaged: boolean; held: readonly StandardGamepadButton[] }>;
+  dispose(): void;
+}
+
+export interface StandardGamepadAdapterOptions {
+  /** Returns the pad to read, or null when there is none. See `readFirstConnectedGamepad`. */
+  readonly read: () => GamepadLike | null;
+  /** Stick travel ignored around the centre; what is left is rescaled to the full range. Default 0.18. */
+  readonly deadZone?: number;
+  /** An analogue button counts as down above this value. Default 0.5. */
+  readonly pressThreshold?: number;
+}
+
+/** The first connected pad of a `navigator`-shaped source, or null. */
+export function readFirstConnectedGamepad(
+  source: Readonly<{ getGamepads?: () => ArrayLike<GamepadLike | null> }> | null | undefined,
+): GamepadLike | null {
+  if (source === null || source === undefined || typeof source.getGamepads !== "function") return null;
+  const pads = source.getGamepads();
+  for (let index = 0; index < pads.length; index += 1) {
+    const pad = pads[index];
+    if (pad !== null && pad !== undefined && pad.connected !== false) return pad;
+  }
+  return null;
+}
+
+export function createStandardGamepadAdapter(options: StandardGamepadAdapterOptions): StandardGamepadAdapter {
+  if (typeof options !== "object" || options === null || typeof options.read !== "function") {
+    throw new TypeError("Standard gamepad adapter options are invalid");
+  }
+  const deadZone = options.deadZone ?? 0.18;
+  const pressThreshold = options.pressThreshold ?? 0.5;
+  if (!Number.isFinite(deadZone) || deadZone < 0 || deadZone >= 1) throw new TypeError("Gamepad dead zone is invalid");
+  if (!Number.isFinite(pressThreshold) || pressThreshold <= 0 || pressThreshold > 1) throw new TypeError("Gamepad press threshold is invalid");
+  const read = options.read;
+  const count = STANDARD_GAMEPAD_BUTTONS.length;
+  const indexOf = new Map<string, number>(STANDARD_GAMEPAD_BUTTONS.map((name, index) => [name, index]));
+  let before: readonly boolean[] = new Array<boolean>(count).fill(false);
+  let engaged = false;
+  let disposed = false;
+
+  const settle = (value: number | undefined): number => {
+    const v = value ?? 0;
+    if (!Number.isFinite(v) || Math.abs(v) <= deadZone) return 0;
+    return Math.sign(v) * Math.min(1, (Math.abs(v) - deadZone) / (1 - deadZone));
+  };
+  const index = (button: StandardGamepadButton): number => {
+    const at = indexOf.get(button);
+    if (at === undefined) throw new TypeError("Unknown standard gamepad button");
+    return at;
+  };
+  const forget = (): void => {
+    before = new Array<boolean>(count).fill(false);
+    engaged = false;
+  };
+
+  return Object.freeze<StandardGamepadAdapter>({
+    get disposed() { return disposed; },
+    poll() {
+      if (disposed) throw new Error("Standard gamepad adapter has been disposed");
+      const pad = read();
+      if (pad === null || pad === undefined || pad.connected === false) { forget(); return null; }
+      const now: boolean[] = [];
+      for (let at = 0; at < count; at += 1) {
+        const button = pad.buttons[at];
+        now.push(button !== undefined && (button.pressed === true || button.value > pressThreshold));
+      }
+      const leftX = settle(pad.axes[0]); const leftY = settle(pad.axes[1]);
+      const rightX = settle(pad.axes[2]); const rightY = settle(pad.axes[3]);
+      if (!engaged) {
+        if (!now.some(Boolean) && leftX === 0 && leftY === 0 && rightX === 0 && rightY === 0) return null;
+        engaged = true;
+      }
+      const earlier = before;
+      before = now;
+      return Object.freeze<StandardGamepadFrame>({
+        leftX, leftY, rightX, rightY,
+        held: (button) => now[index(button)] === true,
+        pressed: (button) => { const at = index(button); return now[at] === true && earlier[at] !== true; },
+        released: (button) => { const at = index(button); return now[at] !== true && earlier[at] === true; },
+      });
+    },
+    reset() {
+      if (disposed) throw new Error("Standard gamepad adapter has been disposed");
+      forget();
+    },
+    inspect() {
+      return Object.freeze({ disposed, engaged, held: Object.freeze(STANDARD_GAMEPAD_BUTTONS.filter((_, at) => before[at] === true)) });
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      forget();
+    },
+  });
+}
+
+/** Where a touch stick stands: its axes in -1..1, how far it is pushed, and the knob's offset to draw. */
+export interface TouchStickSample {
+  readonly x: number;
+  readonly z: number;
+  /** 0 at rest, 1 at the rim or beyond. */
+  readonly magnitude: number;
+  /** The knob's offset from the stick's origin, clamped to the radius, in the units the positions were given in. */
+  readonly offsetX: number;
+  readonly offsetY: number;
+}
+
+export interface TouchStick {
+  readonly disposed: boolean;
+  /** The identifier of the touch that holds the stick, or null. */
+  readonly touchId: number | null;
+  /** Where the holding touch came down, or null. */
+  readonly origin: Readonly<{ x: number; y: number }> | null;
+  /** Takes a touch as the stick's own if it has none; false if it is already held. */
+  begin(touchId: number, x: number, y: number): boolean;
+  /** The stick's reading for the holding touch's new position; null for any other touch. */
+  move(touchId: number, x: number, y: number): TouchStickSample | null;
+  /** Lets the stick go if this is its touch; true if it was. */
+  end(touchId: number): boolean;
+  reset(): void;
+  dispose(): void;
+}
+
+const TOUCH_STICK_REST: TouchStickSample = Object.freeze({ x: 0, z: 0, magnitude: 0, offsetX: 0, offsetY: 0 });
+
+function finiteTouch(touchId: number, x: number, y: number): void {
+  if (!Number.isSafeInteger(touchId) || !Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError("Touch reading is invalid");
+}
+
+/** A floating virtual stick: it centres where its touch comes down and reads how far the touch has moved from there. */
+export function createTouchStick(options: Readonly<{ readonly radius?: number }> = {}): TouchStick {
+  if (typeof options !== "object" || options === null) throw new TypeError("Touch stick options are invalid");
+  const radius = options.radius ?? 56;
+  if (!Number.isFinite(radius) || radius <= 0) throw new TypeError("Touch stick radius is invalid");
+  let id: number | null = null;
+  let origin: Readonly<{ x: number; y: number }> | null = null;
+  let disposed = false;
+  const live = (): void => { if (disposed) throw new Error("Touch stick has been disposed"); };
+  return Object.freeze<TouchStick>({
+    get disposed() { return disposed; },
+    get touchId() { return id; },
+    get origin() { return origin; },
+    begin(touchId, x, y) {
+      live(); finiteTouch(touchId, x, y);
+      if (id !== null) return false;
+      id = touchId;
+      origin = Object.freeze({ x, y });
+      return true;
+    },
+    move(touchId, x, y) {
+      live(); finiteTouch(touchId, x, y);
+      if (id === null || touchId !== id || origin === null) return null;
+      let dx = x - origin.x; let dy = y - origin.y;
+      const length = Math.hypot(dx, dy);
+      if (length === 0) return TOUCH_STICK_REST;
+      if (length > radius) { dx *= radius / length; dy *= radius / length; }
+      return Object.freeze({ x: dx / radius, z: dy / radius, magnitude: Math.min(1, length / radius), offsetX: dx, offsetY: dy });
+    },
+    end(touchId) {
+      live();
+      if (id === null || touchId !== id) return false;
+      id = null; origin = null;
+      return true;
+    },
+    reset() { live(); id = null; origin = null; },
+    dispose() { disposed = true; id = null; origin = null; },
+  });
+}
+
+/** How a touch that was followed from down to up turned out. */
+export type TouchGestureOutcome = "tap" | "hold" | "drag";
+
+export interface TouchGesture {
+  readonly disposed: boolean;
+  /** The identifier of the touch being followed, or null. */
+  readonly touchId: number | null;
+  /** Whether the followed touch has been confirmed as a long press. */
+  readonly holding: boolean;
+  /** The long-press delay, for the timer the consumer sets when a touch begins. */
+  readonly holdMs: number;
+  /** Follows a touch if none is followed; false if one already is. */
+  begin(touchId: number, x: number, y: number, timeMs: number): boolean;
+  /** How far the followed touch moved since its last reading; null for any other touch. */
+  move(touchId: number, x: number, y: number): Readonly<{ dx: number; dy: number }> | null;
+  /**
+   * Call when the long-press delay has run (the consumer's own timer says when). True if the
+   * followed touch is still down and has kept within the slop: it is now a hold. A touch that
+   * dragged first has forfeited it.
+   */
+  confirmHold(): boolean;
+  /** Ends the followed touch and says what it was; null for any other touch. */
+  end(touchId: number, timeMs: number): TouchGestureOutcome | null;
+  reset(): void;
+  dispose(): void;
+}
+
+/**
+ * Tells a tap from a long press from a drag for one touch at a time: the look-and-act half of a
+ * touch scheme, where a drag turns the view, a quick tap uses and a press held still strikes.
+ */
+export function createTouchGesture(options: Readonly<{ readonly holdMs?: number; readonly tapSlop?: number }> = {}): TouchGesture {
+  if (typeof options !== "object" || options === null) throw new TypeError("Touch gesture options are invalid");
+  const holdMs = options.holdMs ?? 280;
+  const tapSlop = options.tapSlop ?? 14;
+  if (!Number.isFinite(holdMs) || holdMs <= 0) throw new TypeError("Touch gesture hold delay is invalid");
+  if (!Number.isFinite(tapSlop) || tapSlop < 0) throw new TypeError("Touch gesture tap slop is invalid");
+  let id: number | null = null;
+  let last = { x: 0, y: 0 };
+  let startMs = 0;
+  let travelled = 0;
+  let holding = false;
+  let disposed = false;
+  const live = (): void => { if (disposed) throw new Error("Touch gesture has been disposed"); };
+  const clock = (timeMs: number): void => { if (!Number.isFinite(timeMs)) throw new TypeError("Touch gesture time is invalid"); };
+  const forget = (): void => { id = null; holding = false; travelled = 0; };
+  return Object.freeze<TouchGesture>({
+    get disposed() { return disposed; },
+    get touchId() { return id; },
+    get holding() { return holding; },
+    holdMs,
+    begin(touchId, x, y, timeMs) {
+      live(); finiteTouch(touchId, x, y); clock(timeMs);
+      if (id !== null) return false;
+      id = touchId; last = { x, y }; startMs = timeMs; travelled = 0; holding = false;
+      return true;
+    },
+    move(touchId, x, y) {
+      live(); finiteTouch(touchId, x, y);
+      if (id === null || touchId !== id) return null;
+      const dx = x - last.x; const dy = y - last.y;
+      last = { x, y };
+      travelled += Math.hypot(dx, dy);
+      return Object.freeze({ dx, dy });
+    },
+    confirmHold() {
+      live();
+      if (id === null || travelled > tapSlop) return false;
+      holding = true;
+      return true;
+    },
+    end(touchId, timeMs) {
+      live(); clock(timeMs);
+      if (id === null || touchId !== id) return null;
+      const outcome: TouchGestureOutcome = holding ? "hold" : timeMs - startMs < holdMs && travelled <= tapSlop ? "tap" : "drag";
+      forget();
+      return outcome;
+    },
+    reset() { live(); forget(); },
+    dispose() { disposed = true; forget(); },
+  });
+}
