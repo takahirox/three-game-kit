@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createAbilityRuntime, createGeneralPhysicsRuntime, createHitQueryRuntime, createInMemorySaveAdapter, createInventoryRuntime, createLockOnRuntime, createProjectileRuntime, createSaveLoadRuntime, createSimpleAiRuntime } from "@three-game-kit/shared/genre";
+import { createAbilityRuntime, createGeneralPhysicsRuntime, createHitQueryRuntime, createInMemorySaveAdapter, createInventoryRuntime, createLockOnRuntime, createProjectileRuntime, createSaveLoadRuntime, readSaveCopy, writeSaveCopy, DEFAULT_SAVE_COPY_MAXIMUM_LENGTH, createSimpleAiRuntime } from "@three-game-kit/shared/genre";
 
 test("General Physics is deterministic, queryable, layer-aware, and disposable", () => {
   const runtime = createGeneralPhysicsRuntime({ gravity: { x: 0, y: 0, z: 0 } });
@@ -62,6 +62,61 @@ test("Save Load supports versions, migration, validation, removal, and disposal"
   assert.equal((await runtime.load("old")).ok, true); assert.deepEqual(state, { score: 2, migrated: true });
   assert.equal(await runtime.remove("current"), true); assert.deepEqual(await runtime.load("missing"), { ok: false, code: "not-found" });
   await runtime.dispose(); assert.equal(adapter.inspect().disposed, true);
+});
+
+test("Save copies round-trip a document as marked text and refuse what is not this game's", () => {
+  const document = { schemaVersion: 2, data: { seed: 7, days: [1, 2], nested: { ok: true, none: null } } };
+  const text = writeSaveCopy(document, "orchard");
+  assert.deepEqual(JSON.parse(text), { game: "orchard", schemaVersion: 2, data: document.data });
+  const options = { mark: "orchard", currentVersion: 3 };
+  const reading = readSaveCopy(text, options);
+  assert.equal(reading.ok, true);
+  assert.deepEqual(reading.document, document);
+  assert.equal(Object.isFrozen(reading.document), true);
+  assert.equal(Object.isFrozen(reading.document.data.nested), true);
+  // An older copy is read as it stands: migrating it is the Save Load runtime's work.
+  assert.equal(readSaveCopy(text, { mark: "orchard", currentVersion: 2 }).ok, true);
+
+  const refused = (raw, extra = {}) => readSaveCopy(raw, { ...options, ...extra });
+  assert.deepEqual(refused("not json"), { ok: false, code: "not-a-copy" });
+  assert.deepEqual(refused("[1,2]"), { ok: false, code: "not-a-copy" });
+  assert.deepEqual(refused("null"), { ok: false, code: "not-a-copy" });
+  assert.deepEqual(refused(42), { ok: false, code: "not-a-copy" });
+  assert.deepEqual(refused(writeSaveCopy(document, "vineyard")), { ok: false, code: "not-a-copy" });
+  assert.deepEqual(refused(JSON.stringify({ game: "orchard", schemaVersion: 1.5, data: {} })), { ok: false, code: "not-a-copy" });
+  assert.deepEqual(refused(JSON.stringify({ game: "orchard", schemaVersion: 0, data: {} })), { ok: false, code: "not-a-copy" });
+  assert.deepEqual(refused(JSON.stringify({ game: "orchard", schemaVersion: 1 })), { ok: false, code: "not-a-copy" });
+  assert.deepEqual(refused(JSON.stringify({ game: "orchard", schemaVersion: 4, data: {} })), { ok: false, code: "future-version" });
+  assert.deepEqual(refused(text, { maximumLength: text.length - 1 }), { ok: false, code: "too-large" });
+  assert.equal(refused(text, { maximumLength: text.length }).ok, true);
+  assert.deepEqual(refused(text, { validate: (data) => data.seed === 8 }), { ok: false, code: "validation-failed" });
+  assert.deepEqual(refused(text, { validate: () => { throw new Error("no"); } }), { ok: false, code: "validation-failed" });
+  // Nesting deeper than a save value allows is not a copy.
+  let deep = 1; for (let depth = 0; depth < 40; depth += 1) deep = [deep];
+  assert.deepEqual(refused(JSON.stringify({ game: "orchard", schemaVersion: 1, data: deep })), { ok: false, code: "not-a-copy" });
+
+  assert.equal(DEFAULT_SAVE_COPY_MAXIMUM_LENGTH, 6_000_000);
+  assert.throws(() => writeSaveCopy(document, ""), TypeError);
+  assert.throws(() => writeSaveCopy({ schemaVersion: 0, data: {} }, "orchard"), TypeError);
+  assert.throws(() => writeSaveCopy({ schemaVersion: 1, data: { bad: Number.NaN } }, "orchard"), TypeError);
+  assert.throws(() => readSaveCopy(text, { mark: "orchard", currentVersion: 0 }), TypeError);
+  assert.throws(() => readSaveCopy(text, { mark: " orchard", currentVersion: 1 }), TypeError);
+  assert.throws(() => readSaveCopy(text, { mark: "orchard", currentVersion: 1, maximumLength: 0 }), TypeError);
+  assert.throws(() => readSaveCopy(text, null), TypeError);
+});
+
+test("A save copy passes between adapters and loads through the Save Load runtime, migrations and all", async () => {
+  const from = createInMemorySaveAdapter(); const to = createInMemorySaveAdapter();
+  await from.write("slot", { schemaVersion: 1, data: { score: 5 } });
+  const text = writeSaveCopy(await from.read("slot"), "orchard");
+  const reading = readSaveCopy(text, { mark: "orchard", currentVersion: 2, validate: (data) => typeof data.score === "number" });
+  assert.equal(reading.ok, true);
+  await to.write("slot", reading.document);
+  let state = null;
+  const runtime = createSaveLoadRuntime({ currentVersion: 2, capture: () => state, restore: (data) => { state = data; }, migrations: { 1: (data) => ({ ...data, migrated: true }) }, adapter: to });
+  assert.equal((await runtime.load("slot")).ok, true);
+  assert.deepEqual(state, { score: 5, migrated: true });
+  await runtime.dispose(); await from.dispose();
 });
 
 test("Hit Query resolves arc, sphere, and capsule volumes deterministically with filters and limits", () => {
